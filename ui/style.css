@@ -1,0 +1,74 @@
+.obs {
+  --bg:var(--dsw-alias-bg-base);--tile:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);
+  --ink:var(--dsw-alias-label-primary);--dim:var(--dsw-alias-label-secondary);--line:var(--dsw-alias-border-l1);
+  --border:var(--dsw-alias-border-l2);--blue:var(--dsw-alias-brand-primary);
+  --tint:color-mix(in srgb,var(--blue) 8%,var(--bg));--faint:color-mix(in srgb,var(--dim) 6%,var(--bg));
+  color:var(--ink);background:var(--bg);width:100%;height:100%;flex:1;min-width:0;min-height:0;
+  position:relative;display:flex;flex-direction:column;font:inherit;font-size:14px;line-height:1.62;
+  overflow-wrap:anywhere;text-align:left;container:observatory / inline-size;
+}
+.obs * {box-sizing:border-box}
+.obs .obs-scroll {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.obs .obs-page {max-width:1050px;margin:auto;padding:34px clamp(16px,4cqw,54px) 88px}
+.obs h1,.obs h2,.obs h3,.obs p,.obs blockquote {margin:0;white-space:pre-wrap}
+.obs h1,.obs h2,.obs h3 {font-weight:600;line-height:1.38;letter-spacing:-.015em}
+.obs h1 {font-size:24px;margin:0 0 5px}.obs h2 {font-size:17px}.obs h3 {font-size:15px}
+.obs b,.obs strong {font-weight:600}.obs svg {flex-shrink:0;vertical-align:middle}
+.obs a {color:var(--blue);text-decoration:none}.obs a:hover {text-decoration:underline;text-underline-offset:3px}
+.obs .row {display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex-direction:row}
+.obs .grow {flex:1;min-width:0}.obs .stack,.obs form:not(.row) {display:flex;flex-direction:column;gap:14px;min-width:0}
+.obs .stack>.stack {min-width:0}.obs .small,.obs small {font-size:12px;line-height:1.6}.obs .muted {color:var(--dim)}
+.obs .warn {color:var(--dsw-alias-state-warn-primary)}.obs .error {color:var(--dsw-alias-state-error-primary)}
+.obs .box,.obs .placeholder {background:var(--faint);padding:12px 14px;border-radius:12px}.obs .placeholder {text-align:center;padding:40px 10px}
+.obs button,.obs input,.obs textarea,.obs select {font:inherit;font-size:13px;line-height:1.5;color:var(--ink);border-radius:9px;border:1px solid var(--border);background:var(--bg);min-width:0;max-width:100%;padding:7px 10px;margin:0}
+.obs button {display:inline-flex;gap:6px;align-items:center;justify-content:center;cursor:pointer;font-weight:500;border-color:var(--line);padding:6px 11px;transition:background .14s,border-color .14s;line-height:1.45}
+.obs .small button,.obs .small select {font-size:12px;padding:4px 8px}.obs button svg {color:inherit}
+.obs button:hover:not(:disabled) {background:var(--soft);border-color:var(--border)}
+.obs button:disabled {opacity:.48;cursor:default}.obs :is(button,a,input,textarea,select,summary):focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+.obs .primary {background:var(--blue);color:var(--bg);border-color:transparent;padding:7px 14px;font-weight:600}
+.obs button.primary:hover:not(:disabled) {border-color:transparent;background:color-mix(in srgb,var(--blue) 88%,var(--ink))}
+.obs button.quiet,.obs .tabs button {background:transparent;border-color:transparent;color:var(--dim);padding:4px 6px}
+.obs button.quiet:hover:not(:disabled),.obs .tabs button:hover:not(:disabled) {background:var(--faint);color:var(--ink);border-color:transparent}
+.obs button[aria-pressed=true],.obs button.quiet[aria-pressed=true],.obs .tabs button[aria-pressed=true] {color:var(--blue);background:var(--tint);border-color:transparent}
+.obs input,.obs textarea {width:100%}.obs textarea {resize:vertical;min-height:72px}.obs input::placeholder,.obs textarea::placeholder {color:var(--dim)}
+.obs label {font-size:13px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.obs input:is([type=checkbox],[type=radio]) {width:auto;accent-color:var(--blue);flex-shrink:0;cursor:pointer}
+.obs select {cursor:pointer;max-width:100%}.obs summary {cursor:pointer;color:var(--dim);font-size:13px;padding:6px 0}
+.obs summary:hover {color:var(--ink)}.obs progress {height:5px;max-width:100%;accent-color:var(--blue)}.obs .obs-busy{position:absolute;top:1px;left:0;width:100%}
+.obs .welcome {align-items:center;max-width:540px;margin:clamp(36px,10vh,130px) auto 0;text-align:center}
+.obs .welcome h2 {font-size:22px}.obs .welcome .primary {margin-top:6px}.obs .obs-sky {height:82px;width:82px;display:grid;place-items:center;background:var(--tint);border-radius:50%;color:var(--blue);margin-bottom:4px}
+.obs .samples {width:100%;text-align:left;margin-top:24px;gap:8px}.obs .samples button {gap:12px;padding:13px;text-align:left;border-radius:12px;font-weight:400}
+.obs .samples svg,.obs button.topic-title svg {color:var(--blue)}.obs .samples svg:last-child {color:var(--dim)}
+.obs .options {margin:10px 0}.obs .obs-home header {margin-bottom:24px}.obs .options :is(input[type=search],select) {max-width:190px;width:auto}
+.obs .options input.grow {min-width:150px;max-width:none}.obs .options input[type=date] {width:140px}
+.obs .tabs {gap:4px;min-width:220px}.obs .tabs button {padding:7px 11px;font-weight:500}
+.obs nav.tabs {border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:6px}
+.obs .topic-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(355px,100%),1fr));gap:16px;margin-top:20px}
+.obs .tile {border:1px solid var(--line);border-radius:16px;padding:18px;justify-content:space-between;align-items:stretch}
+.obs .tile:hover {border-color:var(--border)}.obs button.topic-title {color:var(--ink);font-weight:600;font-size:16px;text-align:left;justify-content:flex-start;gap:9px;padding-left:0}
+.obs .clamp {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;white-space:normal}
+.obs .pill {display:inline-block;font-size:12px;background:var(--tint);color:var(--blue);padding:2px 8px;border-radius:8px;font-variant-numeric:tabular-nums}
+.obs .dot {width:7px;height:7px;background:var(--blue);border-radius:50%}
+.obs .entry,.obs .source {border-bottom:1px solid var(--line);padding:16px 0}.obs .entry>*+* {margin-top:7px}.obs .entry:last-child {border:0}
+.obs .entry p,.obs .passage p,.obs blockquote {line-height:1.8}.obs .entry h3 {font-size:16px}.obs .source.stack,.obs .passage.stack {gap:7px}
+.obs .summary {border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:8px;background:linear-gradient(135deg,color-mix(in srgb,var(--blue) 4%,var(--bg)),var(--bg) 80%)}
+.obs .citations {display:inline-flex;margin-top:3px;gap:5px}.obs .ref {display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:500}
+.obs .previous {border-left:2px solid var(--border);padding:4px 12px;color:var(--dim)}
+.obs .passage {padding:12px 0}.obs .passage.chosen {background:var(--tint);padding:12px;border-radius:10px}
+.obs blockquote mark {color:var(--ink);background:color-mix(in srgb,var(--blue) 20%,var(--tile));text-decoration:underline;text-decoration-color:var(--blue);text-underline-offset:3px}
+.obs .version+.version {border-top:1px solid var(--border);padding-top:22px}
+.obs .scroll-table {overflow:auto}.obs table {border-collapse:collapse;min-width:470px;width:100%;text-align:left;font-size:13px}
+.obs th,.obs td {padding:10px;border-bottom:1px solid var(--line);vertical-align:top}.obs td:first-child {width:25%}
+.obs .bars {gap:3px}.obs .bars a {width:15px;height:22px;border-radius:3px;background:var(--blue)}.obs .bars a:hover {opacity:.7}
+.obs dialog {color:var(--ink);background:var(--bg);border:1px solid var(--line);width:min(600px,96vw);max-width:none;max-height:90dvh;padding:0;margin:auto;border-radius:18px;overflow:hidden;box-shadow:0 16px 70px color-mix(in srgb,var(--ink) 10%,transparent)}
+.obs dialog::backdrop {background:color-mix(in srgb,var(--dim) 30%,transparent);backdrop-filter:blur(2px)}
+.obs .dialog-inner {display:flex;flex-direction:column;max-height:89dvh}.obs .dialog-body {overflow:auto;min-height:0;padding:20px 24px 26px;overscroll-behavior:contain}
+.obs .dialog-head {border-bottom:1px solid var(--line);padding:15px 20px}.obs .drawer {margin:0 0 0 auto;border-radius:0;height:100dvh;max-height:none;width:min(520px,100vw)}
+.obs .drawer .dialog-inner {max-height:100dvh}.obs .dialog-body label.row {align-items:flex-start}.obs .dialog-body input[type=checkbox] {margin-top:3px}
+.obs .submit-strip {position:sticky;bottom:-26px;margin:0 -4px -16px;background:var(--bg);padding:12px 4px;border-top:1px solid var(--line);z-index:1}
+.obs .picker.stack {gap:5px}.obs .picker .row {align-items:flex-end}.obs .picker label.grow {min-width:min(240px,100%)}
+@container observatory (max-width:590px) {
+  .obs .obs-page {padding-top:20px}.obs h1 {font-size:20px}.obs .options .tabs {min-width:100%}
+  .obs .tabs button {padding:6px}.obs .summary {padding:14px}.obs .dialog-body {padding:16px}
+  .obs .welcome {margin-top:24px}.obs .welcome h2 {font-size:19px}.obs .tabs {gap:0}
+}

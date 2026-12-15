@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Observatory",
+    "description": "Open Observatory in the sidebar to track topics, read original sources and revisit clips. Checks run when DSH opens or reconnects, or on demand. Optional search and analysis send questions, instructions, queries or public excerpts to your configured providers and may incur charges. Disabling the plugin stops checks and keeps local history."
+  }
+}

@@ -1,0 +1,7 @@
+node_modules/
+.playwright-cli/
+.check/
+*.sqlite*
+*.tgz
+*.log
+.env*
