@@ -1,8 +1,8 @@
 {
   "name": "@local/observatory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "观测站 · 在 DSH 持续跟进问题，查看变化与原件",
+  "description": "观测站 · 在 DSH 对话和工作台中搜集、整理与持续跟进资料",
   "type": "module",
   "engines": {"node": ">=24", "dsh": "^0.3.0-rc.2"},
   "exports": {
@@ -12,13 +12,24 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "server", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "PROJECT.md", "README.md"],
+  "files": ["index.js", "server", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "PROJECT.md", "README.md", "docs/COMPATIBILITY.md"],
   "dsh": {
     "bundle": {"patch": "./cordis.patch.yml"},
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-connection"]
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-commands",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
     }
   },
   "scripts": {

@@ -1,0 +1,228 @@
+.obv .os-studio {
+  container: os-studio / inline-size;
+  width: 100%;
+  min-width: 0;
+  color: var(--ob-ink);
+  font: inherit;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.obv .os-studio * { box-sizing: border-box; min-width: 0 }
+.obv .os-studio fieldset {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 14px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.obv .os-studio strong { font-weight: 600 }
+.obv .os-studio svg { flex: none }
+.obv .os-studio button:not(.ob-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ob-muted);
+  cursor: pointer;
+  font: inherit;
+}
+.obv .os-studio button:not(.ob-btn):enabled:hover { color: var(--ob-ink); background: var(--ob-soft) }
+.obv .os-studio button:not(.ob-btn):disabled { opacity: .35; cursor: default }
+.obv .os-studio button:focus-visible, .obv .os-studio .os-scroll:focus-visible {
+  outline: 2px solid var(--ob-brand); outline-offset: 1px;
+}
+.obv .os-studio .os-line, .obv .os-studio .os-actions {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+}
+.obv .os-studio .os-actions { margin-inline-start: auto; gap: 3px; justify-content: flex-end }
+.obv .os-studio .os-line > strong { flex: 1 1 70px }
+.obv .os-studio .os-hint { color: var(--ob-muted); font-size: 12px; line-height: 1.55 }
+.obv .os-studio .os-count {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ob-soft);
+  color: var(--ob-muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
+}
+.obv .os-studio .os-action { width: 29px; height: 29px; flex: none }
+.obv .os-studio .os-tabs { display: flex; gap: 18px }
+.obv .os-studio .os-toolbar { border-bottom: 1px solid var(--ob-line); padding-bottom: 9px }
+.obv .os-studio .os-tabs button { position: relative; min-height: 34px; gap: 6px; font-weight: 500 }
+.obv .os-studio .os-tabs button[aria-pressed=true] { color: var(--ob-ink); font-weight: 600 }
+.obv .os-studio .os-tabs [aria-pressed=true]::after {
+  content: ''; position: absolute; inset: auto 0 -10px; height: 2px; background: var(--ob-brand);
+}
+.obv .os-studio .os-tabs [aria-pressed=true] .os-count, .obv .os-studio .os-glyph, .obv .os-studio .os-success {
+  background: var(--ob-tint); color: var(--ob-brand);
+}
+.obv .os-studio .os-builtins, .obv .os-studio .os-templates {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; align-items: start;
+}
+.obv .os-studio .os-built, .obv .os-studio .os-layout, .obv .os-studio .os-list, .obv .os-studio .os-rows {
+  background: var(--ob-card); border: 1px solid var(--ob-line); border-radius: 12px;
+}
+.obv .os-studio .os-built {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; padding: 8px;
+}
+.obv .os-studio .os-built:hover, .obv .os-studio .os-built:focus-within { border-color: var(--ob-border) }
+.obv .os-studio .os-built .os-line { gap: 0; min-height: 29px; padding-inline-start: 3px; font-size: 13px }
+.obv .os-studio .os-built .os-line > strong { flex-basis: 45px }
+.obv .os-studio .os-diagram {
+  width: 100%; height: 65px; padding: 8px 4px; color: var(--ob-brand); background: var(--ob-tint); border-radius: 7px;
+}
+.obv .os-studio .os-paper { fill: var(--ob-card); stroke-width: 1.4 }
+.obv .os-studio .os-add { min-height: 29px; padding: 4px 9px; font-size: 13px }
+.obv .os-studio .os-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 22px 14px; border: 1px dashed var(--ob-border); border-radius: 12px;
+  text-align: center; font-size: 13px; color: var(--ob-muted);
+}
+.obv .os-studio .os-item { padding: 12px; gap: 10px }
+.obv .os-studio .os-item + .os-item { border-top: 1px solid var(--ob-line) }
+.obv .os-studio .os-glyph { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px }
+.obv .os-studio .os-desc { flex: 1 1 165px }
+.obv .os-studio .os-desc .os-hint { margin-top: 3px }
+.obv .os-studio .os-confirm, .obv .os-studio .os-error, .obv .os-studio .os-success {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 13px; border-radius: 8px;
+}
+.obv .os-studio .os-confirm { flex: 1 0 100%; flex-wrap: wrap; background: var(--ob-soft) }
+.obv .os-studio .os-delete, .obv .os-studio .os-error { color: var(--ob-bad); background: var(--ob-card) }
+.obv .os-studio .os-delete { border-color: currentColor }
+.obv .os-studio .os-error { flex-basis: 100%; border: 1px solid var(--ob-line) }
+
+/* Designer */
+.obv .os-studio .os-workbench {
+  display: grid; gap: 16px 20px; align-items: start;
+  grid-template-areas: 'setup inspector' 'order inspector';
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+  grid-template-rows: auto 1fr;
+}
+.obv .os-studio .os-setup, .obv .os-studio .os-inspector, .obv .os-studio .os-order,
+.obv .os-studio .os-label, .obv .os-studio .os-sample, .obv .os-studio .os-footer {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
+}
+.obv .os-studio .os-setup { grid-area: setup }
+.obv .os-studio .os-label { font-weight: 600; gap: 7px }
+.obv .os-studio input.ob-field { width: 100%; font-weight: 400 }
+.obv .os-studio .os-choices {
+  display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--ob-soft);
+}
+.obv .os-studio .os-choices button { flex: 1 1 auto; padding: 6px 7px; font-size: 13px; line-height: 1.3 }
+.obv .os-studio .os-choices button[aria-pressed=true], .obv .os-studio .os-choices button[aria-pressed=true]:enabled:hover {
+  color: var(--ob-ink); background: var(--ob-card); box-shadow: 0 1px 3px var(--ob-line); font-weight: 600;
+}
+.obv .os-studio .os-choices button[aria-pressed=true] svg { color: var(--ob-brand) }
+.obv .os-studio .os-order { grid-area: order }
+.obv .os-studio .os-rows { padding: 3px 6px }
+.obv .os-studio .os-field-row {
+  position: relative; display: flex; align-items: center; gap: 2px; min-height: 36px; font-size: 13px;
+}
+.obv .os-studio .os-field-row + .os-field-row { border-top: 1px solid var(--ob-line) }
+.obv .os-studio .os-off { color: var(--ob-muted) }
+.obv .os-studio .os-field-row label { display: flex; align-items: center; flex: 1; gap: 8px; padding: 7px 0; cursor: pointer }
+.obv .os-studio .os-field-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--ob-brand) }
+.obv .os-studio .os-field-row .os-hint { margin-inline-end: 4px }
+.obv .os-studio .os-grip { display: grid; place-items: center; width: 23px; height: 34px; color: var(--ob-muted) }
+.obv .os-studio .os-grip[draggable=true] { cursor: grab; user-select: none }
+.obv .os-studio .os-grip[draggable=true]:hover { color: var(--ob-brand) }
+.obv .os-studio .os-moving { background: var(--ob-tint) }
+.obv .os-studio .os-field-row[data-edge]::after {
+  content: ''; position: absolute; inset: -1px 0 auto; height: 2px; border-radius: 2px;
+  background: var(--ob-brand); pointer-events: none; z-index: 1;
+}
+.obv .os-studio .os-field-row[data-edge=after]::after { top: auto; bottom: -1px }
+.obv .os-studio .os-sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden }
+.obv .os-studio .os-inspector { grid-area: inspector; font-size: 13px }
+.obv .os-studio .os-inspector .os-choices button { padding-inline: 11px }
+.obv .os-studio .os-inspector input.os-limit { width: 78px; text-align: center }
+.obv .os-studio button.os-switch { color: var(--ob-ink); justify-content: space-between; min-height: 31px }
+.obv .os-studio .os-switch span {
+  display: flex; width: 33px; padding: 3px; background: var(--ob-muted); border-radius: 20px;
+}
+.obv .os-studio .os-switch span::before { content: ''; width: 14px; height: 14px; background: var(--ob-card); border-radius: 50% }
+.obv .os-studio .os-switch[aria-checked=true] span { background: var(--ob-brand); justify-content: flex-end }
+.obv .os-studio .os-footer {
+  position: sticky; bottom: 0; z-index: 2; margin-top: 16px; padding: 10px 0 3px;
+  border-top: 1px solid var(--ob-line); background: var(--ob-card);
+}
+
+/* The preview renders only local sample values. */
+.obv .os-studio .os-sample { padding: 13px; background: var(--ob-soft); border-radius: 12px; margin-bottom: 3px }
+.obv .os-studio .os-record {
+  --os-gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--ob-line);
+  border-radius: 10px;
+  background: var(--ob-card);
+  font-size: 13px;
+}
+.obv .os-studio .os-compact { --os-gap: 5px; padding: 9px; font-size: 12px }
+.obv .os-studio .os-accent { border-inline-start: 3px solid var(--ob-brand) }
+.obv .os-studio .os-heading { display: block; border-bottom: 1px solid var(--ob-line); padding-bottom: var(--os-gap); margin-bottom: var(--os-gap) }
+.obv .os-studio .os-flow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--os-gap) 9px }
+.obv .os-studio .os-timeline .os-flow { position: relative; padding-inline-start: 14px; border-inline-start: 1px solid var(--ob-border); margin-inline-start: 3px }
+.obv .os-studio .os-timeline .os-flow::before {
+  content: ''; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--ob-brand);
+  top: 5px; inset-inline-start: -4.5px; box-shadow: 0 0 0 3px var(--ob-card);
+}
+.obv .os-studio .os-value { font-size: 12px; color: var(--ob-muted) }
+.obv .os-studio .os-v-image, .obv .os-studio .os-v-title, .obv .os-studio .os-v-text { flex-basis: 100% }
+.obv .os-studio .os-v-title { color: var(--ob-ink); font-size: 1.09em; font-weight: 600 }
+.obv .os-studio .os-v-text { font-size: inherit; line-height: 1.6 }
+.obv .os-studio .os-v-url { display: inline-flex; gap: 3px; align-items: center; color: var(--ob-brand) }
+.obv .os-studio .os-proof { display: block; width: 100%; height: 74px; background: var(--ob-tint); color: var(--ob-brand); border-radius: 6px }
+.obv .os-studio .os-compact .os-proof { height: 50px }
+.obv .os-studio .os-scroll { overflow-x: auto; scrollbar-width: thin }
+.obv .os-studio .os-scroll table { border-collapse: collapse; width: 100%; text-align: start }
+.obv .os-studio .os-scroll th, .obv .os-studio .os-scroll td { text-align: start; vertical-align: top; padding: var(--os-gap); min-width: 85px }
+.obv .os-studio .os-scroll th { background: var(--ob-soft); font-weight: 500; font-size: 12px }
+.obv .os-studio .os-scroll .os-proof, .obv .os-studio .os-scroll .os-v-text { display: block; width: 140px }
+
+/* Templates */
+.obv .os-studio .os-save-template, .obv .os-studio .os-layout {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; padding: 12px;
+}
+.obv .os-studio .os-save-template { background: var(--ob-soft); border-radius: 12px; gap: 10px }
+.obv .os-studio .os-save-template input { flex: 1 1 145px; background: var(--ob-card) }
+.obv .os-studio .os-map { display: grid; gap: 5px; background: var(--ob-soft); border-radius: 8px; padding: 7px }
+.obv .os-studio .os-double { grid-template-columns: repeat(2,minmax(0,1fr)) }
+.obv .os-studio .os-map > span {
+  display: flex; align-items: center; gap: 6px; padding: 8px;
+  font-size: 12px; background: var(--ob-card); border-radius: 5px; border: 1px solid var(--ob-line);
+}
+.obv .os-studio .os-map svg { color: var(--ob-brand) }
+.obv .os-studio .os-map span span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.obv .os-studio button.os-expand { color: var(--ob-brand); min-height: 24px }
+
+@container os-studio (min-width: 540px) {
+  .obv .os-studio .os-builtins { grid-template-columns: repeat(4,minmax(0,1fr)) }
+}
+@container os-studio (max-width: 595px) {
+  .obv .os-studio .os-workbench { grid-template-areas: 'setup' 'order' 'inspector'; grid-template-columns: minmax(0,1fr); grid-template-rows: auto }
+  .obv .os-studio .os-templates { grid-template-columns: minmax(0,1fr) }
+}
+@container os-studio (max-width: 405px) {
+  .obv .os-studio .os-tabs { flex-basis: 100%; justify-content: space-between; gap: 8px }
+  .obv .os-studio .os-tabs button { font-size: 13px }
+  .obv .os-studio .os-tabs [aria-pressed=true]::after { bottom: 0 }
+  .obv .os-studio .os-toolbar .ob-btn, .obv .os-studio .os-save-template .ob-btn { width: 100% }
+  .obv .os-studio .os-choices button { padding-inline: 4px; gap: 3px; font-size: 12px }
+  .obv .os-studio .os-field-row { min-height: 40px }
+  .obv .os-studio .os-item .os-actions { flex-basis: 100% }
+  .obv .os-studio .os-desc { flex-basis: 135px }
+}
+@container os-studio (max-width: 300px) {
+  .obv .os-studio .os-setup .os-choices svg { display: none }
+  .obv .os-studio .os-inspector .os-choices button { padding-inline: 6px }
+  .obv .os-studio .os-builtins { gap: 6px }
+  .obv .os-studio .os-built { padding: 6px }
+}

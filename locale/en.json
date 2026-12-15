@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Observatory",
-    "description": "Open Observatory in the sidebar to track topics, read original sources and revisit clips. Checks run when DSH opens or reconnects, or on demand. Optional search and analysis send questions, instructions, queries or public excerpts to your configured providers and may incur charges. Disabling the plugin stops checks and keeps local history."
+    "description": "Organize projects in the main area and sidebar with cards, timelines, notes and tables. Add material by hand, in conversations or through DSH schedules. Projects, widgets and templates stay on this device. Using an agent can share project material with configured providers and incur charges."
   }
 }

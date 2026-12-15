@@ -1,0 +1,121 @@
+.obv .obf-scope {
+  color: var(--ob-ink);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  accent-color: var(--ob-brand);
+}
+.obv .obf-scope *, .obv .obf-scope *::before {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.obv .obf-scope form, .obv fieldset.obf-stack {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  width: 100%;
+}
+.obv .obf-stack, .obv .obf-section, .obv .obf-entry, .obv .obf-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+  align-content: start;
+}
+.obv .obf-pair, .obv .obf-choices, .obv .obf-timing {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(162px, 100%), 1fr));
+  gap: 12px;
+}
+.obv .obf-timing { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)) }
+.obv .obf-field { gap: 6px; margin: 0 }
+.obv .obf-label, .obv .obf-row, .obv .obf-actions, .obv .obf-meta, .obv .obf-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.obv .obf-scope strong, .obv .obf-label { font-size: 13px; font-weight: 600; color: var(--ob-ink) }
+.obv .obf-label svg { color: var(--ob-muted) }
+.obv .obf-scope svg { flex-shrink: 0 }
+.obv .obf-scope .ob-field {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 36px;
+  margin: 0;
+  font: inherit;
+  font-weight: 400;
+  line-height: 1.55;
+  padding: 7px 10px;
+}
+.obv .obf-scope textarea.ob-field { resize: vertical; min-height: 72px; line-height: 1.7 }
+.obv .obf-scope .ob-field::placeholder { color: var(--ob-muted) }
+.obv .obf-scope .ob-field:focus { border-color: var(--ob-brand) }
+.obv .obf-scope :focus-visible { outline: 2px solid var(--ob-brand); outline-offset: 2px }
+.obv .obf-scope progress { width: 100%; height: 4px; align-self: center }
+.obv .obf-scope small, .obv .obf-hint, .obv .obf-meta {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ob-muted);
+  font-weight: 400;
+}
+.obv .obf-error { color: var(--ob-bad); font-size: 12px }
+.obv .obf-row { gap: 8px 12px }
+.obv .obf-actions { justify-content: flex-end; gap: 8px }
+.obv .obf-scope .ob-btn { min-height: 33px; max-width: 100%; white-space: normal; line-height: 1.35 }
+.obv .obf-scope .ob-primary { padding-inline: 16px }
+.obv .obf-scope .ob-btn.obf-danger, .obv .obf-scope .obf-delete:hover { color: var(--ob-bad) }
+.obv .obf-actions .obf-danger.ob-quiet { margin-inline-end: auto }
+.obv .obf-section {
+  gap: 9px;
+  padding-block-start: 16px;
+  border-top: 1px solid var(--ob-line);
+}
+.obv .obf-section > strong + .obf-hint { margin-top: -5px }
+.obv .obf-limit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(68px, 20%) 32px;
+  align-items: center;
+  gap: 7px;
+}
+.obv .obf-limit .ob-field { padding-inline: 8px; font-variant-numeric: tabular-nums }
+.obv .obf-scope .obf-delete { width: 32px; padding: 0; color: var(--ob-muted) }
+.obv .obf-scope .obf-add { color: var(--ob-brand); justify-self: start }
+.obv .obf-choices { gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr)) }
+.obv .obf-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  cursor: pointer;
+  line-height: 1.45;
+  border: 1px solid var(--ob-line);
+  border-radius: 8px;
+  background: var(--ob-card);
+}
+.obv .obf-choice:has(:checked) { background: var(--ob-soft) }
+.obv .obf-choice:hover { border-color: var(--ob-border) }
+.obv .obf-choice input[type=checkbox] { flex: none; margin: 0; width: 15px; height: 15px; cursor: pointer }
+.obv .obf-entry { gap: 8px; margin: 0 }
+.obv .obf-entry h3 { margin: 0; font-size: 17px; line-height: 1.5; color: var(--ob-ink); font-weight: 600 }
+.obv .obf-copy { white-space: pre-wrap; line-height: 1.8; font-size: 14px; padding-top: 4px }
+.obv .obf-meta { gap: 4px 10px; font-variant-numeric: tabular-nums }
+.obv .obf-meta span + span::before { content: ''; border-inline-start: 1px solid var(--ob-border); margin-inline-end: 10px }
+.obv a.obf-link { text-decoration: none; color: var(--ob-brand); font-weight: 500; gap: 5px; min-height: 30px }
+.obv a.obf-link:hover { text-decoration: underline; text-underline-offset: 3px }
+.obv .obf-history { border-radius: 9px; background: var(--ob-soft); padding-inline: 12px }
+.obv .obf-history summary { padding-block: 10px; cursor: pointer; color: var(--ob-muted); font-size: 12px }
+.obv .obf-history summary:hover, .obv .obf-history[open] summary { color: var(--ob-ink) }
+.obv .obf-history .obf-entry { padding: 4px 0 12px }
+.obv .obf-history h3 { font-size: 14px }
+.obv .obf-history .obf-copy { font-size: 13px }
+.obv .obf-status { border-radius: 10px; background: var(--ob-soft); padding: 11px 14px }
+.obv .obf-status .obf-label svg { color: var(--ob-brand) }
+.obv .obf-status .obf-meta { margin-block: 3px }
+.obv .obf-status .obf-refresh { color: var(--ob-muted); font-size: 12px; margin-inline-start: auto }
+.obv .obf-live { color: var(--ob-brand); background: var(--ob-tint); border-radius: 6px; font-size: 12px; padding: 2px 7px }
+.obv .obf-dates { margin: 0 }
+.obv .obf-dates > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding-top: 6px }
+.obv .obf-dates dt { color: var(--ob-muted); font-size: 12px }
+.obv .obf-dates dd { margin: 0; font-weight: 500; font-variant-numeric: tabular-nums }

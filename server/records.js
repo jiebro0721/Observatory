@@ -1,0 +1,214 @@
+import { randomUUID } from 'node:crypto'
+import { cleanUrl, identify, videoPart } from './links.js'
+
+const MAX_HISTORY = 10
+const MAX_BATCH = 60
+const excerptFields = ['title', 'text', 'image', 'author', 'date']
+const aliases = new Map([
+  ['b站', 'B站'], ['bilibili', 'B站'], ['哔哩哔哩', 'B站'], ['zhihu', '知乎'],
+  ['x', 'X'], ['twitter', 'X'], ['推特', 'X'], ['github', 'GitHub'],
+  ['youtube', 'YouTube'], ['公众号', '微信公众号'], ['rss', 'RSS / Atom'], ['rss/atom', 'RSS / Atom'],
+])
+
+function object(value) {
+  return value && typeof value === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+}
+
+function field(value, name, limit) {
+  if (value == null) return ''
+  if (typeof value !== 'string') throw new Error(`${name}必须是文字`)
+  const text = value.trim()
+  if (text.length > limit) throw new Error(`${name}不能超过 ${limit} 个字符`)
+  return text
+}
+
+function channelName(value) {
+  const name = field(value, '渠道名称', 256).normalize('NFKC').trim()
+  if (!name || name.length > 256 || /[\x00-\x1f\x7f]/.test(name) || name === 'prototype' || Object.hasOwn(Object.prototype, name)) {
+    throw new Error('请提供有效的渠道名称')
+  }
+  return aliases.get(name.toLowerCase().replace(/\s+/g, '')) || name
+}
+
+export function normalizeLimits(limits = {}) {
+  if (!object(limits)) throw new Error('渠道上限必须是按渠道名称填写的对象')
+  const result = {}
+  for (const [key, value] of Object.entries(limits)) {
+    const channel = channelName(key)
+    if (!Number.isInteger(value) || value < 1 || value > 1000) throw new Error('渠道上限必须是 1 至 1000 的整数')
+    if (Object.hasOwn(result, channel)) throw new Error(`渠道 ${channel} 重复设置了上限`)
+    result[channel] = value
+  }
+  return result
+}
+
+// Keep the cleaned direct link for opening. Only the lookup key collapses
+// alternate entry points, playback cursors and ordering of query parameters.
+function identity(href) {
+  const url = new URL(href)
+  const { hostname: host, pathname: path, searchParams: query } = url
+  if (!url.port && /^(?:(?:www|m)\.)?zhihu\.com$/.test(host)) {
+    const answer = /^\/(?:question\/\d+\/)?answer\/(\d+)\/?$/.exec(path)
+    if (answer) return `zhihu:answer:${answer[1]}`
+    const post = /^\/(question|pin|p)\/(\d+)\/?$/.exec(path)
+    if (post) return `zhihu:${post[1]}:${post[2]}`
+  }
+  if (!url.port && host === 'zhuanlan.zhihu.com' && /^\/p\/\d+\/?$/.test(path)) return `zhihu:p:${path.split('/')[2]}`
+  if (!url.port && /^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$/.test(host)) {
+    const post = /^\/(?:\w+|i\/web)\/status(?:es)?\/(\d+)(?:\/|$)/.exec(path)
+    if (post) return `x:${post[1]}`
+  }
+  if (!url.port && /^(?:(?:www|m|player)\.)?bilibili\.com$/.test(host)) {
+    const player = host === 'player.bilibili.com' && path === '/player.html' && !query.has('episodeId')
+    const id = player ? query.get('bvid') || `av${query.get('aid')}` : /^\/video\/(\w+)\/?$/.exec(path)?.[1]
+    if (id && /^(?:BV[\da-z]+|av\d+)$/i.test(id)) {
+      const part = query.has('cid') ? `cid:${query.get('cid')}` : `p:${videoPart(url) || 1}`
+      return `bili:${id.slice(0, 2).toLowerCase()}${id.slice(2)}:${part}`
+    }
+  }
+  // A short code identifies only itself. Resolving it to a BV id needs a request.
+  if (/(^|\.)(b23\.tv|bili2233\.cn)$/.test(host) || (/(^|\.)bilibili\.com$/.test(host) && path.startsWith('/bangumi/play/'))) {
+    for (const key of ['t', 'start', 'end', 'time_continue', 'start_progress']) query.delete(key)
+    if (url.hash.startsWith('#t=')) url.hash = ''
+  }
+  if (!url.port && /^(?:(?:www|m|music)\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/.test(host)) {
+    const id = host === 'youtu.be' ? path.slice(1).replace(/\/$/, '')
+      : path === '/watch' ? query.get('v') : /^\/(?:embed|shorts|live)\/([\w-]+)\/?$/.exec(path)?.[1]
+    if (id && /^[\w-]+$/.test(id)) return `youtube:${id}`
+  }
+  if (!url.port && /^(?:www\.|api\.)?github\.com$/.test(host)) {
+    const github = new URL(identify(href).url)
+    github.protocol = 'https:'
+    if (github.hostname === 'www.github.com') github.hostname = 'github.com'
+    // Only owner and repository are case-insensitive, file names and tags aren't.
+    if (github.hostname === 'github.com') github.pathname = github.pathname.replace(/^\/[^/]+\/[^/]+/, prefix => prefix.toLowerCase())
+    github.searchParams.sort()
+    return github.href
+  }
+  query.sort()
+  return url.href
+}
+
+function publicationDate(value) {
+  const date = field(value, '发布日期', 64)
+  if (!date) return ''
+  const day = date.slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?$/.test(date)
+    || !Number.isFinite(Date.parse(date)) || new Date(day).toISOString().slice(0, 10) !== day) {
+    throw new Error('发布日期请填写有效的 YYYY-MM-DD 或 ISO 日期时间，也可以留空')
+  }
+  return date
+}
+
+function readItem(item, manual) {
+  if (!object(item)) throw new Error('资料必须是对象')
+  const id = field(item.id, '资料编号', 128)
+  const title = field(item.title, '标题', 240)
+  const text = field(item.text, '摘要', 12000)
+  const author = field(item.author, '作者', 240)
+  const date = publicationDate(item.date)
+  const source = field(item.url, '原件网址', 8192)
+  const imageUrl = field(item.image, '图片网址', 8192)
+  if (!manual && !source) throw new Error('自动收集的资料必须有公开原件网址')
+  if (!title && !text && !source && !imageUrl) throw new Error('请填写资料内容或原件网址')
+  const url = source && cleanUrl(source)
+  const image = imageUrl && cleanUrl(imageUrl)
+  const host = url && new URL(url).hostname
+  const platform = url && (/(^|\.)github\.com$/.test(host) ? 'GitHub' : identify(url).platform)
+  const label = field(item.channel, '渠道名称', 256)
+  const channel = channelName(platform && platform !== host ? platform : label || host || '我的笔记')
+  return { id, key: url && identity(url), data: { title, text, url, image, channel, author, date } }
+}
+
+// Keep first-hit order and fill in missing evidence from later hits in the same
+// batch. Replaying that batch must not create alternating revisions.
+function readBatch(items, manual) {
+  const batch = items.map(item => readItem(item, manual))
+  if (manual) return batch
+  const unique = new Map()
+  for (const entry of batch) {
+    const first = unique.get(entry.key)
+    if (!first) {
+      unique.set(entry.key, entry)
+      continue
+    }
+    if (first.id && entry.id && first.id !== entry.id) throw new Error('同一原件对应多个资料编号')
+    first.id ||= entry.id
+    for (const key of excerptFields) first.data[key] ||= entry.data[key]
+  }
+  return [...unique.values()]
+}
+
+function revise(record, data, manual, runId, now) {
+  // A subsequent hit can be a partial excerpt. Do not clear previous evidence
+  // or change a direct link just because the search used another URL alias.
+  if (!manual) {
+    data.url = record.url
+    data.channel = record.channel
+    for (const key of excerptFields) data[key] ||= record[key]
+  }
+  if (Object.keys(data).every(key => record[key] === data[key])) return false
+  const { history, ...previous } = record
+  history.push(previous)
+  if (history.length > MAX_HISTORY) history.splice(1, history.length - MAX_HISTORY)
+  Object.assign(record, data, { updated: now, unread: !manual, manual, runId: manual ? '' : runId })
+  return true
+}
+
+// The caller saves/discards the whole project transactionally. run.counts is
+// the persisted number of new records per channel, shared by pages and retries.
+// Only changed records appear in ids, in the order received.
+export function applyRecords(project, { items, runId, manual = false, now = Date.now() }) {
+  if (!Array.isArray(items) || (!manual && items.length > MAX_BATCH)) throw new Error('请提交资料数组，自动收集每次最多 60 条')
+  if (typeof manual !== 'boolean' || !Number.isSafeInteger(now) || now < 0) throw new Error('资料写入参数无效')
+  const run = !manual && typeof runId === 'string' && runId && project.runs?.find(entry => entry.id === runId)
+  if (!manual && !run) throw new Error('找不到本工程的搜集轮次，请核对轮次编号')
+  const limits = manual ? {} : normalizeLimits(run.limits??project.limits)
+  const batch = readBatch(items, manual)
+  const report = { added: 0, updated: 0, skipped: items.length - batch.length, limited: 0, ids: [] }
+  const byId = new Map(), byUrl = new Map()
+  for (const record of project.records) {
+    byId.set(record.id, record)
+    if (record.url) byUrl.set(identity(record.url), record)
+  }
+  for (const { id, key, data } of batch) {
+    const record = id ? byId.get(id) : byUrl.get(key)
+    if (id && !record) throw new Error('找不到要编辑的资料')
+    if (id && !manual && byUrl.get(key) !== record) throw new Error('原件网址与资料编号不匹配')
+    if (id && key && byUrl.has(key) && byUrl.get(key) !== record) throw new Error('该原件网址已有另一条资料')
+    if (record && (manual ? !id : record.manual)) {
+      report.skipped++
+      continue
+    }
+    if (!data.title && (manual || !record)) data.title = data.url ? new URL(data.url).hostname.slice(0, 240) : '我的笔记'
+    if (record) {
+      const oldKey = record.url && identity(record.url)
+      if (!revise(record, data, manual, runId, now)) {
+        report.skipped++
+        continue
+      }
+      if (oldKey && oldKey !== key) byUrl.delete(oldKey)
+      if (key) byUrl.set(key, record)
+      report.updated++
+      report.ids.push(record.id)
+      continue
+    }
+    if (!manual) {
+      const counts = run.counts ??= {}
+      const used = counts[data.channel] ?? 0
+      if (!Number.isSafeInteger(used) || used < 0) throw new Error('本轮渠道计数无效')
+      if (used >= (limits[data.channel] ?? Infinity)) {
+        report.limited++
+        continue
+      }
+      counts[data.channel] = used + 1
+    }
+    const added = { id: randomUUID(), ...data, created: now, updated: now, unread: !manual, manual, history: [], runId: manual ? '' : runId }
+    project.records.push(added)
+    byId.set(added.id, added)
+    if (key) byUrl.set(key, added)
+    report.added++
+    report.ids.push(added.id)
+  }
+  return report
+}
