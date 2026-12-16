@@ -35,6 +35,41 @@ const card = {
   title: '摘录卡', kind: 'cards', fields: ['title', 'text', 'url'], density: 'compact', accent: true, limit: 5,
 }
 
+test('视图缓存按页面和会话区分，未修改时不重复读取正文，异窗修改后更新关联与缩览', t => {
+  const { desk, edit, open } = fixture(t)
+  const goal='🌙'.repeat(50),p=desk.create({goal}),sid='local-sidepanel'
+  assert.equal(p.title,'🌙'.repeat(42))
+  const other=open()
+  const home=desk.action({action:'view'})
+  assert.deepEqual(home.projects[0].widgetTitles,p.layout.widgets.map(w=>w.title))
+  assert.equal(home.projects[0].columns,p.layout.columns)
+  const main=desk.readView({token:home.token,project:p.id})
+  assert.equal(main.project.id,p.id)
+  const get=token=>desk.action({action:'view',project:p.id,sessionId:sid,token})
+  const side=get(main.token)
+  assert.equal(side.binding,null)
+  const original=desk.details
+  desk.details=()=>assert.fail('缓存命中不应读取工程')
+  assert.deepEqual(get(side.token),{unchanged:true,token:side.token})
+  desk.details=original
+  other.bind(sid,p.id)
+  const linked=get(side.token)
+  assert.equal(linked.binding.id,p.id)
+  const next=edit(p,'record',{item:{title:'初次手记',channel:'手记'}})
+  other.action({action:'settings',project:p.id,revision:next.revision,title:'观察日记'})
+  assert.equal(get(linked.token).binding.title,'观察日记')
+  const preview=desk.readView({token:home.token}).projects[0]
+  assert.equal(preview.latest,'初次手记');assert.equal(preview.channel,'手记')
+  const first=desk.start(p.id,sid,'A'),second=desk.start(p.id,sid,'B')
+  desk.fail(p.id,second.id,'测试')
+  assert.equal(desk.overview().projects[0].status,'running')
+  desk.fail(p.id,first.id,'测试')
+  assert.equal(desk.overview().projects[0].status,'failed')
+  const view=get()
+  edit(view.project,'archive')
+  assert.equal(get(view.token).binding,null)
+})
+
 test('从空白画布手动录入、修订、收藏和置顶，不创建对话、工作区或任务', t => {
   const { desk, edit, root } = fixture(t)
   assert.throws(() => desk.action({ action: 'create', title: '  ' }))

@@ -30,7 +30,7 @@ test('DSH 插件清单与客户端实际依赖、语言包、宿主入口和锁�
 })
 
 test('新版工作台样式局部生效，颜色取自主题，画布以自身宽度决定列数',async()=>{
-  for(const file of ['workbench','canvas','studio','forms']){
+  for(const file of ['workbench','canvas','studio','forms','transfer']){
     const css=await read(`ui/${file}.css`)
     const result=await transform(css,{loader:'css',target:'es2022'})
     assert.deepEqual(result.warnings,[])

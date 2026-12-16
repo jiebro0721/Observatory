@@ -75,7 +75,9 @@ function Field({label, icon, optional, rows, children, ...props}) {
 
 function SaveForm({t, close, submit, save, children}) {
   const {busy, run} = useRequest()
-  return <form autoComplete="off" onSubmit={event => {
+  return <form autoComplete="off" onKeyDown={event=>{
+    if(event.key==='Enter'&&(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229))event.preventDefault()
+  }} onSubmit={event => {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form)
@@ -165,6 +167,7 @@ function Entry({t, item}) {
   const {title, channel, author, date, text, image, url} = item
   return <article className="obf-entry">
     {title && <h3>{title}</h3>}
+    {React.isValidElement(item.illustration)&&item.illustration}
     <div className="obf-meta">{[channel === '我的笔记' ? t('我的笔记') : channel, author, date].filter(Boolean).map((part,i) => <span key={i}>{part}</span>)}</div>
     {(url || image) && <div className="obf-row">
       <Source url={url} label={t('查看原件')} icon="link"/>

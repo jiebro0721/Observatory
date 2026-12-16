@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+import { Buffer, isUtf8 } from 'node:buffer'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 // rows on open. No paths, installation defaults or legacy topics are imported.
 const format = 1
 const application = 0x4f425356 // OBSV
+const projectRows = 'SELECT id, code, CAST(document AS BLOB) AS bytes FROM projects'
 const schema = `
   CREATE TABLE projects (
     id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, document TEXT NOT NULL
@@ -56,6 +58,10 @@ function checkFormat(value) {
 function document(text, kind, row) {
   const value = JSON.parse(text)
   checkFormat(value)
+  return validateDocument(value, kind, row)
+}
+
+function validateDocument(value, kind, row) {
   if (!Number.isSafeInteger(value.revision) || value.revision < 0) throw new Error('文档版本号无效')
   if (kind === 'project') {
     projectId(value.id)
@@ -79,29 +85,81 @@ function nextRevision(current, expected) {
   return expected + 1
 }
 
-// Publish a flushed copy under the same SQLite writer lock as the row update.
-// A failed copy rolls back the row. If interrupted between rename and COMMIT,
-// reopening replays the last committed JSON, never promoting an uncommitted copy.
-function mirror(path, text, creating = false) {
-  if (regularFile(path)) {
-    if (creating) throw new Error('已有工程文件，请先恢复工程索引')
-    const old = readFileSync(path, 'utf8')
-    if (old === text) return
-    checkFormat(JSON.parse(old))
-  }
-  const temp = `${path}.${randomUUID()}.tmp`
-  writeFileSync(temp, text, { flag: 'wx', mode: 0o600, flush: true })
+// Unknown formats must stop recovery, even when the rest of the file is invalid.
+function mirrorIssue(bytes, kind, target, restoring) {
+  let old
   try {
+    // A UTF-8 BOM from a text editor must not hide a newer schema.
+    old = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''))
+  } catch (error) {
+    if (error instanceof SyntaxError) return 'damaged'
+    throw error
+  }
+  if (!old || typeof old !== 'object') return 'damaged'
+  checkFormat(old)
+  if (!isUtf8(bytes)) return 'damaged'
+  try {
+    validateDocument(old, kind, target)
+  } catch {
+    return 'damaged'
+  }
+  // A save targets the next revision. A copy already at that revision may
+  // belong to an interrupted commit and must be reconciled on open first.
+  if (old.revision > target.revision || (!restoring && old.revision === target.revision)) return 'newer'
+}
+
+function prepareMirror(path, kind, value, mode = 'save') {
+  const bytes = Buffer.from(JSON.stringify(value))
+  if (!regularFile(path)) return { path, bytes, creating: mode === 'create' }
+  if (mode === 'create') throw new Error('已有工程文件，请先恢复工程索引')
+  const original = readFileSync(path)
+  if (original.equals(bytes)) return
+  const issue = mirrorIssue(original, kind, value, mode === 'open')
+  if (issue && mode !== 'open') throw new Error('副本损坏或版本超前，请重新打开观测站恢复副本')
+  return { path, bytes, original, issue }
+}
+
+// Stage the replacement and flush any retained bytes before changing the live
+// path. Read errors, failed writes and unknown formats leave the original there.
+function publishMirror(change) {
+  if (!change) return
+  const { path, bytes, original, issue, creating } = change
+  const temp = `${path}.${randomUUID()}.tmp`
+  const options = { flag: 'wx', mode: 0o600, flush: true }
+  writeFileSync(temp, bytes, options)
+  let identity
+  try {
+    if (issue) {
+      const retained = `${path}.${issue}-${randomUUID()}`
+      writeFileSync(retained, original, options)
+      if (!readFileSync(retained).equals(original)) throw new Error('副本留存校验失败，已保留原文件')
+    }
+    if (regularFile(path) !== !!original || (original && !readFileSync(path).equals(original))) {
+      throw new Error('副本已被其他程序修改，请重新打开观测站')
+    }
+    if (creating) identity = lstatSync(temp, { bigint: true })
     renameSync(temp, path)
   } catch (error) {
     unlinkSync(temp)
     throw error
   }
+  // Only the creator may set aside its own failed publication, while it still
+  // holds the writer lock. Existing files and later edits are left in place.
+  if (creating) return () => {
+    if (!regularFile(path)) return
+    const current = lstatSync(path, { bigint: true })
+    if (current.dev === identity.dev && current.ino === identity.ino && readFileSync(path).equals(bytes)) {
+      renameSync(path, `${path}.uncommitted-${randomUUID()}`)
+    }
+  }
 }
 
 export class Catalog {
   #db
+  #decoder
   #root
+  #instance = randomBytes(12).toString('base64url')
+  #commits = 0
 
   constructor(rootDir) {
     if (typeof rootDir !== 'string' || !isAbsolute(rootDir) || rootDir.includes('\0')
@@ -115,10 +173,9 @@ export class Catalog {
     this.#db = new DatabaseSync(file)
     try {
       this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;')
-      this.#transaction(() => {
-        this.#mirrorLibrary(this.#library())
-        for (const state of this.#list()) this.#mirrorProject(state)
-      }, 'open')
+      const { encoding } = this.#db.prepare('PRAGMA encoding').get()
+      this.#decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: true })
+      this.#transaction(db => this.#restoreMirrors(db), 'open')
     } catch (error) {
       this.close()
       throw error
@@ -127,9 +184,18 @@ export class Catalog {
 
   get root() { return this.#root }
 
+  // SQLite's data_version tracks other connections and is local to this handle.
+  // Include our own commits and a fresh instance ID so reopening invalidates caches.
+  syncToken() {
+    return this.#transaction(db => {
+      const external = db.prepare('PRAGMA data_version').get().data_version
+      return `${this.#instance}.${this.#commits}.${external}`
+    })
+  }
+
   // BEGIN IMMEDIATE serializes the read/check/write sequence across processes.
   // Recheck the header even on long-lived handles after another process upgrades.
-  #transaction(fn, mode = 'read') {
+  #transaction(fn, mode = 'read', onRollback) {
     const db = this.#db
     db.exec(mode === 'read' ? 'BEGIN' : 'BEGIN IMMEDIATE')
     try {
@@ -150,9 +216,12 @@ export class Catalog {
       }
       const result = fn(db)
       db.exec('COMMIT')
+      if (mode === 'write') this.#commits++
       return result
     } catch (error) {
-      if (db.isTransaction) db.exec('ROLLBACK')
+      if (db.isTransaction) {
+        try { onRollback?.() } finally { db.exec('ROLLBACK') }
+      }
       throw error
     }
   }
@@ -161,35 +230,62 @@ export class Catalog {
     return join(directory(join(this.root, 'library')), 'library.json')
   }
 
-  #mirrorLibrary(value) { mirror(this.#libraryPath(), JSON.stringify(value)) }
-
-  #mirrorProject(value, creating) {
+  #projectPath(id) {
     const projects = directory(join(this.root, 'projects'))
-    const path = directory(join(projects, projectId(value.id)))
-    mirror(join(path, 'project.json'), JSON.stringify(value), creating)
+    return join(directory(join(projects, projectId(id))), 'project.json')
+  }
+
+  #restoreMirrors(db) {
+    // Validate every committed document and inspect all existing copies before
+    // publishing even the first repair. Never import data from a recovery copy.
+    const pending = []
+    const inspect = (path, kind, value) => {
+      const change = prepareMirror(path, kind, value, 'open')
+      if (change) pending.push(change)
+    }
+    inspect(this.#libraryPath(), 'library', this.#library())
+    for (const value of this.#projects()) inspect(this.#projectPath(value.id), 'project', value)
+    if (!pending.length) return
+    if (db.prepare('PRAGMA integrity_check(1)').get().integrity_check !== 'ok'
+      || db.prepare('PRAGMA foreign_key_check(bindings)').get()) throw new Error('工程索引完整性检查失败，请先恢复备份')
+    for (const change of pending) publishMirror(change)
+  }
+
+  // SQLite TEXT reads silently substitute U+FFFD for malformed input. Verify
+  // the stored bytes before using a document to reconstruct or update a copy.
+  #readDocument(row, kind) {
+    let text
+    try {
+      text = this.#decoder.decode(row.bytes)
+    } catch (error) {
+      throw new Error('工程索引文档编码损坏，请先恢复备份', { cause: error })
+    }
+    return document(text, kind, row)
   }
 
   #get(id) {
-    const row = this.#db.prepare('SELECT * FROM projects WHERE id=?').get(projectId(id))
-    return row ? document(row.document, 'project', row) : null
+    const row = this.#db.prepare(`${projectRows} WHERE id=?`).get(projectId(id))
+    return row ? this.#readDocument(row, 'project') : null
   }
 
-  #list() {
-    return this.#db.prepare('SELECT * FROM projects ORDER BY rowid').all().map(row => document(row.document, 'project', row))
+  *#projects() {
+    const rows = this.#db.prepare(`${projectRows} ORDER BY rowid`).iterate()
+    for (const row of rows) yield this.#readDocument(row, 'project')
   }
 
   get(id) { return this.#transaction(() => this.#get(id)) }
-  list() { return this.#transaction(() => this.#list()) }
+  list() { return this.#transaction(() => [...this.#projects()]) }
 
   create(state) {
     const text = JSON.stringify(state)
     const value = document(text, 'project')
     if (value.revision !== 1) throw new Error('新工程版本号必须为 1')
+    let rollbackMirror
     return this.#transaction(db => {
       db.prepare('INSERT INTO projects VALUES (?, ?, ?)').run(value.id, value.code, text)
-      this.#mirrorProject(value, true)
+      rollbackMirror = publishMirror(prepareMirror(this.#projectPath(value.id), 'project', value, 'create'))
       return value
-    }, 'write')
+    }, 'write', () => rollbackMirror?.())
   }
 
   save(state, expectedRevision) {
@@ -201,7 +297,7 @@ export class Catalog {
       const value = document(text, 'project', current)
       db.prepare('UPDATE projects SET document=? WHERE id=?').run(text, value.id)
       if (value.archived) db.prepare('DELETE FROM bindings WHERE project=?').run(value.id)
-      this.#mirrorProject(value)
+      publishMirror(prepareMirror(this.#projectPath(value.id), 'project', value))
       return value
     }, 'write')
   }
@@ -230,9 +326,9 @@ export class Catalog {
   }
 
   #library() {
-    const row = this.#db.prepare('SELECT document FROM library WHERE id=1').get()
+    const row = this.#db.prepare('SELECT CAST(document AS BLOB) AS bytes FROM library WHERE id=1').get()
     if (!row) throw new Error('个人组件库缺失，请先恢复备份')
-    return document(row.document, 'library')
+    return this.#readDocument(row, 'library')
   }
 
   library() { return this.#transaction(() => this.#library()) }
@@ -243,7 +339,7 @@ export class Catalog {
       const text = JSON.stringify({ ...library, revision })
       const value = document(text, 'library')
       db.prepare('UPDATE library SET document=? WHERE id=1').run(text)
-      this.#mirrorLibrary(value)
+      publishMirror(prepareMirror(this.#libraryPath(), 'library', value))
       return value
     }, 'write')
   }
@@ -251,7 +347,8 @@ export class Catalog {
   // Standalone SQLite snapshot of projects, personal library and bindings.
   // Restore by copying to a fresh profile as catalog.sqlite and opening it.
   // VACUUM INTO uses a consistent read on a second connection while we hold
-  // the writer lock. Publish under a unique name only after it completes.
+  // the writer lock. This leaves the catalog unchanged. Publish under a unique
+  // name only after it completes.
   backup() {
     return this.#transaction(() => {
       const dir = directory(join(this.root, 'backups'))
@@ -264,7 +361,7 @@ export class Catalog {
       } finally {
         reader.close()
       }
-    }, 'write')
+    }, 'backup')
   }
 
   close() { if (this.#db.isOpen) this.#db.close() }

@@ -1,10 +1,13 @@
 import { Icon } from './icons.jsx'
+import { builtInLimits } from './record-view.js'
 import studioCss from './studio.css'
+import { planTemplate, templateProblem, widgetLimit } from '../server/template-plan.js'
 
 export const studioEnglish = {
   '组件':'Widgets','面板模板':'Panel templates','新建组件':'New widget','内置组件':'Built-in widgets',
   '资料卡':'Cards','时间线':'Timeline','笔记':'Notes','对照表':'Table','我的组件':'My widgets',
   '编辑组件':'Edit widget','复制为新组件':'Duplicate as new','副本':'Copy','插入':'Insert','删除':'Delete',
+  '编辑字段':'Edit fields','自定义字段':'Customize','勾选要显示的字段，拖动或点箭头排序。':'Select fields to show. Drag or use the arrows to reorder.',
   '打开工程后，可以把组件插入面板。':'Open a project to insert widgets into its panel.',
   '选择字段和排列方式，保存后可在其他工程中使用。':'Choose and arrange fields, then save the widget to use in other projects.',
   '组件名称':'Widget name','例如，图文摘录':'e.g. Illustrated excerpts','显示方式':'Layout','显示字段':'Fields',
@@ -22,15 +25,34 @@ export const studioEnglish = {
   '保存模板':'Save template','已保存模板':'Template saved','单栏':'One column','双栏':'Two columns','个组件':'widgets',
   '在主页新建工程时选择模板，即可复用布局。':'Choose a template when creating a project from Home to reuse its layout.',
   '模板不含笔记内容、锁定状态、工程资料或权限。':'Templates exclude note contents, locks, project data and permissions.',
-  '打开工程后，可以将面板布局保存为模板。':'Open a project to save its panel layout as a template.',
+  '打开工程后，可以保存布局或预览并应用模板。':'Open a project to save its layout or preview and apply a template.',
+  '我的模板':'My templates','点击「应用模板」可先预览改动。':'Choose Apply template to preview the changes first.',
   '还没有面板模板':'No panel templates yet','空白布局':'Empty layout','展开布局':'Show layout','收起布局':'Hide layout',
+  '1 个组件':'1 widget','应用模板':'Apply template','返回模板':'Back to templates','应用到':'Apply to',
+  '应用方式':'How to apply','追加到末尾':'Append','替换未锁定区域':'Replace unlocked widgets',
+  '保留当前组件和列数，在面板末尾添加。':'Keep the current widgets and columns. Add new widgets at the end.',
+  '采用模板列数，保留写过内容的笔记。':'Use the template columns and keep notes with text.',
+  '保留当前列数和锁定位置，填入模板组件。':'Keep the current columns and fill the space around locked widgets.',
+  '保留本工程资料和手写笔记，锁定组件留在原位。模板不带入资料或 Agent 授权。可在排版历史中撤销。':'Your records and handwritten notes stay. Locked widgets keep their positions. No records or Agent permissions are imported. Undo in layout history.',
+  '模板布局':'Template layout','当前面板':'Current panel','应用后':'After applying','保留':'Kept','移出':'Removed','新增':'Added','手写笔记':'Handwritten note',
+  '确认追加':'Confirm append','确认替换':'Confirm replacement','应用中…':'Applying…',
+  '请选择追加或替换':'Choose append or replace.',
+  '无法识别模板版本，请升级观测站':'Unsupported template version. Update Observatory.',
+  '模板布局无效，请重新保存模板':'Invalid layout. Save the template again.',
+  '模板中的组件快照无效，请重新保存模板':'Invalid widget snapshot. Save the template again.',
+  '模板超过 32 个组件上限':'This template exceeds the limit of 32 widgets.',
+  '应用后会超过 32 个组件上限':'This would exceed the limit of 32 widgets.',
+  '空白模板没有可追加的组件':'This empty template has no widgets to append.',
+  '替换后面板没有变化':'Replacing would leave this panel unchanged.',
+  '模板组件太少，无法填满锁定组件前的位置。':'There are too few widgets to fill the spaces before a locked widget.',
+  '可以改用追加。':'You can append instead.',
 }
 
 const kinds = {
-  cards:    {name:'资料卡', icon:'card',  limit:6, fields:['image','title','text','channel','author','date','url']},
-  timeline: {name:'时间线', icon:'clock', limit:12, fields:['date','title','channel','author','url']},
+  cards:    {name:'资料卡', icon:'card',  limit:builtInLimits.cards, fields:['image','title','text','channel','author','date','url']},
+  timeline: {name:'时间线', icon:'clock', limit:builtInLimits.timeline, fields:['date','title','channel','author','url']},
   notes:    {name:'笔记',   icon:'note'},
-  table:    {name:'对照表', icon:'table', limit:15, fields:['title','channel','author','date','text','url']},
+  table:    {name:'对照表', icon:'table', limit:builtInLimits.table, fields:['title','channel','author','date','text','url']},
 }
 const fields = {image:'图片', title:'标题', text:'摘要', channel:'渠道', author:'作者', date:'日期', url:'原件链接'}
 const newest = items => [...items].sort((a,b) => b.updated - a.updated)
@@ -100,7 +122,9 @@ function FieldOrder({order, change, t}) {
   }
   function clear() { setDrag(null); setEdge(null) }
   return <div className="os-order">
-    <div className="os-line"><strong>{t('显示字段')} <span className="os-count">{order.length}</span></strong><span className="os-hint">{t('拖动排序')}</span></div>
+    <div><strong>{t('显示字段')} <span className="os-count">{order.length} / {Object.keys(fields).length}</span></strong>
+      <div className="os-hint">{t('勾选要显示的字段，拖动或点箭头排序。')}</div>
+    </div>
     <div className="os-rows" onDragLeave={e=>{if (!e.currentTarget.contains(e.relatedTarget)) setEdge(null)}}>
       {[...order, ...Object.keys(fields).filter(key=>!order.includes(key))].map((key,i)=>{
         const checked = i<order.length, required = key==='title' || key==='url', label = t(fields[key])
@@ -151,7 +175,8 @@ function Designer({start, t, back, submit, busy, message}) {
   const put = (key,value)=>setDraft(prev=>({...prev,[key]:value}))
   const limit = Number(draft.limit), valid = Number.isInteger(limit) && limit>=1 && limit<=50
   const ready = valid && !!draft.title.trim()
-  return <form className="os-designer" onSubmit={e=>{
+  const modified=JSON.stringify({...draft,limit})!==JSON.stringify(start)
+  return <form className="os-designer" data-modified={modified} onSubmit={e=>{
     e.preventDefault()
     if (ready) submit({...draft, title:draft.title.trim(), limit})
   }}>
@@ -161,8 +186,10 @@ function Designer({start, t, back, submit, busy, message}) {
           <input className="ob-field" autoFocus maxLength={48} required placeholder={t('例如，图文摘录')}
             value={draft.title} onChange={e=>put('title',e.target.value)}/>
         </label>
-        <Choices label={t('显示方式')} value={draft.kind} change={v=>put('kind',v)}
-          options={Object.entries(kinds).filter(([,k])=>k.fields).map(([id,k])=>[id,t(k.name),k.icon])}/>
+        <div className="os-label">{t('显示方式')}
+          <Choices label={t('显示方式')} value={draft.kind} change={v=>put('kind',v)}
+            options={Object.entries(kinds).filter(([,k])=>k.fields).map(([id,k])=>[id,t(k.name),k.icon])}/>
+        </div>
       </div>
       <FieldOrder order={draft.fields} change={v=>put('fields',v)} t={t}/>
       <div className="os-inspector">
@@ -192,11 +219,101 @@ function Designer({start, t, back, submit, busy, message}) {
   </form>
 }
 
-function Templates({items, project, save, remove, message, busy, t}) {
+function layoutLabel({columns,widgets},t) {
+  const count = widgets.length === 1 ? t('1 个组件') : `${widgets.length} ${t('个组件')}`
+  return `${t(columns===2?'双栏':'单栏')} · ${count}`
+}
+
+function LayoutMap({layout, limit, changes, t}) {
+  const {columns,widgets} = layout
+  const marks = {added:['plus','新增'], removed:['close','移出'], locked:['lock','已锁定'], written:['edit','手写笔记']}
+  return <div className={`os-map${columns===2?' os-double':''}`}>
+    {!widgets.length && <span className="os-hint">{t('空白布局')}</span>}
+    {widgets.slice(0,limit).map((w,i)=>{
+      const kind = kinds[w.type] || kinds[w.component?.kind]
+      const name = kind && w.title === kind.name ? t(kind.name) : w.title
+      const change = changes && (changes[i] || (w.locked?'locked':w.type==='notes' && w.content?'written':null))
+      const mark = marks[change], label = mark && t(mark[1])
+      return <span key={i} data-change={change} title={label?`${name} · ${label}`:name}>
+        <Icon name={kind?.icon || 'stack'} size={14}/><span>{name}</span>
+        {mark && <><span className="os-sr">{label}</span><Icon name={mark[0]} size={13}/></>}
+      </span>
+    })}
+  </div>
+}
+
+function TemplateReview({project, template, apply, back, busy, message, t}) {
+  const current = project.layout
+  const plans = {append:planTemplate(current,template,'append'), replace:planTemplate(current,template,'replace')}
+  const [choice,choose] = React.useState('append')
+  const mode = plans[choice].error ? Object.keys(plans).find(id=>!plans[id].error) : choice
+  const plan = plans[mode]
+  const kept = new Set(plan?.slots.filter(s=>!s.added).map(s=>s.widget))
+  const after = plan && {columns:plan.columns,widgets:plan.slots.map(s=>s.widget)}
+  const options = [
+    ['append','追加到末尾','plus','保留当前组件和列数，在面板末尾添加。'],
+    ['replace','替换未锁定区域','grid',current.widgets.some(w=>w.locked)?'保留当前列数和锁定位置，填入模板组件。':'采用模板列数，保留写过内容的笔记。'],
+  ]
+  return <div className="os-review">
+    <div className="os-line">
+      <button type="button" className="ob-btn ob-quiet" autoFocus onClick={back}><Icon name="back"/>{t('返回模板')}</button>
+      <span className="os-hint">{t('应用到')} <strong>{project.title}</strong></span>
+    </div>
+    <details className="os-source" open={template.layout.widgets.length<=2*template.layout.columns}>
+      <summary><strong>{template.title}</strong> <span className="os-hint">{t('模板布局')} · {layoutLabel(template.layout,t)}</span></summary>
+      <LayoutMap layout={template.layout} t={t}/>
+    </details>
+    <div className="os-options" role="group" aria-label={t('应用方式')}>
+      {options.map(([id,label,icon,hint])=>{
+        const {error,count} = plans[id]
+        return <button type="button" className="ob-btn os-option" key={id} disabled={!!error} aria-pressed={mode===id} onClick={()=>choose(id)}>
+          <span><Icon name={icon}/>{t(label)}{mode===id && <Icon name="check"/>}</span>
+          <span className="os-hint">{t(error || hint)}{count && ` (${count} / ${widgetLimit})`}
+            {error && id==='replace' && !plans.append.error && <> {t('可以改用追加。')}</>}
+          </span>
+        </button>
+      })}
+    </div>
+    <div className="os-hint os-protect"><Icon name="undo"/>{t('保留本工程资料和手写笔记，锁定组件留在原位。模板不带入资料或 Agent 授权。可在排版历史中撤销。')}</div>
+    <div className="os-compare">
+      <section>
+        <div className="os-line"><strong>{t('当前面板')}</strong><span className="os-hint">{layoutLabel(current,t)}</span></div>
+        <LayoutMap layout={current} changes={current.widgets.map(w=>plan && !kept.has(w)?'removed':null)} t={t}/>
+      </section>
+      {after && <section>
+        <div className="os-line"><strong>{t('应用后')}</strong><span className="os-hint">{layoutLabel(after,t)}</span></div>
+        <LayoutMap layout={after} changes={plan.slots.map(s=>s.added?'added':null)} t={t}/>
+      </section>}
+    </div>
+    <div className="os-footer">
+      {message}
+      <div className="os-line">
+        {plan && <span className="os-delta" role="status">
+          <span>{t('保留')} {kept.size}</span><span>{t('移出')} {current.widgets.length-kept.size}</span>
+          <span>{t('新增')} {after.widgets.length-kept.size}</span>
+        </span>}
+        <div className="os-actions">
+          <button type="button" className="ob-btn ob-quiet" onClick={back}>{t('取消')}</button>
+          {plan && <button type="button" className="ob-btn ob-primary" disabled={busy} onClick={()=>apply(template.id,mode)}>
+            <Icon name="check"/>{t(busy?'应用中…':mode==='append'?'确认追加':'确认替换')}
+          </button>}
+        </div>
+      </div>
+    </div>
+  </div>
+}
+
+function Templates({items, project, save, remove, message, pending, t, apply, reset}) {
   const [title,setTitle] = React.useState('')
   const [expanded,expand] = React.useState(null)
+  const [selection,select] = React.useState(null)
+  const template = selection?.open && items.find(item=>item.id===selection.id)
+  if (project && apply && template && !templateProblem(template)) {
+    return <TemplateReview key={`${project.id}-${project.revision}-${template.id}`} {...{project,template,apply,message,t}}
+      busy={pending==='apply'} back={()=>{reset();select({id:template.id,open:false})}}/>
+  }
   return <>
-    {project && <form className="os-save-template" onSubmit={async e=>{
+    {project && <form className="os-save-template" data-modified={!!title.trim()} onSubmit={async e=>{
       e.preventDefault()
       if (title.trim() && await save(title.trim())) setTitle('')
     }}>
@@ -204,51 +321,54 @@ function Templates({items, project, save, remove, message, busy, t}) {
       <div className="os-line">
         <input aria-label={t('模板名称')} className="ob-field" value={title} maxLength={48} required
           placeholder={t('例如，备课面板')} onChange={e=>setTitle(e.target.value)}/>
-        <button className="ob-btn ob-primary" disabled={!title.trim()} type="submit"><Icon name="plus"/>{busy?t('保存中…'):t('保存模板')}</button>
+        <button className="ob-btn ob-primary" disabled={!title.trim()} type="submit"><Icon name="plus"/>{pending==='template'?t('保存中…'):t('保存模板')}</button>
       </div>
       <span className="os-hint">{t('模板不含笔记内容、锁定状态、工程资料或权限。')}</span>
     </form>}
     {message}
-    <div className="os-hint">{t('在主页新建工程时选择模板，即可复用布局。')}{!project && <> {t('打开工程后，可以将面板布局保存为模板。')}</>}</div>
+    {!project && <div className="os-hint">{t('在主页新建工程时选择模板，即可复用布局。')} {t('打开工程后，可以保存布局或预览并应用模板。')}</div>}
+    {project && apply && items.length>0 && <div className="os-line">
+      <strong>{t('我的模板')}</strong><span className="os-hint">{t('点击「应用模板」可先预览改动。')}</span>
+    </div>}
     {!items.length && <div className="os-empty"><Icon name="grid" size={24}/>{t('还没有面板模板')}</div>}
     <div className="os-templates">
       {newest(items).map(item=>{
-        const {widgets,columns}=item.layout, open=expanded===item.id
+        const error=templateProblem(item), open=expanded===item.id
         return <div className="os-layout" key={item.id}>
           <div className="os-line"><strong>{item.title}</strong>{remove(item,'template')}</div>
-          <div className="os-line os-hint">
-            <span>{columns===2?t('双栏'):t('单栏')} · {widgets.length} {t('个组件')}</span>
-            {widgets.length>4 && <button className="os-expand" type="button" aria-expanded={open} onClick={()=>expand(open?null:item.id)}>
-              {open?t('收起布局'):t('展开布局')}<Icon name={open?'up':'down'} size={13}/>
+          {error ? <div className="os-error">{t(error)}</div> : <>
+            <div className="os-line os-hint">
+              <span>{layoutLabel(item.layout,t)}</span>
+              {item.layout.widgets.length>4 && <button className="os-expand" type="button" aria-expanded={open} onClick={()=>expand(open?null:item.id)}>
+                {open?t('收起布局'):t('展开布局')}<Icon name={open?'up':'down'} size={13}/>
+              </button>}
+            </div>
+            <LayoutMap layout={item.layout} limit={open?undefined:4} t={t}/>
+            {project && apply && <button type="button" className="ob-btn os-apply" aria-label={`${t('应用模板')} ${item.title}`}
+              autoFocus={item.id===selection?.id} onClick={()=>{reset();select({id:item.id,open:true})}}>
+              <Icon name="grid" size={15}/>{t('应用模板')}<Icon name="chevron" size={14}/>
             </button>}
-          </div>
-          <div className={`os-map${columns===2?' os-double':''}`}>
-            {!widgets.length && <span className="os-hint">{t('空白布局')}</span>}
-            {widgets.slice(0,open?widgets.length:4).map(w=>{
-              const kind = kinds[w.component?.kind || w.type]
-              const title = w.title || w.component?.title
-              const name = title && title!==kind?.name ? title : kind?t(kind.name):t('组件')
-              return <span key={w.id} title={name}><Icon name={kind?.icon || 'stack'} size={14}/><span>{name}</span></span>
-            })}
-          </div>
+          </>}
         </div>
       })}
     </div>
   </>
 }
 
-export function Studio({library, save, t, onClose, project, insert, initial, parentAlerts}) {
+export function Studio({library, save, t, onClose, project, insert, applyPreset, initial, parentAlerts, leave=fn=>fn()}) {
   const [tab,setTab] = React.useState(initial==='templates'?'templates':'components')
   const [editor,edit] = React.useState(null)
   const [deleting,confirm] = React.useState(null)
   const [feedback,report] = React.useState(null)
   const [pending,wait] = React.useState('')
+  const running = React.useRef(false)
   const notice = React.useRef(null)
   React.useEffect(()=>{notice.current?.scrollIntoView({block:'nearest'})},[feedback])
   const {components,templates}=library
   function reset() { report(null); confirm(null); edit(null) }
   async function run(key, task, success) {
-    if (pending) return false
+    if (running.current) return false
+    running.current = true
     wait(key); report(null)
     try {
       await task()
@@ -256,9 +376,9 @@ export function Studio({library, save, t, onClose, project, insert, initial, par
       if (success) report({text:success})
       return true
     } catch (error) {
-      if(!parentAlerts)report({error:true, text:error?.message || t('操作失败，请重试。')})
+      if(!parentAlerts)report({error:true, text:t(error?.message || '操作失败，请重试。')})
       return false
-    } finally { wait('') }
+    } finally { running.current=false; wait('') }
   }
   const message = feedback && <div ref={notice} className={feedback.error?'os-error':'os-success'} role={feedback.error?'alert':'status'}>
     {!feedback.error && <Icon name="check"/>}{feedback.text}
@@ -289,19 +409,20 @@ export function Studio({library, save, t, onClose, project, insert, initial, par
   return <div className="os-studio">
     <style>{studioCss}</style>
     <fieldset disabled={!!pending} aria-busy={!!pending}>
-      {editor ? <Designer start={editor} t={t} busy={!!pending} back={reset} message={message}
+      {editor ? <Designer start={editor} t={t} busy={!!pending} back={()=>leave(reset)} message={message}
         submit={component=>run('save',()=>save({action:'component.save',component}),t('已保存组件'))}/>
       : <>
         <div className="os-line os-toolbar">
           <div className="os-tabs">
             {[["components",t('组件'),4+components.length],["templates",t('面板模板'),templates.length]].map(([id,label,count])=>
-              <button type="button" key={id} aria-pressed={tab===id} onClick={()=>{if (id!==tab) {reset(); setTab(id)}}}>
+              <button type="button" key={id} aria-pressed={tab===id} onClick={()=>{if (id!==tab) leave(()=>{reset();setTab(id)})}}>
                 {label}<span className="os-count">{count}</span>
               </button>)}
           </div>
           {tab==='components' && <button type="button" className="ob-btn ob-primary" onClick={()=>design()}><Icon name="plus"/>{t('新建组件')}</button>}
         </div>
-        {tab==='templates' ? <Templates t={t} items={templates} project={project} remove={remove} message={!deleting && message} busy={pending==='template'}
+        {tab==='templates' ? <Templates {...{t,project,remove,pending,reset}} items={templates} message={!deleting && message}
+          apply={applyPreset && ((id,mode)=>run('apply',()=>applyPreset(id,mode)))}
           save={title=>{confirm(null); return run('template',()=>save({action:'template.save',project:project.id,revision:project.revision,title}),t('已保存模板'))}}/>
         : <>
           {!deleting && message}
@@ -310,7 +431,11 @@ export function Studio({library, save, t, onClose, project, insert, initial, par
             {Object.entries(kinds).map(([kind,k])=><div className="os-built" key={kind}>
               <Diagram kind={kind}/>
               <div className="os-line"><strong>{t(k.name)}</strong>
-                {k.fields && <IconAction name="copy" label={t('复制为新组件')} target={t(k.name)} onClick={()=>design({kind,title:t(k.name),fields:k.fields,limit:k.limit,accent:false},true)}/>}
+                {k.fields && <button type="button" className="os-customize" title={t('复制为新组件')}
+                  aria-label={`${t('自定义字段')} ${t(k.name)} · ${t('复制为新组件')}`}
+                  onClick={()=>design({kind,title:t(k.name),fields:k.fields,limit:k.limit,accent:false},true)}>
+                  <Icon name="copy" size={13}/>{t('自定义字段')}
+                </button>}
               </div>
               {add(kind,t(k.name))}
             </div>)}
@@ -327,7 +452,9 @@ export function Studio({library, save, t, onClose, project, insert, initial, par
                   <div className="os-hint">{t(k.name)} · {item.fields.length} {t('个字段')} · {t('每页条数')} {item.limit}</div>
                 </div>
                 {deleting===item.id?remove(item,'component'):<div className="os-actions">
-                  <IconAction name="edit" label={t('编辑组件')} target={item.title} onClick={()=>design(item)}/>
+                  <button type="button" className="ob-btn ob-quiet os-edit" aria-label={`${t('编辑字段')} ${item.title}`} onClick={()=>design(item)}>
+                    <Icon name="edit" size={14}/>{t('编辑字段')}
+                  </button>
                   <IconAction name="copy" label={t('复制为新组件')} target={item.title} onClick={()=>design(item,true)}/>
                   {remove(item,'component')}{add(item.id,item.title)}
                 </div>}

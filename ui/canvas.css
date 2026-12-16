@@ -10,7 +10,7 @@
 .obv .ob-canvas * { box-sizing: border-box; min-width: 0 }
 .obv .ob-canvas svg { flex: none }
 .obv .ob-canvas :is(button, a, select, summary) { cursor: pointer }
-.obv .ob-canvas :is(button, a, select, textarea, summary, [tabindex]):focus-visible {
+.obv .ob-canvas :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--ob-brand);
   outline-offset: 1px;
 }
@@ -45,7 +45,7 @@
 }
 
 /* Widget headers and controls */
-.obv .ob-canvas :is(.oc-head, .oc-reorder, .oc-name, .oc-head-tools, .oc-note-actions, .oc-pages, .oc-confirm, .oc-entry-tools) {
+.obv .ob-canvas :is(.oc-head, .oc-reorder, .oc-name, .oc-head-tools, .oc-note-actions, .oc-pages, .oc-confirm, .oc-entry-tools, .oc-rename) {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -74,6 +74,7 @@
 .obv .ob-canvas .oc-locked { display: inline-flex }
 .obv .ob-canvas .oc-head-tools { flex-wrap: wrap; gap: 3px; max-width: 100% }
 .obv .ob-canvas .oc-head-tools:empty { display: none }
+.obv .ob-canvas .oc-head:focus-visible { outline-offset: -2px; border-radius: 9px }
 .obv .ob-canvas .ob-btn.oc-tool,
 .obv .ob-canvas .oc-original,
 .obv .ob-canvas .ob-btn.oc-reveal {
@@ -97,6 +98,9 @@
 }
 .obv .ob-canvas .ob-btn.oc-tool:enabled:hover,
 .obv .ob-canvas .ob-btn.oc-reveal:hover { color: var(--ob-ink); background: var(--ob-soft) }
+.obv .ob-canvas .ob-btn.oc-return,
+.obv .ob-canvas .ob-btn.oc-tool:is([aria-expanded=true], [aria-pressed=true]) { color: var(--ob-accent); background: var(--ob-tint) }
+.obv .ob-canvas .ob-btn.oc-tool[aria-disabled=true] { cursor: default; opacity: .55 }
 .obv .ob-canvas .oc-facet {
   border-radius: 6px;
   border: 1px solid var(--ob-line);
@@ -110,7 +114,8 @@
   min-height: 27px;
 }
 .obv .ob-canvas .oc-facet:hover { border-color: var(--ob-border) }
-.obv .ob-canvas .oc-pages { justify-content: center; gap: 10px; padding: 8px; border-top: 1px solid var(--ob-line) }
+.obv .ob-canvas .oc-pages { justify-content: center; gap: 10px; padding: 7px; border-top: 1px solid var(--ob-line) }
+.obv .ob-canvas .oc-pages .oc-tool { min-width: 34px; min-height: 30px }
 
 /* Cards and shared record typography */
 .obv .ob-canvas .oc-entry { scroll-margin-block: 22px }
@@ -118,9 +123,9 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
   border-radius: 9px;
-  padding: 16px clamp(11px, 3.6cqi, 20px);
+  padding: 14px clamp(11px, 3.6cqi, 20px);
 }
 .obv .ob-canvas .oc-cards > :not(:last-child) { border-bottom: 1px solid var(--ob-line); border-radius: 0 }
 .obv .ob-canvas .oc-entry.oc-current { background: var(--ob-tint); box-shadow: inset 3px 0 var(--ob-brand) }
@@ -132,6 +137,7 @@
   text-overflow: ellipsis;
   overflow: hidden;
   overflow-wrap: anywhere;
+  white-space: normal;
   max-width: 100%;
   font-size: 15px;
   line-height: 1.5;
@@ -140,7 +146,7 @@
   color: var(--ob-ink);
 }
 .obv .ob-canvas .oc-entry .oc-title:hover,
-.obv .ob-canvas .oc-entry .oc-date:hover { text-decoration: underline; text-underline-offset: 3px; color: var(--ob-brand) }
+.obv .ob-canvas .oc-entry button.oc-date:hover { text-decoration: underline; text-underline-offset: 3px; color: var(--ob-accent) }
 .obv .ob-canvas .oc-unread {
   display: inline-block;
   vertical-align: .15em;
@@ -152,12 +158,12 @@
 }
 .obv .ob-canvas .oc-excerpt {
   display: -webkit-box;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  max-width: 100%;
-  line-height: 1.75;
-  color: var(--ob-ink);
+  max-width: min(100%, 82ch);
+  line-height: 1.65;
+  color: color-mix(in srgb, var(--ob-ink) 84%, var(--ob-muted));
   white-space: pre-line;
 }
 .obv .ob-canvas .oc-meta {
@@ -177,11 +183,28 @@
   overflow: hidden;
 }
 .obv .ob-canvas .oc-meta .oc-channel { font-weight: 500; color: var(--ob-ink) }
-.obv .ob-canvas .oc-meta > :not(:first-child)::before { content: '·'; padding-right: 8px; color: var(--ob-muted) }
+.obv .ob-canvas .oc-meta > span + span::before { content: '·'; padding-right: 8px; color: var(--ob-muted) }
 .obv .ob-canvas .oc-date { font-variant-numeric: tabular-nums }
-.obv .ob-canvas .oc-entry-tools { gap: 2px; flex-wrap: wrap; align-self: stretch; margin: auto -5px -3px }
+.obv .ob-canvas .oc-meta button.oc-date { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; white-space: nowrap }
+.obv .ob-canvas .oc-entry-tools { gap: 3px; flex-wrap: wrap; justify-content: flex-end; align-self: stretch; margin: auto -5px -3px }
 .obv .ob-canvas .oc-entry-tools .oc-original { margin-right: auto }
-.obv .ob-canvas .oc-original { color: var(--ob-brand); font-weight: 500 }
+.obv .ob-canvas .oc-select svg { border: 1px solid currentColor; border-radius: 4px; width: 14px; height: 14px; stroke-width: 3 }
+.obv .ob-canvas .oc-select[aria-pressed=false] path { opacity: 0 }
+.obv .ob-canvas .oc-select[aria-pressed=false]:is(:hover, :focus-visible) path { opacity: .5 }
+.obv .ob-canvas .oc-select[aria-pressed=true] svg { background: var(--ob-accent); border-color: var(--ob-accent); stroke: var(--ob-card) }
+.obv .ob-canvas .oc-star[aria-pressed=true] svg { fill: currentColor }
+.obv .ob-canvas .oc-extra {
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 4px;
+  background: var(--ob-subtle);
+  border-radius: 8px;
+}
+.obv .ob-canvas .oc-extra .ob-btn.oc-tool { justify-content: flex-start; color: var(--ob-ink); white-space: normal; text-align: start }
+.obv .ob-canvas .oc-original { color: var(--ob-accent); font-weight: 500 }
 .obv .ob-canvas .oc-original:hover { background: var(--ob-tint); text-decoration: underline; text-underline-offset: 3px }
 .obv .ob-canvas .ob-btn.oc-reveal {
   background: var(--ob-soft);
@@ -194,6 +217,7 @@
 .obv .ob-canvas .oc-picture { position: relative; width: 100%; border-radius: 7px; background: var(--ob-soft) }
 .obv .ob-canvas .oc-picture img { display: block; border-radius: inherit; width: 100%; max-height: 300px; object-fit: contain }
 .obv .ob-canvas .oc-picture .oc-tool { position: absolute; top: 5px; right: 5px; background: var(--ob-card) }
+.obv .ob-canvas .oc-illustration { width: 100%; border-radius: 8px; overflow: hidden }
 @container oc-widget (min-width: 720px) {
   .obv .ob-canvas .oc-cards { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)) }
   .obv .ob-canvas .oc-cards > .oc-entry { border: 0; border-radius: 0; padding: 19px 22px }
@@ -202,11 +226,23 @@
   .obv .ob-canvas .oc-cards > :only-child { grid-column: 1 / -1 }
 }
 
-/* The rail joins only real timeline entries. */
+/* Month headings break the rail, including when a month spans two pages. */
 .obv .ob-canvas .oc-timeline { padding: 10px clamp(8px, 2.7cqi, 15px) 10px clamp(26px, 6.6cqi, 36px) }
-.obv .ob-canvas .oc-timeline .oc-entry { position: relative; gap: 5px; padding: 10px 9px 12px }
+.obv .ob-canvas .oc-month + .oc-month { margin-top: 10px }
+.obv .ob-canvas .oc-month h4 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 9px 3px -14px;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ob-ink);
+}
+.obv .ob-canvas .oc-month h4::after { content: ''; flex: 1; height: 1px; background: var(--ob-line) }
+.obv .ob-canvas .oc-timeline .oc-entry { position: relative; gap: 3px; padding: 9px }
 .obv .ob-canvas .oc-timeline .oc-entry::before,
-.obv .ob-canvas .oc-timeline .oc-entry::after { content: ''; position: absolute; top: 19px; left: -10px }
+.obv .ob-canvas .oc-timeline .oc-entry::after { content: ''; position: absolute; top: 21px; left: -10px }
 .obv .ob-canvas .oc-timeline .oc-entry:not(:last-child)::before { width: 1px; height: 100%; background: var(--ob-border) }
 .obv .ob-canvas .oc-timeline .oc-entry::after {
   width: 7px;
@@ -217,36 +253,103 @@
   transform: translate(-50%, -50%);
   box-shadow: 0 0 0 3px var(--ob-card);
 }
-.obv .ob-canvas .oc-timeline .oc-entry:is(:first-child, .oc-current, :hover)::after {
+.obv .ob-canvas .oc-timeline .oc-entry:is(.oc-current, :hover, :focus-within)::after {
   border-color: var(--ob-brand);
   background: var(--ob-brand);
   box-shadow: 0 0 0 4px var(--ob-tint);
 }
+.obv .ob-canvas .oc-event-title { display: flex; align-items: flex-start; gap: 8px; width: 100% }
 .obv .ob-canvas .oc-timeline .oc-entry .oc-date { font-size: 12px; font-weight: 500; color: var(--ob-muted); font-variant-numeric: tabular-nums }
+.obv .ob-canvas .oc-timeline .oc-event-title button.oc-date {
+  flex: none;
+  min-width: 26px;
+  min-height: 24px;
+  border-radius: 6px;
+  background: var(--ob-soft);
+  color: var(--ob-ink);
+  text-align: center;
+  font-weight: 600;
+}
+.obv .ob-canvas .oc-event-title button.oc-date:is(:hover, :focus-visible) { background: var(--ob-tint) }
 .obv .ob-canvas .oc-timeline .oc-entry .oc-title { font-size: 14px; -webkit-line-clamp: 2 }
 .obv .ob-canvas .oc-timeline .oc-entry.oc-current { box-shadow: none }
 .obv .ob-canvas .oc-timeline .oc-entry.oc-current .oc-date { color: var(--ob-brand) }
 
-/* Keep the table itself readable. Only this region scrolls horizontally. */
+/* The action column stays in view when a custom table needs more space. */
 .obv .ob-canvas .oc-scroll { overflow: auto; max-width: 100%; border-radius: 0 0 11px 11px; overscroll-behavior-inline: contain }
 .obv .ob-canvas .oc-scroll table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; color: var(--ob-ink) }
-.obv .ob-canvas .oc-scroll :is(th, td) { padding: 10px 12px; min-width: 100px; max-width: 185px; vertical-align: top; text-align: left }
+.obv .ob-canvas .oc-scroll :is(th, td) { padding: 9px; min-width: 80px; max-width: 185px; vertical-align: top; text-align: left }
 .obv .ob-canvas .oc-scroll th { padding-block: 7px; font-size: 12px; font-weight: 500; background: var(--ob-soft); color: var(--ob-muted) }
-.obv .ob-canvas .oc-scroll th button { display: inline-flex; gap: 4px; align-items: center }
+.obv .ob-canvas .oc-scroll th button { display: inline-flex; gap: 4px; align-items: center; min-height: 24px }
 .obv .ob-canvas .oc-scroll th:not([aria-sort]) button:not(:hover) svg { opacity: .4 }
 .obv .ob-canvas .oc-scroll th:is(:hover, [aria-sort]) button { color: var(--ob-brand) }
 .obv .ob-canvas .oc-scroll td { border-top: 1px solid var(--ob-line) }
-.obv .ob-canvas .oc-scroll .oc-cell-title { min-width: 166px; max-width: 280px }
+.obv .ob-canvas .oc-scroll .oc-cell-title { min-width: 142px; max-width: 280px }
 .obv .ob-canvas .oc-scroll .oc-title { font-size: 13px; font-weight: 550 }
-.obv .ob-canvas .oc-scroll .oc-cell-text { min-width: 218px; max-width: 420px }
+.obv .ob-canvas .oc-scroll .oc-cell-text { min-width: 162px; max-width: 420px }
 .obv .ob-canvas .oc-scroll .oc-excerpt { -webkit-line-clamp: 3; line-height: 1.6 }
-.obv .ob-canvas .oc-scroll .oc-cell-url { min-width: 96px; white-space: nowrap }
-.obv .ob-canvas .oc-scroll .oc-cell-date { min-width: 110px; white-space: nowrap }
+.obv .ob-canvas .oc-scroll .oc-cell-url { min-width: 76px; white-space: nowrap }
+.obv .ob-canvas .oc-scroll .oc-cell-date { min-width: 98px; white-space: nowrap }
 .obv .ob-canvas .oc-scroll .oc-cell-image { min-width: 150px }
+.obv .ob-canvas .oc-scroll .oc-cell-label { display: none }
 .obv .ob-canvas .oc-scroll .oc-entry:not(.oc-current):hover { background: var(--ob-soft) }
 .obv .ob-canvas .oc-missing { color: var(--ob-muted) }
+.obv .ob-canvas .oc-scroll .oc-entry-tools { margin: 0; gap: 1px }
+@container oc-widget (min-width: 721px) {
+  .obv .ob-canvas .oc-scroll { scroll-padding-inline-end: 112px }
+  .obv .ob-canvas .oc-scroll .oc-cell-actions {
+    position: sticky;
+    right: 0;
+    min-width: 108px;
+    width: 108px;
+    max-width: 108px;
+    text-align: center;
+    box-shadow: -1px 0 var(--ob-line);
+  }
+  .obv .ob-canvas .oc-scroll td.oc-cell-actions { background: var(--ob-card) }
+  .obv .ob-canvas .oc-scroll .oc-entry:not(.oc-current):hover .oc-cell-actions { background: var(--ob-soft) }
+  .obv .ob-canvas .oc-scroll .oc-current .oc-cell-actions { background: var(--ob-tint) }
+  .obv .ob-canvas .oc-scroll .oc-select span { display: none }
+  .obv .ob-canvas .oc-scroll .oc-extra { padding: 2px; justify-content: start }
+}
+/* Stack cells in definition order. Sort controls remain in the column headers. */
+@container oc-widget (max-width: 720px) {
+  .obv .ob-canvas .oc-scroll :is(table, thead, tbody) { display: block }
+  .obv .ob-canvas .oc-scroll tr {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 10px clamp(10px, 3cqi, 16px);
+    border-top: 1px solid var(--ob-line);
+  }
+  .obv .ob-canvas .oc-scroll thead tr { background: var(--ob-soft); gap: 4px 6px; border-top: 0; padding-block: 6px }
+  .obv .ob-canvas .oc-scroll tr > :is(th, td)[class] { min-width: 0; max-width: 100%; padding: 0; border: 0 }
+  .obv .ob-canvas .oc-scroll th button { background: var(--ob-card); padding-inline: 5px; border-radius: 5px; white-space: nowrap }
+  .obv .ob-canvas .oc-scroll th:is(:hover, [aria-sort]) button { background: var(--ob-tint); color: var(--ob-accent) }
+  .obv .ob-canvas .oc-scroll th:is(.oc-cell-image, .oc-cell-url, .oc-cell-actions) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .obv .ob-canvas .oc-scroll td:is(.oc-cell-title, .oc-cell-text, .oc-cell-image) { flex-basis: 100% }
+  .obv .ob-canvas .oc-scroll td:is(.oc-cell-channel, .oc-cell-author, .oc-cell-date) {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .obv .ob-canvas .oc-scroll .oc-cell-label { display: inline; flex: none; color: var(--ob-muted) }
+  .obv .ob-canvas .oc-scroll :is(.oc-channel, .oc-author) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .obv .ob-canvas .oc-scroll .oc-cell-actions { margin-left: auto; align-self: center }
+  .obv .ob-canvas .oc-scroll .oc-cell-url { align-self: center }
+  .obv .ob-canvas .oc-scroll .oc-excerpt { -webkit-line-clamp: 2 }
+}
 
 /* Notes and empty surfaces */
+.obv .ob-canvas .oc-empty.oc-empty-filter { min-height: 84px; padding: 16px; flex-direction: row; gap: 7px }
 .obv .ob-canvas .oc-notes { padding: clamp(11px, 3.6cqi, 20px); color: var(--ob-muted) }
 .obv .ob-canvas .oc-prose,
 .obv .ob-canvas .oc-conflict details div { white-space: pre-wrap; color: var(--ob-ink); line-height: 1.8; font-size: 14px; max-width: 78ch }
@@ -296,6 +399,9 @@
 .obv .ob-canvas .oc-grip > svg { pointer-events: none }
 .obv .ob-canvas .oc-lock { margin-left: auto }
 .obv .ob-canvas .oc-lock[aria-pressed=true] { color: var(--ob-brand); background: var(--ob-tint) }
+.obv .ob-canvas .oc-rename { flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid var(--ob-line) }
+.obv .ob-canvas .oc-rename .ob-field { flex: 1; padding: 5px 8px }
+.obv .ob-canvas .oc-rename .oc-conflict { flex-basis: 100%; margin: 0 }
 .obv .ob-canvas .oc-confirm { font-size: 12px; flex-wrap: wrap; padding: 10px; border-bottom: 1px solid var(--ob-line) }
 .obv .ob-canvas .oc-confirm span { flex: 1 1 150px }
 .obv .ob-canvas .oc-confirm .oc-remove,
@@ -312,23 +418,32 @@
 .obv .ob-canvas .oc-compact .oc-scroll td { padding: 6px 9px }
 .obv .ob-canvas .oc-compact .oc-meta { font-size: 12px }
 @container oc-widget (max-width: 380px) {
-  .obv .ob-canvas .oc-sort span, .obv .ob-canvas .oc-locate span { display: none }
+  .obv .ob-canvas .oc-sort span { display: none }
   .obv .ob-canvas .oc-head { min-height: 42px; padding-block: 7px }
-  .obv .ob-canvas .oc-entry .oc-title { font-size: 14px }
+  .obv .ob-canvas .oc-cards .oc-entry .oc-title { font-size: 14px }
   .obv .ob-canvas .oc-head-tools { margin-left: auto }
   .obv .ob-canvas .oc-name { gap: 6px }
   .obv .ob-canvas .oc-entry-tools { gap: 0 }
+  .obv .ob-canvas .oc-extra { justify-content: flex-start }
   .obv .ob-canvas .oc-empty { padding: 21px 12px }
-  .obv .ob-canvas .oc-meta > :not(:first-child)::before { display: none }
+  .obv .ob-canvas .oc-meta > span + span::before { display: none }
   .obv .ob-canvas .oc-timeline { padding-left: 23px; padding-right: 5px }
   .obv .ob-canvas .oc-timeline .oc-entry { padding-inline: 6px }
-  .obv .ob-canvas .oc-reveal span { display: none }
+  .obv .ob-canvas .oc-scroll thead tr { column-gap: 4px }
+  .obv .ob-canvas .oc-scroll th button { padding-inline: 4px }
+  .obv .ob-canvas .oc-scroll th:not([aria-sort]) button svg { display: none }
+  .obv .ob-canvas .oc-reveal span { max-width: 100%; font-size: 11px }
 }
 @container oc-widget (max-width: 256px) {
   .obv .ob-canvas .oc-reorder { gap: 2px; padding-inline: 5px }
-  .obv .ob-canvas .oc-entry-tools .oc-tool span { display: none }
   .obv .ob-canvas .oc-reorder .oc-tool { min-width: 25px }
-  .obv .ob-canvas .oc-name:has(h3) { flex-basis: 60% }
-  .obv .ob-canvas .oc-head-tools:has(select) { width: 100%; justify-content: space-between }
+  .obv .ob-canvas .oc-entry-tools > .ob-btn.oc-tool { padding-inline: 4px; gap: 4px }
+  .obv .ob-canvas .oc-original { gap: 3px; padding-inline: 3px }
+  .obv .ob-canvas .oc-scroll tr { column-gap: 7px }
+  .obv .ob-canvas .oc-head-tools:has(select) { width: 100%; justify-content: flex-end }
+  .obv .ob-canvas .oc-head-tools .oc-return { margin-right: auto }
   .obv .ob-canvas .oc-facet { max-width: calc(100% - 32px) }
+}
+@container oc-widget (max-width: 205px) {
+  .obv .ob-canvas .oc-entry-tools .oc-select span { display: none }
 }

@@ -2,15 +2,18 @@ import { join } from 'node:path'
 import { lstatSync, mkdirSync } from 'node:fs'
 import { Catalog } from './catalog.js'
 import { applyRecords, normalizeLimits } from './records.js'
-import { uid, builtins, text, check, firstLayout, asTemplate, arrange, reviseLayout, definition } from './layout.js'
+import { uid, builtins, text, check, firstLayout, asTemplate, arrange, reviseLayout, definition, applyTemplate } from './layout.js'
+import { exportLibrary, importLibrary } from './library-transfer.js'
 
 const codeOf = id=>id.slice(0,6).toUpperCase()
 const identity = ({id,title,code})=>({id,title,code})
 function preview(p) {
-  const newest=p.records.slice().sort((a,b)=>b.updated-a.updated)[0]
+  const newest=p.records.reduce((latest,next)=>!latest||next.updated>latest.updated?next:latest,null)
+  const running=p.runs.find(r=>r.status==='running')
   return {...identity(p),revision:p.revision,updated:p.updated,created:p.created,pinned:p.pinned,archived:p.archived,
     group:p.group,goal:p.goal.slice(0,220),origin:p.origin,count:p.records.length,unread:p.records.filter(x=>x.unread).length,
-    latest:newest?.title,summary:p.runs[0]?.summary?.slice(0,200),status:p.runs[0]?.status,
+    latest:newest?.title,channel:newest?.channel,summary:p.runs[0]?.summary?.slice(0,200),status:running?.status??p.runs[0]?.status,
+    columns:p.layout.columns,widgetTitles:p.layout.widgets.slice(0,3).map(w=>w.title),
     widgets:p.layout.widgets.slice(0,6).map(x=>x.component?.kind||x.type),scheduled:p.routine?.active,scheduledAt:p.routine?.scheduledAt}
 }
 const validateSession = s=>check(typeof s==='string' && s.trim() && s.length<=256,'请从 DSH 对话操作')
@@ -80,7 +83,7 @@ export class Workbench {
   save(p){return this.catalog.save({...p,updated:this.now()},p.revision)}
   create({goal='',title='',template,origin='manual',limits}={}){
     goal=text(goal,16000)
-    title=text(title,120)||goal.split(/\r?\n/)[0].slice(0,42)
+    title=text(title,120)||Array.from(goal.split(/\r?\n/)[0]).slice(0,42).join('')
     check(title,'请填写工程名称或目标')
     const library=this.catalog.library(), now=this.now()
     let id=uid()
@@ -117,6 +120,34 @@ export class Workbench {
     const sessions=this.catalog.sessions(id).filter(x=>x!==project.routine?.sessionId)
     return {project,sessions,library:this.catalog.library(),path:join(this.catalog.root,'projects',id)}
   }
+  // Read the token *before* the payload so a concurrent commit can at most
+  // cause another refresh. A cache hit never loads the large JSON documents.
+  readView({project,sessionId,token}){
+    const current=JSON.stringify([this.catalog.syncToken(),project||null,sessionId||null])
+    if(current===token)return {token:current,unchanged:true}
+    const view=project?this.details(project):this.overview()
+    if(sessionId){
+      const bound=this.current(sessionId)
+      view.binding=bound?identity(bound):null
+    }
+    return {...view,token:current}
+  }
+  transfer(input){
+    const lib=this.catalog.library()
+    if(input.operation==='export'){
+      const include=input.include
+      if(include===undefined)return exportLibrary(lib)
+      check(typeof include?.templates==='boolean'&&typeof include?.components==='boolean'&&
+        (include.templates||include.components),'请选择导出内容')
+      return exportLibrary({components:include.components?lib.components:[],templates:include.templates?lib.templates:[]})
+    }
+    check(input.operation==='review'||input.operation==='import','不支持的个人库操作')
+    check(lib.revision===input.libraryRevision,'个人库已更新，请刷新再保存')
+    const {library,report}=importLibrary(lib,input.bundle)
+    if(input.operation==='review')return report
+    const saved=report.added?this.catalog.saveLibrary(library,lib.revision):lib
+    return {report,library:saved}
+  }
   libraryChange(p){
     const lib=this.catalog.library()
     check(lib.revision===p.libraryRevision,'个人库已更新，请刷新再保存')
@@ -145,6 +176,8 @@ export class Workbench {
   action(input){
     const {action,project,sessionId}=input
     switch(action){
+      case 'view':return this.readView(input)
+      case 'library.transfer':return this.transfer(input)
       case 'home':return this.overview()
       case 'project':return this.details(project)
       case 'workspace':return this.workspace()
@@ -186,6 +219,16 @@ export class Workbench {
       case 'read':for(const r of p.records)if(!input.record||r.id===input.record)r.unread=false;break
       case 'star':{
         const r=p.records.find(x=>x.id===input.record);check(r,'找不到资料');r.star=!r.star;break
+      }
+      case 'template.apply':{
+        const lib=this.catalog.library()
+        check(lib.revision===input.libraryRevision,'个人库已更新，请刷新再保存')
+        const template=lib.templates.find(x=>x.id===input.template)
+        check(template,'模板不存在，请重新选择')
+        check(['append','replace'].includes(input.mode),'请选择应用方式')
+        const next=applyTemplate(p,template,input.mode)
+        reviseLayout(p,next,`${input.mode==='append'?'追加':'应用'}模板「${template.title}」`,'user',now)
+        break
       }
       case 'widget.add':case 'layout':{
         let next=input.layout

@@ -241,7 +241,15 @@ export function mount(ctx, { App, Icon, call, t }) {
     const title=ctx.get('sessions')?.list?.getSnapshot()?.byId?.[id]?.title?.trim()
     return title||`${t('对话')} · ${id.replace(/^session-/,'').slice(0,8)}`
   }
-  const host = { newSession, openSession, openMain, openPanel, ask, sessionTitle }
+  function updateBinding(sessionId,project){
+    const entry=bindings.get(sessionId)
+    if(!entry)return
+    ++entry.read
+    if(entry.project?.id===project?.id&&entry.project?.title===project?.title)return
+    entry.project=isId(project?.id)?project:undefined
+    for(const fn of entry.listeners)fn()
+  }
+  const host = { newSession, openSession, openMain, openPanel, ask, sessionTitle, updateBinding }
   function Main() {
     const request = React.useSyncExternalStore(notify => {
       mainListeners.add(notify)

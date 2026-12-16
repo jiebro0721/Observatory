@@ -1,0 +1,18 @@
+.obv .ob-transfer {
+  display:flex; flex-direction:column; gap:9px; min-width:0; padding-top:16px;
+  border-top:1px solid var(--ob-line); font-size:13px; overflow-wrap:anywhere;
+}
+.obv .ob-transfer h3 { font-size:14px; letter-spacing:normal }
+.obv .ob-transfer h3 svg, .obv .ob-transfer [role=status] { color:var(--ob-accent) }
+.obv .ob-transfer [role=alert] { color:var(--ob-bad) }
+.obv .ob-transfer label { display:inline-flex; align-items:center; gap:6px; padding:3px 8px 3px 0; cursor:pointer }
+.obv .ob-transfer input, .obv .ob-transfer progress { accent-color:var(--ob-brand); max-width:100% }
+.obv .ob-transfer .ob-btn { flex:1 1 124px }
+.obv .ob-transfer table { width:100%; table-layout:fixed; border-collapse:collapse; font-variant-numeric:tabular-nums }
+.obv .ob-transfer th, .obv .ob-transfer td { text-align:end; padding:5px 3px; border-bottom:1px solid var(--ob-line) }
+.obv .ob-transfer th { font-weight:500 }
+.obv .ob-transfer th:first-child { text-align:start; width:32% }
+.obv .ob-transfer thead { color:var(--ob-muted); font-size:12px }
+.obv .ob-transfer ul { list-style:none; margin:5px 0 0; padding:5px 10px; max-height:138px; overflow:auto; overscroll-behavior:contain; border-radius:8px; background:var(--ob-subtle) }
+.obv .ob-transfer ul:focus-visible { outline:2px solid var(--ob-brand); outline-offset:2px }
+.obv .ob-transfer li { padding:3px 0 }
