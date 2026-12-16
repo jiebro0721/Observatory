@@ -1,8 +1,12 @@
 {
   "name": "@local/observatory",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "观测站 · 在 DSH 对话和工作台中搜集、整理与持续跟进资料",
+  "homepage": "https://github.com/jiebro0721/Observatory#readme",
+  "repository": {"type": "git", "url": "git+https://github.com/jiebro0721/Observatory.git"},
+  "bugs": {"url": "https://github.com/jiebro0721/Observatory/issues"},
+  "keywords": ["deepseek-harness", "dsh-plugin", "research", "whiteboard"],
   "type": "module",
   "engines": {"node": ">=24", "dsh": "^0.3.0-rc.2"},
   "exports": {
@@ -12,7 +16,11 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "server", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "PROJECT.md", "README.md", "docs/COMPATIBILITY.md"],
+  "files": [
+    "index.js", "server", "skills", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg",
+    "PROJECT.md", "TASKS.md", "README.md", "CHANGELOG.md", "CONTRIBUTING.md",
+    "docs/COMPATIBILITY.md", "docs/V0.3.0.md", "docs/GUIDE.md", "docs/TESTING.md", "docs/assets/moon-journal.png"
+  ],
   "dsh": {
     "bundle": {"patch": "./cordis.patch.yml"},
     "client": {
@@ -35,8 +43,8 @@
   "scripts": {
     "build": "node scripts/build.js",
     "test": "node --test --test-reporter=spec test/*.test.js",
-    "check": "npm run build && node --check client.js && node --check index.js && npm test"
+    "check": "npm run build && node --check client.js && node --check index.js && npm test",
+    "check:package": "node scripts/check-package.js"
   },
-  "dependencies": {"htmlparser2":"12.0.0", "saxes":"6.0.0"},
   "devDependencies": {"esbuild":"0.28.2"}
 }

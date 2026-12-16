@@ -1,5 +1,8 @@
-import { builtins, check, definition, fields, uid } from './layout.js'
-import { widgetLimit } from './template-plan.js'
+import { isDeepStrictEqual } from 'node:util'
+import { builtins, check, definition, fields, templateAppearance, uid } from './layout.js'
+import { boardOptions, checkBoards, geometryKeys } from './board-layout.js'
+import { cleanDesign } from './design.js'
+import { templateProblem, unsupported, widgetLimit } from './template-plan.js'
 
 const format = 'observatory-library'
 const invalid = '组件或模板格式有误，请检查文件内容'
@@ -12,9 +15,10 @@ function data(item, key) {
   return prop?.enumerable && Object.hasOwn(prop, 'value')
 }
 
-function record(item, keys) {
+function record(item, keys, optional=[]) {
   check(item && Object.getPrototypeOf(item) === Object.prototype &&
-    Reflect.ownKeys(item).length === keys.length && keys.every(key => data(item, key)), invalid)
+    keys.every(key => data(item, key)) && Reflect.ownKeys(item).every(key =>
+      keys.includes(key) || optional.includes(key) && data(item,key)), invalid)
 }
 
 function list(items, max, message = invalid) {
@@ -25,13 +29,31 @@ function list(items, max, message = invalid) {
   return items
 }
 
+// Inspect descriptors before calling any nested sanitizer. A bundle may arrive
+// as a JS object during preview, not only as the result of JSON.parse.
+function plain(value, depth=0) {
+  if (value===null || typeof value==='string' || typeof value==='boolean' || Number.isFinite(value)) return
+  check(typeof value==='object' && depth<16,invalid)
+  if (Array.isArray(value)) {
+    for (const child of list(value,8192)) plain(child,depth+1)
+  } else {
+    check(Object.getPrototypeOf(value)===Object.prototype,invalid)
+    for (const key of Reflect.ownKeys(value)) {
+      check(typeof key==='string' && data(value,key),invalid)
+      plain(value[key],depth+1)
+    }
+  }
+}
+
 function title(value, max = 48) {
   check(typeof value === 'string' && value.length && value.length <= max && value === value.trim() &&
     value.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(value), '请检查组件或模板的名称和长度')
 }
 
-function design({version, kind, fields, density, accent, limit}) {
-  return {version, kind, fields:fields.slice(), density, accent, limit}
+function design({version, kind, fields, density, accent, limit, design:custom}) {
+  const result={version, kind, fields:fields.slice(), density, accent, limit}
+  if (custom!==undefined) result.design=cleanDesign(custom)
+  return result
 }
 
 const snapshotKey = c => JSON.stringify([c.title, design(c)])
@@ -43,11 +65,15 @@ function validate(bundle) {
   check(bundle.format === format && bundle.version === 1, '不支持此文件格式或版本，请选择观测站导出的组件与模板文件')
   const active = new Map(), versions = new Map()
   function component(c) {
-    record(c, ['id','version','title','kind','fields','density','accent','limit'])
+    record(c, ['id','version','title','kind','fields','density','accent','limit'], ['design'])
     check(typeof c.id === 'string' && /^c[1-9]\d{0,3}$/.test(c.id) &&
       Number.isSafeInteger(c.version) && c.version > 0 && c.version < Number.MAX_SAFE_INTEGER, invalid)
     title(c.title)
     list(c.fields, fields.length)
+    if (Object.hasOwn(c,'design')) {
+      plain(c.design)
+      check(c.design!==null,invalid)
+    }
     definition(c, {id:c.id})
     const key = `${c.id}/${c.version}`, value = snapshotKey(c)
     check(!versions.has(key) || versions.get(key) === value, inconsistent)
@@ -61,10 +87,13 @@ function validate(bundle) {
   for (const item of list(bundle.templates, 200, tooMany)) {
     record(item, ['title','layout'])
     title(item.title)
-    record(item.layout, ['columns','widgets'])
-    check([1,2].includes(item.layout.columns), invalid)
-    for (const w of list(item.layout.widgets, widgetLimit)) {
-      record(w, Object.hasOwn(w ?? {}, 'component') ? ['type','title','component'] : ['type','title'])
+    record(item.layout, ['columns','widgets'], ['boards','sideIndependent'])
+    const {columns,widgets,...options}=item.layout
+    check([1,2].includes(columns), invalid)
+    plain(options)
+    check(isDeepStrictEqual(options,boardOptions(options)),invalid)
+    for (const w of list(widgets, widgetLimit)) {
+      record(w, ['type','title'], ['component',...geometryKeys,'side','showRead','noteStyle','disabled'])
       title(w.title, 64)
       check(typeof w.type === 'string', invalid)
       if (Object.hasOwn(builtins, w.type)) check(!Object.hasOwn(w, 'component'), invalid)
@@ -72,7 +101,13 @@ function validate(bundle) {
         component(w.component)
         check(w.type === w.component.id && (!active.has(w.type) || w.component.version <= active.get(w.type)), inconsistent)
       }
+      const {type,title:caption,component:snapshot,...appearance}=w
+      plain(appearance)
+      // Even a known nested field is forbidden if template cleanup would
+      // remove it, for example a node label or a reference to a private note.
+      check(isDeepStrictEqual(appearance,templateAppearance(w)),invalid)
     }
+    checkBoards(item.layout)
   }
   check(Buffer.byteLength(JSON.stringify(bundle, null, 2)) <= 1024 * 1024, tooLarge)
   return bundle
@@ -83,21 +118,28 @@ export function exportLibrary(library) {
   const refs = new Map()
   function component(c) {
     check(typeof c?.id === 'string' && c.id && !Object.hasOwn(builtins, c.id), invalid)
+    check(!unsupported(c,true),'无法识别组件版本，请升级观测站')
     if (!refs.has(c.id)) refs.set(c.id, `c${refs.size + 1}`)
     list(c.fields, fields.length)
     return {id:refs.get(c.id), title:c.title, ...design(c)}
   }
   function widget(w) {
     const {type, title} = w
-    if (typeof type === 'string' && Object.hasOwn(builtins, type)) return {type, title}
+    const appearance=templateAppearance(w)
+    if (typeof type === 'string' && Object.hasOwn(builtins, type)) return {type, title,...appearance}
     check(w.component && w.component.id === type, inconsistent)
     const snapshot = component(w.component)
-    return {type:snapshot.id, title, component:snapshot}
+    return {type:snapshot.id, title, component:snapshot,...appearance}
+  }
+  function template(item) {
+    const error=templateProblem(item)
+    check(!error,error)
+    const {title,layout}=item
+    return {title,layout:{columns:layout.columns,...boardOptions(layout),widgets:list(layout.widgets,widgetLimit).map(widget)}}
   }
   return validate({format, version:1,
     components:list(library.components, 200, tooMany).map(component),
-    templates:list(library.templates, 200, tooMany).map(({title, layout}) => ({title,
-      layout:{columns:layout.columns, widgets:list(layout.widgets, widgetLimit).map(widget)}}))})
+    templates:list(library.templates, 200, tooMany).map(template)})
 }
 
 function copyName(name, n) {
@@ -112,9 +154,10 @@ function isCopy(original, candidate) {
 
 const sameDesign = (a, b) => JSON.stringify(design(a)) === JSON.stringify(design(b))
 function sameLayout({layout:a}, {layout:b}) {
-  return a.columns === b.columns && a.widgets.length === b.widgets.length && a.widgets.every((w, i) => {
+  if (a.columns!==b.columns || a.widgets.length!==b.widgets.length || !isDeepStrictEqual(boardOptions(a),boardOptions(b))) return false
+  return a.widgets.every((w, i) => {
     const other = b.widgets[i]
-    if (w.title !== other.title) return false
+    if (w.title !== other.title || !isDeepStrictEqual(templateAppearance(w),templateAppearance(other))) return false
     const c = w.component, d = other.component
     if (!c || !d) return w.type === other.type
     // Editing a previously imported copy may change the next available suffix.
@@ -159,11 +202,13 @@ export function importLibrary(library, bundle) {
   const installed = merge('component', bundle.components, sameDesign, design)
   const targets = new Map(bundle.components.map((c, i) => [c.id, installed[i]]))
   const history = new Map(), detached = new Map()
+  for (const c of next.versions??[]) history.set(`${c.id}/${c.version}`,snapshotKey(c))
   for (const {layout} of next.templates) for (const {component:c} of layout.widgets) {
     if (c) history.set(`${c.id}/${c.version}`, snapshotKey(c))
   }
-  function widget({type, title, component:c}) {
-    const w = {id:uid(), type, title, locked:false, content:''}
+  function widget(input) {
+    const {type,title,component:c}=input
+    const w = {id:uid(), type, title, locked:false, content:'',...templateAppearance(input)}
     if (!c) return w
     const target = targets.get(type)
     if (target?.version === c.version) {
@@ -184,6 +229,6 @@ export function importLibrary(library, bundle) {
     return w
   }
   merge('template', bundle.templates, sameLayout, ({layout}) => ({
-    layout:{columns:layout.columns, widgets:layout.widgets.map(widget)}}))
+    layout:{columns:layout.columns,...boardOptions(layout), widgets:layout.widgets.map(widget)}}))
   return {library:next, report}
 }

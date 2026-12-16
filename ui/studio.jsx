@@ -1,7 +1,11 @@
 import { Icon } from './icons.jsx'
 import { builtInLimits } from './record-view.js'
 import studioCss from './studio.css'
-import { planTemplate, templateProblem, widgetLimit } from '../server/template-plan.js'
+import { hasWriting, templateProblem, widgetLimit } from '../server/template-plan.js'
+import { ComponentDesigner } from './design.jsx'
+import { componentChanged } from './design-model.js'
+import { PresetDesigner } from './preset-designer.jsx'
+import { copyTitle, previewPreset } from './preset-model.js'
 
 export const studioEnglish = {
   '组件':'Widgets','面板模板':'Panel templates','新建组件':'New widget','内置组件':'Built-in widgets',
@@ -50,15 +54,16 @@ export const studioEnglish = {
 
 const kinds = {
   cards:    {name:'资料卡', icon:'card',  limit:builtInLimits.cards, fields:['image','title','text','channel','author','date','url']},
-  timeline: {name:'时间线', icon:'clock', limit:builtInLimits.timeline, fields:['date','title','channel','author','url']},
-  notes:    {name:'笔记',   icon:'note'},
+  path:     {name:'路径图', icon:'link'},
+  timeline: {name:'时间线预设', icon:'clock', limit:builtInLimits.timeline, fields:['date','title','channel','author','url']},
+  notes:    {name:'便签',   icon:'note'},
   table:    {name:'对照表', icon:'table', limit:builtInLimits.table, fields:['title','channel','author','date','text','url']},
 }
 const fields = {image:'图片', title:'标题', text:'摘要', channel:'渠道', author:'作者', date:'日期', url:'原件链接'}
 const newest = items => [...items].sort((a,b) => b.updated - a.updated)
 
 function IconAction({name, label, target, ...props}) {
-  return <button type="button" className="os-action" aria-label={`${label} ${target}`} title={label} {...props}>
+  return <button type="button" className="os-plain os-action" aria-label={`${label} ${target}`} title={label} {...props}>
     <Icon name={name} size={15}/>
   </button>
 }
@@ -74,6 +79,7 @@ function Diagram({kind}) {
     {kind==='timeline' && <><path d="M18 3v42" opacity=".35"/>{[10,24,38].map((y,i) => <g key={y}>
       <circle cx="18" cy={y} r="3" fill="var(--ob-card)"/><path d={`M31 ${y}h${i===1?40:59}`}/>
     </g>)}</>}
+    {kind==='path'&&<><path d="M10 32Q32 2 53 20T100 10M53 20L83 39"/>{[[10,32],[53,20],[100,10],[83,39]].map(([x,y])=><circle key={x} cx={x} cy={y} r="3" fill="var(--ob-card)"/>)}</>}
     {kind==='notes' && <g transform="rotate(-5 55 24)"><rect className="os-paper" x="26" y="5" width="58" height="38" rx="4"/>
       <path d="M35 15h35M35 23h26M35 31h14"/><path d="M67 35l3-8L90 7l5 5-20 20Z" fill="var(--ob-card)" strokeLinejoin="round"/>
     </g>}
@@ -164,18 +170,18 @@ function FieldOrder({order, change, t}) {
 
 function Choices({label, options, value, change}) {
   return <div className="os-choices" role="group" aria-label={label}>
-    {options.map(([id, name, icon]) => <button type="button" key={id} aria-pressed={value===id} onClick={()=>change(id)}>
+    {options.map(([id, name, icon]) => <button type="button" className="os-plain" key={id} aria-pressed={value===id} onClick={()=>change(id)}>
       {icon && <Icon name={icon} size={15}/>}{name}
     </button>)}
   </div>
 }
 
-function Designer({start, t, back, submit, busy, message}) {
+function Designer({start, t, back, submit, busy, message,customFields}) {
   const [draft, setDraft] = React.useState(start)
   const put = (key,value)=>setDraft(prev=>({...prev,[key]:value}))
   const limit = Number(draft.limit), valid = Number.isInteger(limit) && limit>=1 && limit<=50
   const ready = valid && !!draft.title.trim()
-  const modified=JSON.stringify({...draft,limit})!==JSON.stringify(start)
+  const modified=componentChanged(start,draft)
   return <form className="os-designer" data-modified={modified} onSubmit={e=>{
     e.preventDefault()
     if (ready) submit({...draft, title:draft.title.trim(), limit})
@@ -186,14 +192,14 @@ function Designer({start, t, back, submit, busy, message}) {
           <input className="ob-field" autoFocus maxLength={48} required placeholder={t('例如，图文摘录')}
             value={draft.title} onChange={e=>put('title',e.target.value)}/>
         </label>
-        <div className="os-label">{t('显示方式')}
+        {!draft.design&&<div className="os-label">{t('显示方式')}
           <Choices label={t('显示方式')} value={draft.kind} change={v=>put('kind',v)}
             options={Object.entries(kinds).filter(([,k])=>k.fields).map(([id,k])=>[id,t(k.name),k.icon])}/>
-        </div>
+        </div>}
       </div>
-      <FieldOrder order={draft.fields} change={v=>put('fields',v)} t={t}/>
+      {!draft.design&&<FieldOrder order={draft.fields} change={v=>put('fields',v)} t={t}/>}
       <div className="os-inspector">
-        <Sample draft={draft} t={t}/>
+        {!draft.design&&<Sample draft={draft} t={t}/>}
         <div className="os-line"><span>{t('间距')}</span>
           <Choices label={t('间距')} options={[["comfortable",t('舒适')],["compact",t('紧凑')]]} value={draft.density} change={v=>put('density',v)}/>
         </div>
@@ -202,16 +208,19 @@ function Designer({start, t, back, submit, busy, message}) {
             value={draft.limit} onChange={e=>put('limit',e.target.value)}/>
         </label>
         {!valid && <span className="os-error" role="alert">{t('请输入 1 到 50 的整数。')}</span>}
-        <button type="button" role="switch" aria-checked={draft.accent} className="os-line os-switch" onClick={()=>put('accent',!draft.accent)}>
+        <button type="button" role="switch" aria-checked={draft.accent} className="os-plain os-line os-switch" onClick={()=>put('accent',!draft.accent)}>
           {t('显示强调线')}<span/>
         </button>
       </div>
     </div>
+    <ComponentDesigner t={t} fields={customFields} value={draft.design} onChange={value=>put('design',value)}/>
     <div className="os-footer">
       {message}
       <div className="os-line">{draft.id && <span className="os-hint">{t('已插入的组件保留原版本。')}</span>}
         <div className="os-actions"><button className="ob-btn ob-quiet" type="button" onClick={back}>{t('取消')}</button>
-          {draft.id&&<button className="ob-btn" type="button" disabled={!ready} onClick={()=>submit({...draft,id:undefined,version:undefined,title:draft.title.trim(),limit})}>{t('另存为新组件')}</button>}
+          {draft.id&&<button className="ob-btn" type="button" disabled={!ready} onClick={e=>{
+            if (e.currentTarget.form.reportValidity()) submit({...draft,id:undefined,version:undefined,title:draft.title.trim(),limit})
+          }}>{t('另存为新组件')}</button>}
           <button className="ob-btn ob-primary" type="submit" disabled={!ready}><Icon name="check"/>{busy?t('保存中…'):draft.id?t('保存更改'):t('保存组件')}</button>
         </div>
       </div>
@@ -219,20 +228,25 @@ function Designer({start, t, back, submit, busy, message}) {
   </form>
 }
 
-function layoutLabel({columns,widgets},t) {
+const freeLayout=layout=>!!layout.boards||layout.widgets.some(w=>w.x!=null||w.y!=null||w.side)
+function layoutLabel(layout,t) {
+  const {columns,widgets}=layout
   const count = widgets.length === 1 ? t('1 个组件') : `${widgets.length} ${t('个组件')}`
+  if(freeLayout(layout))return `${layout.boards?.length||1} ${t('张画板')} · ${count}`
   return `${t(columns===2?'双栏':'单栏')} · ${count}`
 }
 
 function LayoutMap({layout, limit, changes, t}) {
   const {columns,widgets} = layout
   const marks = {added:['plus','新增'], removed:['close','移出'], locked:['lock','已锁定'], written:['edit','手写笔记']}
-  return <div className={`os-map${columns===2?' os-double':''}`}>
+  return <div aria-label={t('组件清单')} className={`os-map${columns===2?' os-double':''}`}>
     {!widgets.length && <span className="os-hint">{t('空白布局')}</span>}
     {widgets.slice(0,limit).map((w,i)=>{
       const kind = kinds[w.type] || kinds[w.component?.kind]
-      const name = kind && w.title === kind.name ? t(kind.name) : w.title
-      const change = changes && (changes[i] || (w.locked?'locked':w.type==='notes' && w.content?'written':null))
+      const title = kind && w.title === kind.name ? t(kind.name) : w.title
+      const board=layout.boards?.find(b=>b.id===(w.board||'main'))
+      const name = board&&layout.boards.length>1?`${board.title} · ${title}`:title
+      const change = changes && (changes[i] || (w.locked?'locked':hasWriting(w)?'written':null))
       const mark = marks[change], label = mark && t(mark[1])
       return <span key={i} data-change={change} title={label?`${name} · ${label}`:name}>
         <Icon name={kind?.icon || 'stack'} size={14}/><span>{name}</span>
@@ -242,19 +256,15 @@ function LayoutMap({layout, limit, changes, t}) {
   </div>
 }
 
-function TemplateReview({project, template, apply, back, busy, message, t}) {
+function TemplateReview({project, template, apply, back, busy, message, t, pendingTitle}) {
   const current = project.layout
-  const plans = {append:planTemplate(current,template,'append'), replace:planTemplate(current,template,'replace')}
   const [choice,choose] = React.useState('append')
-  const mode = plans[choice].error ? Object.keys(plans).find(id=>!plans[id].error) : choice
-  const plan = plans[mode]
-  const kept = new Set(plan?.slots.filter(s=>!s.added).map(s=>s.widget))
-  const after = plan && {columns:plan.columns,widgets:plan.slots.map(s=>s.widget)}
+  const {plans,mode,plan,kept,after}=previewPreset(current,template,choice)
   const options = [
-    ['append','追加到末尾','plus','保留当前组件和列数，在面板末尾添加。'],
+    freeLayout(template.layout)||freeLayout(current)?['append','按原坐标追加','plus','保留当前组件。预设与现有组件可能重叠，可在图层中定位。']:['append','追加到末尾','plus','保留当前组件和列数，在面板末尾添加。'],
     ['replace','替换未锁定区域','grid',current.widgets.some(w=>w.locked)?'保留当前列数和锁定位置，填入模板组件。':'采用模板列数，保留写过内容的笔记。'],
   ]
-  return <div className="os-review">
+  return <div className="os-review" data-modified={pendingTitle}>
     <div className="os-line">
       <button type="button" className="ob-btn ob-quiet" autoFocus onClick={back}><Icon name="back"/>{t('返回模板')}</button>
       <span className="os-hint">{t('应用到')} <strong>{project.title}</strong></span>
@@ -274,6 +284,9 @@ function TemplateReview({project, template, apply, back, busy, message, t}) {
         </button>
       })}
     </div>
+    {!mode&&!plans.replace.error&&<p className="os-hint" role="status">{t('无法追加。选择「替换未锁定区域」后，可以先查看哪些组件会被移出。')}</p>}
+    {after&&!!after.sideIndependent!==!!current.sideIndependent&&<p className="os-hint" role="status">
+      {t(after.sideIndependent?'应用后，这个工程的侧栏会单独排版。':'应用后，这个工程的侧栏会沿用主区排版。')}</p>}
     <div className="os-hint os-protect"><Icon name="undo"/>{t('保留本工程资料和手写笔记，锁定组件留在原位。模板不带入资料或 Agent 授权。可在排版历史中撤销。')}</div>
     <div className="os-compare">
       <section>
@@ -303,13 +316,14 @@ function TemplateReview({project, template, apply, back, busy, message, t}) {
   </div>
 }
 
-function Templates({items, project, save, remove, message, pending, t, apply, reset}) {
+function Templates({items, project, save, remove, message, pending, t, apply, reset,designPreset,leave}) {
   const [title,setTitle] = React.useState('')
   const [expanded,expand] = React.useState(null)
   const [selection,select] = React.useState(null)
   const template = selection?.open && items.find(item=>item.id===selection.id)
   if (project && apply && template && !templateProblem(template)) {
-    return <TemplateReview key={`${project.id}-${project.revision}-${template.id}`} {...{project,template,apply,message,t}}
+    return <TemplateReview key={`${project.id}-${project.revision}-${template.id}`} {...{project,template,message,t}}
+      pendingTitle={!!title.trim()} apply={(id,mode)=>leave(()=>apply(id,mode))}
       busy={pending==='apply'} back={()=>{reset();select({id:template.id,open:false})}}/>
   }
   return <>
@@ -339,11 +353,12 @@ function Templates({items, project, save, remove, message, pending, t, apply, re
           {error ? <div className="os-error">{t(error)}</div> : <>
             <div className="os-line os-hint">
               <span>{layoutLabel(item.layout,t)}</span>
-              {item.layout.widgets.length>4 && <button className="os-expand" type="button" aria-expanded={open} onClick={()=>expand(open?null:item.id)}>
+              {item.layout.widgets.length>4 && <button className="os-plain os-expand" type="button" aria-expanded={open} onClick={()=>expand(open?null:item.id)}>
                 {open?t('收起布局'):t('展开布局')}<Icon name={open?'up':'down'} size={13}/>
               </button>}
             </div>
             <LayoutMap layout={item.layout} limit={open?undefined:4} t={t}/>
+            <button className="ob-btn ob-quiet" type="button" onClick={()=>designPreset(item)}><Icon name="edit"/>{t('编辑为新预设')}</button>
             {project && apply && <button type="button" className="ob-btn os-apply" aria-label={`${t('应用模板')} ${item.title}`}
               autoFocus={item.id===selection?.id} onClick={()=>{reset();select({id:item.id,open:true})}}>
               <Icon name="grid" size={15}/>{t('应用模板')}<Icon name="chevron" size={14}/>
@@ -358,6 +373,7 @@ function Templates({items, project, save, remove, message, pending, t, apply, re
 export function Studio({library, save, t, onClose, project, insert, applyPreset, initial, parentAlerts, leave=fn=>fn()}) {
   const [tab,setTab] = React.useState(initial==='templates'?'templates':'components')
   const [editor,edit] = React.useState(null)
+  const [preset,setPreset] = React.useState(null)
   const [deleting,confirm] = React.useState(null)
   const [feedback,report] = React.useState(null)
   const [pending,wait] = React.useState('')
@@ -365,7 +381,8 @@ export function Studio({library, save, t, onClose, project, insert, applyPreset,
   const notice = React.useRef(null)
   React.useEffect(()=>{notice.current?.scrollIntoView({block:'nearest'})},[feedback])
   const {components,templates}=library
-  function reset() { report(null); confirm(null); edit(null) }
+  function reset() { report(null); confirm(null); edit(null);setPreset(null) }
+  function designPreset(source={}){leave(()=>{reset();setPreset(source)})}
   async function run(key, task, success) {
     if (running.current) return false
     running.current = true
@@ -386,8 +403,8 @@ export function Studio({library, save, t, onClose, project, insert, applyPreset,
   function design(source, clone=false) {
     reset()
     const {id,title,kind,fields,density,accent,limit} = source || {}
-    edit({...(id && !clone?{id,version:source.version}:{}), title:clone?`${title.slice(0,40)} · ${t('副本')}`:title||'',
-      kind:kind||'cards', fields:fields||kinds.cards.fields, density:density||'comfortable', accent:accent??true, limit:limit??10})
+    edit({...(id && !clone?{id,version:source.version}:{}), title:clone?copyTitle(title,t):title||'',
+      kind:kind||'cards', fields:fields||kinds.cards.fields, density:density||'comfortable', accent:accent??true, limit:limit??10,design:source?.design})
   }
   function remove(item,kind) {
     if (deleting!==item.id) return <IconAction name="trash" label={t('删除')} target={item.title} onClick={()=>{report(null); confirm(item.id)}}/>
@@ -409,19 +426,21 @@ export function Studio({library, save, t, onClose, project, insert, applyPreset,
   return <div className="os-studio">
     <style>{studioCss}</style>
     <fieldset disabled={!!pending} aria-busy={!!pending}>
-      {editor ? <Designer start={editor} t={t} busy={!!pending} back={()=>leave(reset)} message={message}
+      {preset?<PresetDesigner {...{t,library,message}} busy={!!pending} source={preset} back={()=>leave(reset)} save={input=>run('template',()=>save(input),t('已保存模板'))}/>
+      :editor ? <Designer start={editor} t={t} busy={!!pending} back={()=>leave(reset)} message={message} customFields={project?.fields||[]}
         submit={component=>run('save',()=>save({action:'component.save',component}),t('已保存组件'))}/>
       : <>
         <div className="os-line os-toolbar">
           <div className="os-tabs">
-            {[["components",t('组件'),4+components.length],["templates",t('面板模板'),templates.length]].map(([id,label,count])=>
-              <button type="button" key={id} aria-pressed={tab===id} onClick={()=>{if (id!==tab) leave(()=>{reset();setTab(id)})}}>
+            {[["components",t('组件'),Object.keys(kinds).length+components.length],["templates",t('面板模板'),templates.length]].map(([id,label,count])=>
+              <button className="os-plain" type="button" key={id} aria-pressed={tab===id} onClick={()=>{if (id!==tab) leave(()=>{reset();setTab(id)})}}>
                 {label}<span className="os-count">{count}</span>
               </button>)}
           </div>
           {tab==='components' && <button type="button" className="ob-btn ob-primary" onClick={()=>design()}><Icon name="plus"/>{t('新建组件')}</button>}
+          {tab==='templates'&&<button type="button" className="ob-btn ob-primary" onClick={()=>designPreset()}><Icon name="plus"/>{t('设计面板预设')}</button>}
         </div>
-        {tab==='templates' ? <Templates {...{t,project,remove,pending,reset}} items={templates} message={!deleting && message}
+        {tab==='templates' ? <Templates {...{t,project,remove,pending,reset,designPreset,leave}} items={templates} message={!deleting && message}
           apply={applyPreset && ((id,mode)=>run('apply',()=>applyPreset(id,mode)))}
           save={title=>{confirm(null); return run('template',()=>save({action:'template.save',project:project.id,revision:project.revision,title}),t('已保存模板'))}}/>
         : <>
@@ -431,7 +450,7 @@ export function Studio({library, save, t, onClose, project, insert, applyPreset,
             {Object.entries(kinds).map(([kind,k])=><div className="os-built" key={kind}>
               <Diagram kind={kind}/>
               <div className="os-line"><strong>{t(k.name)}</strong>
-                {k.fields && <button type="button" className="os-customize" title={t('复制为新组件')}
+                {k.fields && <button type="button" className="os-plain os-customize" title={t('复制为新组件')}
                   aria-label={`${t('自定义字段')} ${t(k.name)} · ${t('复制为新组件')}`}
                   onClick={()=>design({kind,title:t(k.name),fields:k.fields,limit:k.limit,accent:false},true)}>
                   <Icon name="copy" size={13}/>{t('自定义字段')}
@@ -452,8 +471,8 @@ export function Studio({library, save, t, onClose, project, insert, applyPreset,
                   <div className="os-hint">{t(k.name)} · {item.fields.length} {t('个字段')} · {t('每页条数')} {item.limit}</div>
                 </div>
                 {deleting===item.id?remove(item,'component'):<div className="os-actions">
-                  <button type="button" className="ob-btn ob-quiet os-edit" aria-label={`${t('编辑字段')} ${item.title}`} onClick={()=>design(item)}>
-                    <Icon name="edit" size={14}/>{t('编辑字段')}
+                  <button type="button" className="ob-btn ob-quiet os-edit" aria-label={`${t('编辑组件')} ${item.title}`} onClick={()=>design(item)}>
+                    <Icon name="edit" size={14}/>{t('编辑组件')}
                   </button>
                   <IconAction name="copy" label={t('复制为新组件')} target={item.title} onClick={()=>design(item,true)}/>
                   {remove(item,'component')}{add(item.id,item.title)}

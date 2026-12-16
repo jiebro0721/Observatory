@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
 
 // The task records a stable project ID. Each new run reads the current goal and
 // limits through begin, even after the project has been renamed or edited.
-function instruction(project) {
+export function instruction(project) {
   const begin = { action: 'begin', project, prompt: '按工程当前目标、渠道、每轮上限和长期要求跟进一轮。' }
   return [
     `先调用 observatory_project ${JSON.stringify(begin)}，读取工程当前设置并取得本轮 runId。`,
@@ -12,6 +13,34 @@ function instruction(project) {
     '如有必要，可调用 action="layout" 调整获准且未锁定的组件。保留手写内容。',
     '最后调用 action="finish"，用 summary 说明新增、修订、未完成与原因。区分未找到与未能访问。不要对外发送消息。',
   ].join('\n')
+}
+
+// DSH 0.3.0-rc.2 uses single messages for run/new_once and a JSON batch
+// for later recurring deliveries. A mixed batch cannot grant the other
+// instructions access to this project. Never authorize by matching prose.
+export function scheduledDelivery(project, sid, message) {
+  const mapping = project?.routine
+  if (!mapping?.id || mapping.sessionId !== sid || project.archived || message?.role !== 'user'
+    || message.source?.kind !== 'schedule' || !message.id || message.content?.length !== 1
+    || message.content[0].type !== 'text') return
+  const lines = message.content[0].text.split('\n')
+  if (lines[1] !== 'This is a scheduled message from the user') return
+  const prompt = instruction(project.id)
+  let occurrence
+  if (lines.length === 5 && lines[0] === '[SCHEDULE REMINDER]'
+    && lines[2] === `schedule_id_json: ${JSON.stringify(mapping.id)}`
+    && lines[4] === `reminder_prompt_json: ${JSON.stringify(prompt)}`) {
+    occurrence = /^occurrence_at: (.+)$/.exec(lines[3])?.[1]
+  } else if (lines.length === 3 && lines[0] === '[SCHEDULE REMINDER BATCH]' && lines[2].startsWith('reminders_json: ')) {
+    let batch
+    try { batch = JSON.parse(lines[2].slice('reminders_json: '.length)) } catch { return }
+    if (!Array.isArray(batch) || batch.length !== 1 || batch[0]?.schedule_id !== mapping.id
+      || batch[0].reminder_prompt !== prompt || Object.keys(batch[0]).length !== 3) return
+    occurrence = batch[0].occurrence_at
+  }
+  if (typeof occurrence !== 'string' || !Number.isFinite(Date.parse(occurrence))
+    || new Date(occurrence).toISOString() !== occurrence) return
+  return { id: mapping.id, messageId: message.id, scheduledAt: occurrence }
 }
 
 function timingFor({ frequency, time, day, timeZone }) {
@@ -86,14 +115,29 @@ export function createRoutines(ctx, desk) {
 
   // Verify again for every actual tool call. A cached session mapping alone
   // does not grant access after a native retarget, deletion or project change.
-  async function assertSession(projectId, sessionId) {
+  async function assertSession(projectId, sessionId, delivery, signal) {
     const mapping = readProject(projectId).routine
     if (!sessionId || !mapping?.id || mapping.sessionId !== sessionId) throw new Error('当前会话未关联此工程的自动化任务')
-    const task = await scheduleService().view({ id: mapping.id })
-    const project = readProject(projectId)
-    if (project.archived || archived(sessionId)) throw new Error('工程或自动化会话已归档')
-    if (project.routine?.sessionId !== sessionId) throw new Error('自动化会话关联已变更')
-    verify(task, project.routine, projectId, desk.workspace().path)
+    if (delivery && mapping.id !== delivery.id) throw new Error('原定时任务已变更')
+    // An idle agent can claim the message synchronously, just before Schedule
+    // finishes flushing the inbox and publishing this exact message receipt.
+    const deadline = Date.now() + 5000
+    let wait = 20
+    for (;;) {
+      signal?.throwIfAborted()
+      const task = await scheduleService().view({ id: mapping.id })
+      const project = readProject(projectId)
+      if (project.archived || archived(sessionId)) throw new Error('工程或自动化会话已归档')
+      if (project.routine?.sessionId !== sessionId || project.routine.id !== mapping.id) throw new Error('自动化会话关联已变更')
+      verify(task, project.routine, projectId, desk.workspace().path)
+      if (!delivery) return
+      const receipt = task.lastDelivery
+      if (receipt?.messageId === delivery.messageId && receipt.scheduledAt === delivery.scheduledAt
+        && receipt.targetSessionId === sessionId) return
+      if (!task.executionActive || Date.now() >= deadline) throw new Error('当前消息没有匹配的 DSH 定时投递回执')
+      await delay(wait, undefined, { signal })
+      wait = Math.min(wait * 2, 500)
+    }
   }
 
   async function create(schedule, project, timing, cwd) {

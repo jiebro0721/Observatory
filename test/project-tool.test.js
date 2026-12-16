@@ -1,74 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
-import { registerCommands } from '../server/commands.js'
-import { registerProjectTool } from '../server/project-tool.js'
-import { Workbench } from '../server/workbench.js'
-
-function fixture(t) {
-  const parent = resolve(tmpdir())
-  const dir = mkdtempSync(join(parent, 'observatory-project-tool-'))
-  let now = 1000, sequence = 0
-  const desk = new Workbench(dir, () => ++now)
-  const active = {}
-  const register = key => definition => {
-    active[key] = definition
-    return () => { delete active[key] }
-  }
-  const ctx = {
-    tools: { register: register('tool') }, commands: { register: register('command') },
-    systemPrompt: { context: register('context') },
-  }
-  const routines = { assertSession: () => assert.fail('普通对话不应检查定时任务') }
-  const removeTool = registerProjectTool(ctx, desk, routines)
-  const removeCommands = registerCommands(ctx, desk)
-  t.after(async () => {
-    try {
-      removeTool()
-      await removeCommands()
-      assert.deepEqual(active, {})
-    } finally {
-      desk.close()
-      assert.equal(dirname(dir), parent)
-      rmSync(dir, { recursive: true, maxRetries: 3 })
-    }
-  })
-
-  function session(id) {
-    const inbox = []
-    const agent = { id, followup(message) { inbox.push(message) } }
-    const prompt = () => active.context.text({ agent, session: { id } })
-    async function call(action, args, signal = new AbortController().signal) {
-      const input = { action, ...args }
-      const value = await active.tool.execute(input, { agent, signal })
-      const [block] = active.tool.output.render(input, value)
-      assert.equal(block.type, 'text')
-      const rendered = JSON.parse(block.text)
-      assert.deepEqual(rendered, value)
-      return rendered
-    }
-    function command(rawInput) {
-      const result = active.command.handler({ agent, rawInput, commandId: String(++sequence) })
-      assert.equal(result.kind, 'success', result.text)
-      return result.text
-    }
-    function queue(rawInput) {
-      command(rawInput)
-      assert.equal(inbox.length, 1)
-      // Use the identifiers actually sent to the Agent, even if the binding later changes.
-      const text = inbox.shift().content[0].text
-      assert.ok(text.includes(active.tool.name))
-      const { project, runId } = JSON.parse(text.match(/\{[^{}\n]+\}/)[0])
-      assert.equal(desk.get(project).runs[0].id, runId)
-      return { project, runId }
-    }
-    return { id, command, queue, prompt, call }
-  }
-  const edit = (project, action, data) => desk.action({ project, action, revision: desk.get(project).revision, ...data })
-  return { desk, edit, session, routines, ...active }
-}
+import { fixture, message, reminder } from './observatory-host.js'
 
 const answer = n => ({ title: `拼图 ${n}`, url: `https://www.zhihu.com/question/42/answer/${n}` })
 const video = n => ({ url: `https://www.bilibili.com/video/BV1ys411472E/?p=${n}` })
@@ -76,7 +8,7 @@ const video = n => ({ url: `https://www.bilibili.com/video/BV1ys411472E/?p=${n}`
 test('同名工程按对话隔离，预览不切换，绑定同一工程也不能接管另一段对话的轮次', async t => {
   const { desk, session } = fixture(t)
   const a = session('a'), b = session('b')
-  const first = a.queue('start 拼图证明'), second = b.queue('start 拼图证明')
+  const first = await a.queue('start 拼图证明'), second = await b.queue('start 拼图证明')
   assert.notEqual(first.project, second.project)
   b.command(`preview ${desk.get(first.project).code}`)
   assert.equal(desk.intent(b.id).mode, 'preview')
@@ -92,56 +24,61 @@ test('同名工程按对话隔离，预览不切换，绑定同一工程也不�
   }
   assert.deepEqual(desk.get(first.project), before)
   await a.call('collect', { ...first, items: [answer(1)] })
+  assert.equal(b.tool(), undefined)
+  await assert.rejects(b.call('read'), /权限/)
+  await b.queue('review')
   assert.equal((await b.call('read')).records[0].url, answer(1).url)
-  assert.equal((await b.call('read', second)).total, 0)
+  await assert.rejects(b.call('read', second), /工程/)
 })
 
-test('解绑、改选和再次排队后，迟到的读写与结束仍使用原消息中的工程和轮次', async t => {
+test('解绑、改选和再次排队后，迟到的读写与结束不得沿用原消息中的工程和轮次', async t => {
   const { desk, session } = fixture(t)
   const chat = session('chat')
-  const first = chat.queue('start 原工程')
-  chat.command('detach')
-  assert.equal(chat.prompt(), '')
-  await assert.rejects(chat.call('current'), /工程/)
-  await assert.rejects(chat.call('begin', { project: first.project }), /工程/)
-  assert.equal((await chat.call('current', first)).runId, first.runId)
+  const first = await chat.queue('start 原工程')
+  const stale = chat.tool()
   await chat.call('collect', { ...first, items: [answer(1)] })
+  chat.command('detach')
+  assert.equal(chat.tool(), undefined)
+  await assert.rejects(chat.call('current'), /权限/)
+  await assert.rejects(chat.call('begin', { project: first.project }), /权限/)
+  await assert.rejects(chat.call('current', first), /权限/)
 
   const next = desk.create({ title: '新工程' })
   chat.command(`use ${next.code}`)
-  const second = chat.queue('run 新一轮')
+  const second = await chat.queue('run 新一轮')
   assert.equal(second.project, next.id)
   const before = desk.get(next.id)
   await assert.rejects(chat.call('collect', { ...first, project: next.id, items: [answer(2)] }), /轮次/)
   await assert.rejects(chat.call('read', { runId: first.runId }), /轮次|工程/)
-  await chat.call('collect', { ...first, items: [answer(2)] })
-  assert.equal((await chat.call('read', first)).total, 2)
-  await chat.call('finish', { ...first, summary: '已收两条' })
+  await assert.rejects(chat.call('collect', { ...first, items: [answer(2)] }), /工程/)
+  await assert.rejects(chat.call('read', first), /工程/)
+  await assert.rejects(chat.call('finish', first), /工程/)
+  await assert.rejects(stale.execute({action:'current'},chat.exec({},stale)), /权限/)
   const saved = desk.get(first.project)
-  assert.deepEqual(saved.records.map(r => r.runId), [first.runId, first.runId])
-  assert.partialDeepStrictEqual(saved.runs[0], { status: 'completed', added: 2, summary: '已收两条' })
+  assert.deepEqual(saved.records.map(r => r.runId), [first.runId])
+  assert.partialDeepStrictEqual(saved.runs[0], { status: 'cancelled', added: 1 })
   assert.deepEqual(desk.current(chat.id), before)
   assert.ok(chat.prompt().includes(next.id) && !chat.prompt().includes(first.project))
 })
 
 test('缺少真实会话、参数无效或信号取消时拒绝操作并保留原轮次', async t => {
-  const { desk, session, tool, command, context } = fixture(t)
+  const { desk, session, commands } = fixture(t)
+  const chat = session('chat')
+  const target = await chat.queue('start 几何')
+  const tool = chat.tool()
   assert.equal(tool.name, 'observatory_project')
   assert.equal(tool.host, 'independent')
   assert.equal(tool.parameters.additionalProperties, false)
   assert.ok(!Object.hasOwn(tool.parameters.properties, 'sessionId'))
-  const chat = session('chat')
-  const target = chat.queue('start 几何')
   const before = desk.get(target.project)
-  assert.equal(command.handler({ rawInput: 'start 未知对话' }).kind, 'error')
-  assert.equal(context.text({ session: { id: chat.id } }), '')
+  assert.equal(commands.get('ob').handler({ rawInput: 'start 未知对话' }).kind, 'error')
   for (const exec of [undefined, { session: { id: chat.id } }, { agent: {} }, { agent: { id: ' ' } }]) {
     await assert.rejects(tool.execute({ action: 'read', ...target }, exec), /对话/)
     await assert.rejects(tool.execute({ action: 'finish', ...target }, exec), /对话/)
   }
   await assert.rejects(chat.call('finish', { ...target, sessionId: chat.id }), /对话|操作/)
-  await assert.rejects(chat.call('begin', { project: before.code }), /工程/)
-  await assert.rejects(chat.call('begin', target), /已开始|runId/)
+  await assert.rejects(chat.call('current', { project: before.code }), /工程/)
+  await assert.rejects(chat.call('begin', target), /未授权/)
   await assert.rejects(chat.call('finish', { project: target.project }), /runId/)
   await assert.rejects(chat.call('finish', { ...target, failed: 'false' }), /failed|布尔/)
   await assert.rejects(chat.call('archive', target), /操作/)
@@ -158,20 +95,23 @@ test('首页草稿等用户发送后再开轮，按实际消息记录要求，�
   const library = desk.action({ action: 'component.save', libraryRevision: desk.overview().library.revision,
     component: { title: '摘录卡', kind: 'cards', fields: ['title', 'url'], density: 'compact', accent: false, limit: 5 } })
   const [custom] = library.components
-  assert.match(chat.prompt(), /实际发送/)
+  assert.equal(chat.tool(), undefined)
+  chat.command('on')
+  assert.equal(chat.tool(), undefined)
+  await chat.next(message('只整理课堂例题'))
   assert.ok(!(await chat.call('current')).allowed.some(w => w.type === custom.id))
   assert.deepEqual(desk.get(project).runs, [])
   edit(project, 'settings', { allowed: [custom.id], instructions: '保留原件' })
-  const args = { project, prompt: '只整理课堂例题' }
+  const args = { project, prompt: '模型虚构的其他任务' }
   const view = await chat.call('begin', args)
   assert.deepEqual(view.allowed, [{ type: custom.id, title: custom.title }])
   assert.equal(view.instructions, '保留原件')
-  assert.doesNotMatch(chat.prompt(), /实际发送/)
+  await assert.rejects(chat.call('begin',args), /本轮已开始/)
   await chat.call('layout', { project: view.project, runId: view.runId, revision: view.revision,
     columns: 1, widgets: [{ type: view.allowed[0].type }], reason: '展示课堂例题' })
   const saved = desk.get(project)
   assert.equal(saved.goal, '初始草稿')
-  assert.equal(saved.runs[0].prompt, args.prompt)
+  assert.equal(saved.runs[0].prompt, '只整理课堂例题')
   assert.deepEqual(saved.layout.widgets[0].component, custom)
 })
 
@@ -180,6 +120,8 @@ test('本轮按渠道收紧上限，翻页、重试与修订共用计数，下�
   const chat = session('chat')
   const p = desk.create({ title: '拼图', limits: { 知乎: 20, B站: 3 } })
   chat.command(`use ${p.code}`)
+  chat.command('on')
+  await chat.next(message('搜集资料'))
   await assert.rejects(chat.call('begin', { project: p.id, limits: [{ channel: '知乎', max: 21 }] }), /放宽/)
   assert.deepEqual(desk.get(p.id), p)
   const { runId } = await chat.call('begin', { project: p.id, limits: [{ channel: 'bilibili', max: 1 }] })
@@ -211,6 +153,8 @@ test('本轮按渠道收紧上限，翻页、重试与修订共用计数，下�
   const saved = desk.get(p.id)
   assert.deepEqual(saved.records.map(r => r.url), [...page, ...answers.slice(8, 12)].map(r => r.url))
   assert.partialDeepStrictEqual(saved.runs[0], { added: 13, updated: 1, limited: 2, skipped: 9 })
+  assert.equal(chat.tool(),undefined)
+  await chat.next(message('继续搜集资料'))
   const next = await chat.call('begin', { project: p.id })
   assert.deepEqual(next.limits, p.limits)
   assert.deepEqual(next.counts, {})
@@ -221,7 +165,7 @@ test('本轮按渠道收紧上限，翻页、重试与修订共用计数，下�
 test('排版拒绝旧版本、移动锁定或未授权组件、删除手写笔记，允许的改动可撤销', async t => {
   const { desk, edit, session } = fixture(t)
   const chat = session('chat')
-  const target = chat.queue('start 讲义')
+  const target = await chat.queue('start 讲义')
   const { project } = target
   const withNote = edit(project, 'widget.add', { type: 'notes' })
   const [card, timeline, note] = withNote.layout.widgets.map(({ id }) => ({ id }))
@@ -243,6 +187,7 @@ test('排版拒绝旧版本、移动锁定或未授权组件、删除手写笔�
   await assert.rejects(layout([...valid, { type: 'timeline' }]), /未获授权/)
   await assert.rejects(layout(valid, { columns: 1 }), /列数/)
   await assert.rejects(layout([card, timeline]), /手写/)
+  await assert.rejects(layout([card, timeline, {...note,recordIds:[]}]), /位置和布局/)
   assert.deepEqual(desk.get(project), before)
   const result = await layout(valid)
   const saved = desk.get(project)
@@ -256,14 +201,14 @@ test('排版拒绝旧版本、移动锁定或未授权组件、删除手写笔�
 test('完成、失败和手动取消的轮次均拒绝迟到的读写及重复结束，新轮次不受影响', async t => {
   const { desk, edit, session } = fixture(t)
   const chat = session('chat')
-  const done = chat.queue('start 运行记录')
+  const done = await chat.queue('start 运行记录')
   const { project } = done
   await chat.call('finish', done)
-  const failed = chat.queue('run')
+  const failed = await chat.queue('run')
   await chat.call('finish', { ...failed, failed: true, summary: '未能访问' })
-  const stopped = chat.queue('run')
+  const stopped = await chat.queue('run')
   edit(project, 'run.stop', { runId: stopped.runId })
-  const live = chat.queue('run')
+  const live = await chat.queue('run')
   const before = desk.get(project)
   assert.deepEqual(before.runs.map(r => r.status), ['running', 'cancelled', 'failed', 'completed'])
   assert.equal(before.runs[2].summary, '未能访问')
@@ -275,8 +220,8 @@ test('完成、失败和手动取消的轮次均拒绝迟到的读写及重复�
   assert.deepEqual(desk.get(project), before)
   assert.equal((await chat.call('collect', { ...live, items: [answer(1)] })).added, 1)
   edit(project, 'archive')
-  assert.equal(chat.prompt(), '')
-  await assert.rejects(chat.call('current', live), /工程|归档/)
+  assert.equal(chat.tool(), undefined)
+  await assert.rejects(chat.call('current', live), /权限/)
   edit(project, 'archive')
   assert.equal(desk.get(project).runs[0].status, 'cancelled')
   await assert.rejects(chat.call('finish', live), /轮次|结束/)
@@ -285,7 +230,7 @@ test('完成、失败和手动取消的轮次均拒绝迟到的读写及重复�
 test('定时对话每次都校验宿主任务，失效、替换或移除后旧轮次不可用，普通对话仍可访问', async t => {
   const { desk, session, routines } = fixture(t)
   const timer = session('timer'), chat = session('chat')
-  const { project } = chat.queue('start 每日跟进')
+  const { project } = await chat.queue('start 每日跟进')
   desk.setRoutine(project, { id: 'daily', sessionId: timer.id })
   const checks = []
   let valid = true
@@ -293,6 +238,8 @@ test('定时对话每次都校验宿主任务，失效、替换或移除后旧�
     checks.push(args)
     if (!valid) throw new Error('宿主计划已失效')
   }
+  const delivery = reminder(project)
+  await timer.next(delivery)
   const { runId } = await timer.call('begin', { project })
   const target = { project, runId }
   await timer.call('collect', { ...target, items: [answer(1)] })
@@ -305,13 +252,15 @@ test('定时对话每次都校验宿主任务，失效、替换或移除后旧�
   }
   assert.deepEqual(desk.get(project), before)
   assert.equal((await chat.call('read')).total, 1)
-  assert.deepEqual(checks, Array(6).fill([project, timer.id]))
+  assert.equal(checks.length,7)
+  for(const check of checks)assert.deepEqual(check.slice(0,3),[project,timer.id,
+    {id:'daily',messageId:delivery.id,scheduledAt:'2099-10-29T01:00:00.000Z'}])
   valid = true
   desk.setRoutine(project, { id: 'weekly', sessionId: timer.id })
-  await assert.rejects(timer.call('finish', target), /定时任务/)
+  await assert.rejects(timer.call('finish', target), /定时任务|权限/)
   desk.setRoutine(project, null)
-  assert.equal(timer.prompt(), '')
-  await assert.rejects(timer.call('collect', { ...target, items: [answer(2)] }), /定时任务/)
+  assert.equal(timer.tool(), undefined)
+  await assert.rejects(timer.call('collect', { ...target, items: [answer(2)] }), /关联|权限/)
   assert.deepEqual(desk.get(project).records, before.records)
 })
 
@@ -320,6 +269,8 @@ test('定时开轮等待核验期间，同一会话换了任务也不能沿用�
   const timer = session('timer')
   const { id: project } = desk.create({ title: '更换计划' })
   desk.setRoutine(project, { id: 'daily', sessionId: timer.id })
+  routines.assertSession = async () => {}
+  await timer.next(reminder(project))
   const gate = Promise.withResolvers()
   let checked
   routines.assertSession = id => {
@@ -340,6 +291,7 @@ test('等待定时任务核验时取消工具调用或停止轮次，核验通�
   const { id: project } = desk.create({ title: '定时跟进' })
   desk.setRoutine(project, { id: 'daily', sessionId: timer.id })
   routines.assertSession = async () => {}
+  await timer.next(reminder(project))
   const { runId } = await timer.call('begin', { project })
   const before = desk.get(project)
   const input = { project, runId, items: [answer(1)] }

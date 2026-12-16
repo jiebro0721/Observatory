@@ -2,9 +2,68 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { briefStatus, canMerge, changesBetween, draftKey, loadDrafts, projectList, storeDrafts } from '../ui/view-state.js'
 import { matchingRecords } from '../ui/record-view.js'
+import { taskAttempt,taskSessions,taskSession,taskBlock,ordinarySession } from '../ui/view-state.js'
+import { referenceInfo,rowReferences,referenceProblem } from '../ui/references.js'
 
 const project={id:'a',title:'月相记录',code:'B3CD23',group:'天文',goal:'每晚观察',latest:'第九晚',unread:7,pinned:true}
 const archived={...project,id:'b',title:'旧工程',archived:true,group:'历史'}
+
+test('按空格组合目标、编号、分组、最近资料，归档匹配单独提示',()=>{
+  const all=[archived,project]
+  assert.deepEqual(projectList(all,{query:' 每晚  b3cd 天文  第九'}).shown,[project])
+  const none=projectList(all,{query:'旧工程 历史'})
+  assert.equal(none.archiveMatches,1)
+  assert.deepEqual(none.shown,[])
+  assert.equal(briefStatus({status:'running',task:'layout'}),'任务进行中')
+})
+
+test('回执未明时原样重试复用请求，换任务、项目、会话、要求或明确拒绝后使用新请求',()=>{
+  const attempts=new Map()
+  const first=taskAttempt(attempts,'a','review','chat','一\r\n二',()=>1)
+  assert.equal(first.retry,false)
+  assert.equal(taskAttempt(attempts,'a','review','chat',' 一\n二 ').requestId,1)
+  for(const args of [['b','review','chat','一\n二'],['a','layout','chat','一\n二'],['a','review','next','一\n二'],['a','review','chat','一二']]){
+    const other=taskAttempt(attempts,...args,()=>2)
+    assert.equal(other.requestId,2)
+    other.clear()
+  }
+  for(const key of ['on','off','on'])assert.equal(taskAttempt(attempts,'a',key,'chat','').retry,false)
+  assert.equal(attempts.size,1)
+  assert.equal(taskAttempt(attempts,'a','review','chat','一\n二').requestId,1)
+  first.clear()
+  assert.equal(taskAttempt(attempts,'a','review','chat','一\n二',()=>3).requestId,3)
+  assert.match(taskBlock('','',true),/先选择/)
+  assert.match(taskBlock('component','说明',false),/工程设置/)
+  assert.match(taskBlock('layout','  ',true),/填写/)
+  assert.match(taskBlock('review','[ob-ref:1]',true),/引用/)
+  assert.equal(taskBlock('review','一',true),'')
+})
+
+test('对话按最近任务排序，进展只跳本轮关联，不误用另一个新建对话',()=>{
+  const runs=['detached','b','c','b'].map(sessionId=>({sessionId}))
+  const choices=taskSessions(['a','b','c'],runs,'new')
+  assert.deepEqual(choices,['new','b','c','a'])
+  assert.equal(taskSession(runs[0],choices,'new'),null)
+  assert.equal(taskSession(runs[1],choices,'new'),'b')
+  assert.equal(taskSession(null,choices,'new'),'new')
+  assert.deepEqual(taskSessions(['a','b','c'],runs,'c'),['b','c','a'])
+  assert.equal(ordinarySession({routine:{sessionId:'timed'}},'timed'),null)
+  assert.equal(ordinarySession({routine:{sessionId:'timed'}},'chat'),'chat')
+  assert.equal(ordinarySession(null,'chat'),'chat')
+})
+
+test('行内引用优先选中片段，不扩大为全文、跨组件或用新版文字冒充选中片段',()=>{
+  const row={widgetId:'w',recordId:'r',version:2}
+  const scope={...row,field:'title',start:1,end:3}
+  const p={id:'p',layout:{widgets:[{id:'w',title:'卡片'}]},records:[{title:'示例内容',id:'r',version:2,values:{a:'1'}}],fields:[{id:'a',name:'难度'}]}
+  assert.deepEqual(rowReferences([row,{...scope,widgetId:'other'},scope],row),[scope])
+  assert.deepEqual(rowReferences([{...scope,recordId:'other'}],row),[row])
+  const t=x=>x
+  assert.equal(referenceInfo(p,scope,t).excerpt,'例内')
+  assert.equal(referenceInfo(p,{...scope,version:1},t).excerpt,undefined)
+  assert.match(referenceInfo(p,{...row,field:'values.a'},t).source,/卡片 · 难度/)
+  for(const ref of [{...scope,end:8},{...scope,field:'image'},{...row,field:'values.missing'}])assert.match(referenceProblem(p,[ref]),/过期/)
+})
 
 test('首次、仅有归档、空归档和搜索无结果各自有明确入口',()=>{
   assert.equal(projectList([]).empty,'start')

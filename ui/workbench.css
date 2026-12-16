@@ -46,14 +46,25 @@
 .obv .ob-top h1 svg{color:var(--ob-accent)}
 .obv .ob-start{max-width:830px;margin:clamp(12px,2cqw,25px) auto 36px}
 .obv .ob-first .ob-start{margin:clamp(24px,5cqw,54px) auto 32px}
-.obv .ob-home:not(.ob-first) .ob-sky{max-width:182px}
 .obv .ob-home:not(.ob-first) .ob-hero h2{font-size:20px}
 .obv .ob-home:not(.ob-first) .ob-compose textarea{min-height:62px}
-.obv .ob-hero{display:flex;align-items:center;justify-content:space-between;position:relative;margin:0 4px 14px}
+.obv .ob-hero{margin:0 4px 14px}
 .obv .ob-hero h2{font-size:clamp(24px,3.2cqw,31px);letter-spacing:-.03em;font-weight:600}
 .obv .ob-hero p{color:var(--ob-muted);margin-top:7px;font-size:14px}
-.obv .ob-sky{width:35%;max-width:285px;min-width:0;color:var(--ob-accent)}
 .obv .ob-compose{background:var(--ob-card);padding:16px 14px 13px;border-radius:19px;border:1px solid var(--ob-border);box-shadow:0 8px 26px var(--ob-shadow),0 1px 3px var(--ob-shadow);transition:border-color .18s,box-shadow .18s}
+.obv .ob-compose .ob-starter{width:auto;max-width:min(100%,210px);border-color:transparent;background:var(--ob-soft)}
+.obv .ob-task-list{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.obv .ob-task-list .ob-btn{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;padding:8px 11px;text-align:start;white-space:normal;justify-items:start}
+.obv .ob-task-list small{grid-column:2/-1;color:var(--ob-muted);font-size:12px;line-height:1.4}
+.obv .ob-task-menu{gap:10px}
+.obv .ob-task-input{gap:4px}
+.obv .ob-task-bottom{position:sticky;bottom:-1px;padding-block:10px 4px;border-top:1px solid var(--ob-line);background:var(--ob-card);z-index:1}
+.obv .ob-task-menu textarea{min-height:4.6em;scroll-margin-block:22px 98px}
+.obv .ob-modal.ob-modal-menu{width:min(660px,94vw)}
+.obv .ob-modal-menu .ob-modal-scroll{padding-block:14px 12px;scroll-padding-bottom:60px}
+@media(max-width:500px){.obv .ob-task-list{grid-template-columns:1fr}.obv .ob-task-list small{grid-column:1/-1}.obv .ob-task-list .ob-btn{padding:6px 9px}}
+.obv .ob-task-list code{margin-inline-start:auto;font-size:12px;color:var(--ob-muted)}
+.obv .ob-task-menu label.ob-stack{gap:6px}
 .obv .ob-compose:focus-within{border-color:color-mix(in srgb,var(--ob-brand) 70%,var(--ob-border));box-shadow:0 0 0 3px var(--ob-tint),0 8px 26px var(--ob-shadow)}
 .obv .ob-compose textarea{width:100%;display:block;background:none;border:0;outline:none;resize:vertical;padding:4px 6px 10px;min-height:82px;max-height:38vh;line-height:1.7;font-size:16px;field-sizing:content;box-shadow:none}
 .obv .ob-compose .ob-primary{min-height:36px;border-radius:11px}
@@ -148,6 +159,8 @@
 .obv .ob-selection .ob-grow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .obv .ob-notice{position:absolute;bottom:18px;inset-inline-start:50%;transform:translateX(-50%);width:max-content;max-width:92%;padding:8px 15px;font-size:13px;z-index:4;background:var(--ob-ink);color:var(--ob-bg);border-radius:12px;box-shadow:0 4px 14px var(--ob-shadow);pointer-events:none}
 .obv:has(.ob-selection) .ob-notice{bottom:76px}
+.obv .ob-notice.ob-notice-action{pointer-events:auto;padding:6px 8px 6px 13px;gap:6px;z-index:6;box-shadow:0 4px 22px var(--ob-shadow)}
+.obv .ob-notice-action .ob-btn{font-size:12px;min-height:26px;padding:4px 7px}
 .obv .ob-discard{background:var(--ob-tint);padding:10px 18px;font-size:13px}
 .obv .ob-snapshot{gap:9px;font-size:13px}
 .obv .ob-conflict{background:var(--ob-tint);gap:7px;margin-bottom:18px}
@@ -155,7 +168,6 @@
 .obv .ob-conflict dl>div{display:grid;grid-template-columns:26% 1fr;gap:8px;padding-block:6px;border-bottom:1px solid var(--ob-line)}
 .obv .ob-conflict dt{color:var(--ob-muted)}.obv .ob-conflict dd{margin:0;white-space:pre-wrap}
 .obv .ob-error{padding:9px 12px;color:var(--ob-bad);font-size:13px;background:color-mix(in srgb,var(--ob-bad) 7%,var(--ob-bg))}
-.obv .ob-return{padding:10px 18px;border-bottom:1px solid var(--ob-line)}
 .obv .ob-modal{position:fixed;inset:0;width:min(540px,94vw);min-width:0;max-width:94vw;max-height:90dvh;margin:auto;background:var(--ob-card);color:var(--ob-ink);font:inherit;line-height:1.55;padding:0;border:1px solid var(--ob-border);border-radius:18px;box-shadow:0 12px 56px color-mix(in srgb,var(--ob-ink) 13%,transparent);overflow:hidden;overflow-wrap:anywhere}
 .obv .ob-modal[open]{display:flex;flex-direction:column}
 .obv .ob-modal-studio{width:min(930px,94vw)}
@@ -201,7 +213,7 @@
 }
 @container obv (max-width:420px){
   .obv .ob-page{padding:10px 11px 44px}.obv .ob-top{margin-bottom:13px}
-  .obv .ob-hero .ob-sky{display:none}.obv .ob-top h1{font-size:15px;gap:5px}
+  .obv .ob-top h1{font-size:15px;gap:5px}
   .obv .ob-controls{width:100%;gap:6px}.obv .ob-controls .ob-btn{flex:1;font-size:12px;padding:6px}
   .obv .ob-title-row h1{font-size:18px}.obv .ob-title-row{margin-bottom:12px}
   .obv .ob-switcher{gap:2px}.obv .ob-switcher .ob-btn,.obv .ob-editor .ob-btn{font-size:12px;padding-inline:6px}

@@ -1,14 +1,11 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { openObservatory } from './server/service.js'
-import { createIntelligence } from './server/intelligence.js'
-import { registerTool } from './server/tool.js'
 import { Workbench } from './server/workbench.js'
 import { registerCommands } from './server/commands.js'
 import { createRoutines } from './server/routines.js'
-import { registerProjectTool } from './server/project-tool.js'
+import { createAccess } from './server/access.js'
 
-export const inject=['webServer','tools','timer']
+export const inject=['webServer','tools','agents']
 
 export function serve(call) {
   return async (req,res,peer)=>{
@@ -39,25 +36,15 @@ export function serve(call) {
 export function apply(ctx) {
   const profile=(process.env.DSH_PROFILE || 'desktop').replace(/[^a-zA-Z0-9_-]/g,'_')
   const root=join(homedir(),'.observatory',profile)
-  const app=openObservatory({file:join(root,'topics.sqlite'),
-    intelligence:createIntelligence(ctx),credentials:ctx.get('credentials')})
-  ctx.effect(()=>()=>app.close())
-  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/observatory/action',auth:'required',handler:serve(app.call)}))
-  ctx.effect(()=>registerTool(ctx,p=>app.call(p,true)))
   let desk, openError
   try { desk=new Workbench(root) } catch (error) { openError=error }
-  if (desk) ctx.effect(()=>()=>desk.close())
   const routines=desk && createRoutines(ctx,desk)
+  const access=desk && createAccess(ctx,desk,routines)
+  if (desk) ctx.effect(()=>()=>{try{access.dispose()}finally{desk.close()}})
   ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/observatory/project',auth:'required',handler:serve(p=>{
     if(openError)throw openError
+    if(p.action==='access')return access.status(p.sessionId)
     return p.action==='routine'?routines.handle(p):desk.action(p)
   })}))
-  if(desk){
-    ctx.effect(()=>registerProjectTool(ctx,desk,routines))
-    ctx.effect(()=>registerCommands(ctx,desk))
-  }
-  ctx.effect(()=>ctx.timer.interval(()=>{
-    try { app.runner.heartbeat(); app.runner.tick() }
-    catch { console.warn('[observatory] 暂时无法读写本机任务记录，将在下轮重试') }
-  },20_000))
+  if(desk)ctx.effect(()=>registerCommands(ctx,desk,access))
 }

@@ -100,11 +100,11 @@ function ProjectName({t, project}) {
     pattern=".*\S.*" autoFocus placeholder={t('例如，勾股定理图解')}/>
 }
 
-function Manual({t, create, library, value, side}) {
+function Manual({t, create, library, value, side, binding}) {
   const templates = library?.templates ?? []
   const goal = typeof value === 'string' ? value : ''
   const title = Array.from(goal.trim().split(/\r?\n/,1)[0]).slice(0,42).join('')
-  return <SaveForm t={t} submit={t('创建工程')} save={data => create(read(data, ['title','goal','template']))}>
+  return <SaveForm t={t} submit={t(side&&binding?'创建并切换工程':'创建工程')} save={data => create(read(data, ['title','goal','template']))}>
     <ProjectName t={t} project={{title}}/>
     <Field label={t('工程目标')} optional={t('选填')} name="goal" defaultValue={goal} rows={3} maxLength={16000} placeholder={t('想收集哪些资料？')}/>
     <Field label={t('面板模板')} icon="book">
@@ -116,6 +116,7 @@ function Manual({t, create, library, value, side}) {
       </select>
     </Field>
     <div className="obf-hint">{t(side?'创建后在本对话使用，直接进入面板编辑。不会调用 Agent。':'直接进入面板编辑，不创建对话或调用 Agent。')}</div>
+    {side&&binding&&<p className="obf-hint">{t('本对话当前关联')} <strong>{binding.title}</strong> · {binding.code}。{t('切换后，原工程在本对话中的任务权限会撤销，草稿里的原工程引用也会失效。')}</p>}
   </SaveForm>
 }
 
@@ -225,7 +226,7 @@ function Limits({t, limits, duplicate, clearError}) {
 }
 
 function Permissions({t, project, library}) {
-  const choices = new Map([['cards',t('资料卡')],['timeline',t('时间线')],['notes',t('笔记')],['table',t('对照表')]])
+  const choices = new Map([['cards',t('资料卡')],['path',t('路径图')],['timeline',t('时间线预设')],['notes',t('便签')],['table',t('对照表')]])
   for (const component of library?.components ?? []) choices.set(component.id, component.title)
   for (const widget of project.layout?.widgets ?? []) {
     if (!choices.has(widget.type)) choices.set(widget.type, widget.component?.title || widget.title)
@@ -239,6 +240,9 @@ function Permissions({t, project, library}) {
         <span>{label}</span>
       </label>)}
     </div>
+    <label className="obf-choice"><input type="checkbox" name="allowAgentComponents" defaultChecked={project.allowAgentComponents===true}/>
+      <strong>{t('允许 Agent 创建新组件')}</strong></label>
+    <div className="obf-hint">{t('授权任务中可直接在本工程试用新设计，并存入个人库。组件交互无法访问网络或本地文件。')}</div>
   </section>
 }
 
@@ -257,7 +261,7 @@ function Settings({t, act, project, library, close}) {
       limits.set(key, Number(counts[i]))
     }
     return act({action:'settings', ...read(data,['title','goal','group','instructions']),
-      limits:Object.fromEntries(limits), allowed:data.getAll('allowed')})
+      limits:Object.fromEntries(limits), allowed:data.getAll('allowed'),allowAgentComponents:data.has('allowAgentComponents')})
   }}>
     <div className="obf-pair">
       <ProjectName t={t} project={project}/>
@@ -390,10 +394,10 @@ function Routine({t, project, schedule}) {
 
 const modes = {manual:Manual, record:RecordEditor, detail:Detail, settings:Settings, routine:Routine}
 
-export function Forms({mode, value, t, project, library, act, create, schedule, close, open, readOnly, side}) {
+export function Forms({mode, value, t, project, library, act, create, schedule, close, open, readOnly, side, binding}) {
   const View = modes[mode]
   return <div className="obf-scope">
     <style>{css}</style>
-    <View key={`${mode}/${project?.id}/${value?.id}`} {...{value,t,project,library,act,create,schedule,close,open,readOnly,side}}/>
+    <View key={`${mode}/${project?.id}/${value?.id}`} {...{value,t,project,library,act,create,schedule,close,open,readOnly,side,binding}}/>
   </div>
 }

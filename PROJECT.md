@@ -1,10 +1,12 @@
 # 观测站 Observatory · DSH 目标工程插件
 
-**产品设计评审稿 R2**　2026 年 12 月 15 日　｜　适用宿主 DeepSeek Harness `0.3.0-rc.2`　｜　[当前插件使用说明](./README.md)
+**当前开发从这里继续**　[0.3.0 已确认的交互和权限](./docs/V0.3.0.md) · [逐项任务与验证记录](./TASKS.md)。回到仓库先读这两份文件。下方为历史评审稿，涉及首页预填、对话授权、固定分栏和时间线的旧描述以 0.3.0 决策为准。
+
+**产品设计评审稿 R2**　2026 年 12 月 15 日　｜　适用宿主 DeepSeek Harness `0.3.0-rc.2`　｜　[当前插件使用说明](./docs/GUIDE.md)
 
 **观测站让你在 DSH 里围绕一个目标，长期收集资料、编排面板，并从任意一段对话接着做。** 一个目标对应一份工程。你能在观测站主页打开完整面板，也能在聊天右栏边看边改。对话可以换，原件、笔记、组件和排版都留在工程里。
 
-本文保留 R2 评审时的设计。写作时的基线为 `0.1.0`，旧版能力和测试归档在[当前实现与实测范围](#当前实现与实测范围)。`0.2.x` 已实现斜杠命令、跨对话绑定和组件编辑器。当前功能边界、使用方法和实际验证分别见[使用说明](./README.md)与[兼容性记录](./docs/COMPATIBILITY.md)。
+本文保留 R2 评审时的设计。`0.2.x` 已实现斜杠命令、跨对话绑定和组件编辑器。当前功能边界、使用方法和实际验证分别见[使用说明](./docs/GUIDE.md)与[兼容性记录](./docs/COMPATIBILITY.md)。
 
 **阅读顺序**　[使用场景](#使用场景) · [新建工程](#新建工程) · [跨对话继续](#跨对话继续) · [同一块面板](#同一块面板) · [组件和编排](#组件和编排) · [渠道与数量](#渠道与数量) · [原件与溯源](#原件与溯源) · [持续更新](#持续更新) · [工作区与文件](#工作区与文件) · [DSH 集成](#dsh-集成) · [首版与验收](#首版与验收)
 
@@ -18,7 +20,7 @@
 
 **周末，自己动手。** 从左栏主页点工程缩略图，进入宽屏面板。你拖入一张空白卡，把自己的手绘图和解释放进去，锁住这一栏，再把整个布局另存成「数学讲义」。这些操作都可以手动完成。下次收集发现了新的动画演示，Agent 把它放进已有分组，手绘图仍在原处。
 
-**另一个目标可以完全不同。** 跟踪一位创作者时，首页缩略图可以显示最新作品，工程里按发布日期排列视频和访谈。比较几款相机时，面板可以把样片放在参数对照表旁边。专题的视觉和阅读方式由目标、资料与用户共同决定。
+**另一个目标可以完全不同。** 跟踪一位创作者时，首页缩略图可以显示最新作品，工程里按发布日期排列视频和访谈。比较几款相机时，面板可以把样片放在参数对照表旁边。工程的视觉和阅读方式由目标、资料与用户共同决定。
 
 ### 本轮确定的产品方向
 
@@ -296,7 +298,6 @@ DSH 当前版本的原生命令名只接受小写。界面继续使用 **Observa
 - **重命名或迁移。** 改标题不改 ID。迁移数据根目录时先暂停写入，复制并核对资料和工程清单，再切换索引。既有 DSH 对话的工作目录保持原样，专用工作区路径单独管理。资料路径失效时显示「重新定位」，避免新建同名空工程覆盖原记录。
 - **误关闭或工作区被移除。** 首页仍能按工程编号打开面板。用户再次需要新对话时，可以恢复专用入口或留在已有对话中使用。不能悄悄改用最近打开的个人工作区。
 - **归档与删除。** 归档时暂停关联自动化并保留工程。恢复后由用户选择是否继续计划。永久删除前列出影响的资料、任务和绑定，提醒备份。只清理选定工程及对应映射，保留原聊天、共享模板、外部引用文件和其他工程。
-- **现有数据。** `0.1.0` 使用同一配置下的 `topics.sqlite`。升级时提供可预览的迁移流程，一个旧专题对应一个新工程。保留原件版本、笔记、未读、来源和计划信息，记录旧 ID 与新 ID 的对应关系。先备份并核对再切换。旧定时器与新计划不能同时触发。迁移不批量建立工作区或对话。本次修订没有迁移数据。
 
 ## DSH 集成
 
@@ -325,7 +326,7 @@ DSH 当前版本的原生命令名只接受小写。界面继续使用 **Observa
 
 **4. 工程上下文。** 仅在有关联的会话里，通过 [DSH 动态上下文](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/core/system-prompt/src/index.ts#L589-L612)提供当前工程标识。用[本轮 Agent](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/core/agent/src/runtime-types.ts#L18-L24)查询任务和会话绑定，执行中的任务优先采用提交时的工程。给模型的简短提示可以是「观测站当前工程 G7K2，涉及工程操作时先读取工程摘要」。不把文件路径、整个资料库或其他聊天塞进提示词。切换时更新提示，解除后移除。也不需要往用户的项目目录写说明文件。
 
-建议为现有 `observatory` 工具增加 `current` 操作。若预设关闭了可选动态上下文，Agent 仍可用它查询当前绑定。DSH [工具执行上下文](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/core/tools/src/contracts.ts#L249-L267)在 Agent 循环调用时提供实际 `agent`，其他调用可能缺失。插件按实际身份和任务记录核对读写目标。模型提到一个编号不会自动取得写入权限。工具不可用时明确提示，手工编辑仍可用。普通聊天不自动变成工程任务。定时会话需按已登记的任务及投递目标核对工程，不能只靠提示词里的标题。
+`observatory_project` 工具提供 `current` 操作。若预设关闭了可选动态上下文，Agent 仍可用它查询当前绑定。DSH [工具执行上下文](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/core/tools/src/contracts.ts#L249-L267)在 Agent 循环调用时提供实际 `agent`，其他调用可能缺失。插件按实际身份和任务记录核对读写目标。模型提到一个编号不会自动取得写入权限。工具不可用时明确提示，手工编辑仍可用。普通聊天不自动变成工程任务。定时会话需按已登记的任务及投递目标核对工程，不能只靠提示词里的标题。
 
 **5. 同步面板。** 左栏用现有 `sidebar.panellist` 和 `main` 入口，右栏注册自己的标签类型、`sidebar.right.pane.tab` 和标题。打开时传入目标会话与工程 ID，参照[自动化任务的 `openTab` 调用](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/client/ui-schedule/src/client/index.ts#L253-L283)。页面和 Agent 工具共用宿主侧的工程操作。工程更新后通知两个入口按版本刷新，失去连接时重新拉取。用户授权、解除限制、启用新代码仍由用户操作。
 
@@ -341,7 +342,7 @@ DSH 当前版本的原生命令名只接受小写。界面继续使用 **Observa
 | --- | --- | --- |
 | 一，工程和入口 | 主页新建、手动建、当前对话启动、跨对话选择、共用面板、基础信息卡和时间线 | 两个工作区、三段对话、两个同名工程之间来回切换，资料归属正确，原工作目录没有新增文件 |
 | 二，完整的一轮搜集 | 用 DSH Agent 收集真实材料，按渠道限量、原件直达、资料联动、自动改版、锁定和撤销 | 从一条指令看到实际材料，手填内容保持原样，主区和右栏一致，更新数量可核对 |
-| 三，长期跟进 | DSH 自动化、补查、任务入口、历史版本、未读、提醒和旧专题迁移 | 换对话、重启和重试后仍回到原工程。不会重复投递同一份用户任务或重复新增材料 |
+| 三，长期跟进 | DSH 自动化、补查、任务入口、历史版本、未读、提醒 | 换对话、重启和重试后仍回到原工程。不会重复投递同一份用户任务或重复新增材料 |
 | 四，个人创作 | 组件库、工程许可、图形编辑、AI 生成、模板和自定义代码 | 同一套组件可用于两个风格不同的工程，升级与回退不丢手填内容，故障不影响其他组件 |
 
 ### 拿真实操作验收
@@ -367,67 +368,35 @@ DSH 当前版本的原生命令名只接受小写。界面继续使用 **Observa
 
 ---
 
-## 当前实现与实测范围
-
-本节归档 **0.1.0** 的原有实现和测试记录。这里沿用当时的界面名称「专题」和旧版运行规则。新设计与旧行为不同的地方，以前文的评审方案为准。
-
-### 日常运行约定
-
-- **每个专题独立选模型**　新建、调整或点击专题标题下的模型名，从 DSH 可用目录选服务商、模型及推理强度，也可以跟随宿主默认。规划检索、整理与面板追问使用同一专题配置。调用前检查选择，服务商移除模型时提示重新选择。保存选择不会立即运行。
-- **到期才补查**　默认在工作台客户端加载和连接恢复时检查是否到期。多天未开 DSH 后只启动一轮。手动「立即运行」不受间隔限制。连续打开的 DSH 可选常驻检查。仅手动、暂停和归档的专题不参加自动调度。
-- **检索和整理分开**　每轮联网找源由模型生成一条公开检索词，交给 DSH 搜索。固定信源独立检查，搜索失败仍可更新。仅处理新证据或待整理任务。单独整理使用已保存的公开摘录，不联网找源，不改变下次到期时间。程序校验结构、引文、数字和编号。每个判断是否成立仍需对照原件。
-- **保留历史和缺口**　按信源分别存完整检查进度，失败后单独退避重试，间隔从 5 分钟增加至最多 6 小时。不同窗口共用任务，不重复写同一版本。中断时通过到期的任务锁恢复。设置可回退最近 20 次更改，检查记录保留最近 300 轮，原件修订和已保存的整理版本随专题保留。原件失效、已撤销授权和历史引文会分别标明。
-
-### 验证过的路径
-
-| 验证范围 | 结果与边界 |
-| --- | --- |
-| DSH 当前桌面 | 在 `0.3.0-rc.2` 安装并通过侧栏建题、调整设置、保存专题模型、立即运行、查看总览与证据。测试结束已删除临时专题。聊天工具能从同一专题返回公开摘录和原件位置。 |
-| 跟踪发布 | [uv Releases](https://github.com/astral-sh/uv/releases) 近 30 天取得 7 条。第二轮固定信源没有产生重复进展。所选模型给出检索词，搜索返回 8 个候选。该轮有两个重复的发布列表入口、一个变更日志超时，整理提前结束。修正后按原网址复查，前两个归入已有仓库，第三个可核对到[固定提交第 9 行](https://github.com/astral-sh/uv/blob/4beab086383cda16c11141168a697f9ef11197db/CHANGELOG.md?plain=1#L9)。单独整理 28 段，3 条结论共 4 处引用，逐条核对 [0.13.15 发布说明](https://github.com/astral-sh/uv/releases/tag/0.13.15)。未再做一次完整收费轮次。 |
-| 学习与订阅 | 实际读取[数学乐](https://www.shuxuele.com/pythagoras.html)、[欧几里得《几何原本》I.47](https://mathcs.clarku.edu/~djoyce/java/elements/bookI/propI47.html)、[MathWorld](https://mathworld.wolfram.com/PythagoreanTheorem.html) 共 36 段，复核证明与例题。验证 [RFC 订阅](https://www.rfc-editor.org/rfcrss.xml)及条件请求。 |
-| 片段定位 | 用 [B 站 P2 01:12](https://www.bilibili.com/video/BV1ys411472E/?p=2&t=72)、[YouTube 00:08](https://www.youtube.com/watch?v=M7lc1UVf-VE&t=8s)、MDN [WebVTT 字幕](https://iandevlin.github.io/mdn/video-player-with-captions/subtitles/vtt/sintel-en.vtt)与[媒体片段](https://iandevlin.github.io/mdn/video-player-with-captions/video/sintel-short.mp4#t=18.7,21.5)核对时间跳转，另核对网页高亮与 PDF 文件页序。播放器兼容性仍以具体入口为准。 |
-| 自动化回归 | `npm run check` 构建并测试。Node.js 24.22.3 与 26.15.0 各通过 92 项。临时数据库模拟连续 365 天每天修订一次，重新打开后保留 300 轮运行记录、366 个原件版本，最早摘要的引用能跨页回查。另覆盖断网、快速重启、多窗口、补录、转载、更正、失效、模型失败和重试。GitHub 仓库授权与撤销只用模拟服务验证。 |
-
-### 当时未完成的能力
-
-社交平台现阶段保留原帖链接与可手工补充的材料。整片转写和视觉识别、只有本地文件时的原件管理、无明确来源关系的语义去重、外部推送和实际私有仓库验证仍待完成。专题使用独立整理指令，暂不继承聊天临时设置、预设、技能或工作区上下文。界面以中文为主。
-
 ## 参考项目
 
 ### 设计参考与本项目实现
 
-感谢下列项目公开设计文档、源码和问题报告。下表说明 0.1.0 的设计参考及实现，未复制第三方参考项目的代码。实际使用的软件包见[依赖与许可](#依赖与许可)。
+感谢下列项目公开设计文档、源码和问题报告。下表说明工程设计参考，未复制第三方参考项目的代码。实际使用的软件包见[依赖与许可](#依赖与许可)。
 
 | 设计参考 | 观测站如何处理 |
 | --- | --- |
-| [ClueArk 的历史整理](https://github.com/lqomg/ClueArk/blob/ef7c53433037a3413524445e8488c824c0998a2f/backend/src/modules/intel-agent/alert/creation-baseline.service.ts) | `server/planner.js` 从问题中提取回看天数、更新频率和候选信源。`server/feeds.js` 按时间范围读取订阅和发布记录，未覆盖起点时提示缺口。 |
-| [dsh-follow 的专题合并与重试](https://github.com/zaki-zeyi/dsh-follow/blob/dd054ef78f13d07d57cb469594110650a5e3de5b/server/topics.mjs#L185-L199) | `server/evidence.js` 按信源和条目标识查找当前版本。重复读取同一内容时跳过写入，发生修订时保留旧版本和变化原因。 |
-| [Boardstate 的撤销操作](https://github.com/100yenadmin/boardstate/blob/22b2151304f07cfb9eb6cb87c564d010f9e8aa36/packages/server/src/tools.ts#L1020-L1026) | 工作台与 Agent 工具共用 `server/service.js` 的专题编辑逻辑。每个专题保留最近 20 次配置修改前的记录，可撤销面板顺序、显隐和笔记等改动。 |
-| [Glance 的缓存读取](https://github.com/acfranzen/glance/blob/976e11b23c9c000165cffde80f80c32ab6f408e0/src/app/api/widgets/%5Bslug%5D/cache/route.ts) | 打开专题时从本地 SQLite 读取已有内容。`server/runner.js` 单独检查到期信源，同一专题已有检查在进行时复用该任务。 |
-| [TrendRadar 问题报告 #1254](https://github.com/sansan0/TrendRadar/issues/1254) | `server/intelligence.js` 校验模型返回的 JSON、引用编号和引文。自动分析失败时保留待分析状态。信源读取失败或覆盖不全时，`server/runner.js` 保留上次完整检查的时间，避免把失败记成无变化。 |
-| [Hypothesis 的网页引文校验](https://github.com/hypothesis/client/blob/1c9d82c8beed244d42cb2f685ae17fdf4824ad70/src/annotator/anchoring/html.ts#L65-L103) | `server/sources.js` 保存摘录、前后文和章节，检查引文是否唯一。`server/links.js` 优先使用页面锚点，条件合适时生成文本片段链接，无法定位时提示复制引文查找。 |
-| [BiliNote 的原片时间链接](https://github.com/JefferyHcool/BiliNote/blob/90940fde4d224d0f69ad99674f4af0a1ea52d3c4/BillNote_frontend/src/pages/HomePage/components/MarkdownViewer.tsx#L96-L116) | `server/imports.js` 按段导入 SRT 和 WebVTT 字幕，保留起止时间和分 P 信息。`server/links.js` 按播放入口生成起播链接，无法确认支持跳转时给出手动定位提示。 |
-| [dsh-zhihu-search 的结构化来源](https://github.com/dsh-plugin-lab/dsh-zhihu-search/blob/1ab861bb3928d0aa18f0d02edd1a94c1799d5cc8/src/present/search.ts#L195-L206) | `server/dsh-model.js` 通过 DSH 搜索服务查找候选来源。`server/intelligence.js` 按网址去重，仅有标题、摘要或链接支持的内容标为待核线索。 |
+| [ClueArk 的历史整理](https://github.com/lqomg/ClueArk/blob/ef7c53433037a3413524445e8488c824c0998a2f/backend/src/modules/intel-agent/alert/creation-baseline.service.ts) | 创建工程时保存目标，后续每轮分别记录新增、更新和跳过的数量。 |
+| [dsh-follow 的专题合并与重试](https://github.com/zaki-zeyi/dsh-follow/blob/dd054ef78f13d07d57cb469594110650a5e3de5b/server/topics.mjs#L185-L199) | `server/records.js` 识别相同原件并保存修订记录，手动编辑的内容优先保留。 |
+| [Boardstate 的撤销操作](https://github.com/100yenadmin/boardstate/blob/22b2151304f07cfb9eb6cb87c564d010f9e8aa36/packages/server/src/tools.ts#L1020-L1026) | `server/layout.js` 保存最近 30 次排版历史。撤销时保留工程资料和手写笔记。 |
+| [Glance 的缓存读取](https://github.com/acfranzen/glance/blob/976e11b23c9c000165cffde80f80c32ab6f408e0/src/app/api/widgets/%5Bslug%5D/cache/route.ts) | `server/catalog.js` 跟踪当前连接和其他连接的版本，无变化时直接返回，减少重复读取。 |
+| [TrendRadar 问题报告 #1254](https://github.com/sansan0/TrendRadar/issues/1254) | 工程保留每轮的执行状态和结果摘要，未完成的任务单独显示。 |
+| [Hypothesis 的网页引文校验](https://github.com/hypothesis/client/blob/1c9d82c8beed244d42cb2f685ae17fdf4824ad70/src/annotator/anchoring/html.ts#L65-L103) | 资料保留原件地址、摘要和修订历史，阅读时可返回原文核对。 |
+| [BiliNote 的原片时间链接](https://github.com/JefferyHcool/BiliNote/blob/90940fde4d224d0f69ad99674f4af0a1ea52d3c4/BillNote_frontend/src/pages/HomePage/components/MarkdownViewer.tsx#L96-L116) | `server/links.js` 识别视频分 P，`server/records.js` 保留原始跳转链接。 |
+| [dsh-zhihu-search 的结构化来源](https://github.com/dsh-plugin-lab/dsh-zhihu-search/blob/1ab861bb3928d0aa18f0d02edd1a94c1799d5cc8/src/present/search.ts#L195-L206) | 收录时按渠道识别原件，执行每轮新增上限。 |
 
 ### 依赖与许可
 
-版本和依赖关系取自 `package.json` 与 `package-lock.json`。许可链接指向对应版本的声明。`htmlparser2` 的 DOM 工具随包安装，观测站直接调用的是 `Parser` 接口。上游仓库有 [htmlparser2](https://github.com/fb55/htmlparser2)、[esbuild](https://github.com/evanw/esbuild) 和 [React](https://github.com/facebook/react)。
+版本取自 `package.json` 和 `package-lock.json`。工作台使用 [esbuild](https://github.com/evanw/esbuild) 构建，运行时由 DSH 提供 [React](https://github.com/facebook/react)。
 
 | 用途 | 软件包与版本 | 许可与署名 | 使用位置或引入关系 |
 | --- | --- | --- | --- |
-| 运行 | `htmlparser2` 12.0.0 | [MIT](https://unpkg.com/htmlparser2@12.0.0/LICENSE) · Chris Winberry | `server/sources.js` 提取网页正文、章节和元数据，`server/feeds.js` 读取订阅中的 HTML 片段。 |
-| 运行 | `saxes` 6.0.0 | [ISC](https://github.com/lddubeau/saxes/blob/v6.0.0/LICENSE) · saxes 贡献者、原 sax 项目的 Isaac Z. Schlueter 及贡献者 | `server/feeds.js` 通过 `SaxesParser` 处理 RSS 与 Atom 的 XML 元素、命名空间和 CDATA。 |
-| 传递 | `xmlchars` 2.2.0 | [MIT](https://unpkg.com/xmlchars@2.2.0/LICENSE) · Louis-Dominique Dubeau 及贡献者 | `saxes` 用它校验 XML 字符和名称。 |
-| 传递 | `entities` 8.1.0 | [BSD-2-Clause](https://unpkg.com/entities@8.1.0/LICENSE) · Felix Böhm | `htmlparser2` 用它解码字符引用。 |
-| 传递 | `domelementtype` 3.0.0 | [BSD-2-Clause](https://unpkg.com/domelementtype@3.0.0/LICENSE) · Felix Böhm | 为 `htmlparser2` 和相关 DOM 工具定义节点类型。 |
-| 传递 | `domhandler` 6.0.1 | [BSD-2-Clause](https://unpkg.com/domhandler@6.0.1/LICENSE) · Felix Böhm | 为 `htmlparser2` 提供节点结构和构建 DOM 树的处理器。 |
-| 传递 | `domutils` 4.1.2 | [BSD-2-Clause](https://unpkg.com/domutils@4.1.2/LICENSE) · Felix Böhm | 为 `htmlparser2` 提供节点查询与遍历工具。 |
-| 传递 | `dom-serializer` 3.2.0 | [MIT](https://unpkg.com/dom-serializer@3.2.0/LICENSE) · Cheerio 贡献者 | 由 `domutils` 引入，将节点序列化为 HTML 或 XML。 |
-| 传递 | `entities` 9.0.0 | [BSD-2-Clause](https://unpkg.com/entities@9.0.0/LICENSE) · Felix Böhm | `dom-serializer` 单独依赖此版本，用于文本和属性值的转义。 |
 | 构建 | `esbuild` 0.28.2 | [MIT](https://unpkg.com/esbuild@0.28.2/LICENSE.md) · Evan Wallace | `scripts/build.js` 从 `ui/index.jsx` 构建 `client.js`，将 CSS 作为文本载入。 |
 | 构建 | `@esbuild/*` 0.28.2 | [MIT](https://unpkg.com/@esbuild/win32-x64@0.28.2/package.json) · esbuild 平台包 | 锁文件列出 26 个可选平台包。本机 Windows x64 使用 `@esbuild/win32-x64`，其他平台按系统和架构选择。 |
 
-本地安装的 `saxes` 和 `@esbuild/win32-x64` 仅在包元数据中声明许可。前者另核对了对应版本的上游许可文件，后者与 `esbuild` 主包同为 MIT。分发依赖时应保留相应的版权声明和许可文本。
+分发依赖时应保留相应的版权声明和许可文本。
+
+[astral-sh/uv](https://github.com/astral-sh/uv) 的发布记录用于核对 GitHub 原件链接的识别。
 
 ### 仓库与致谢清单
 
@@ -521,12 +490,11 @@ DSH 当前版本的原生命令名只接受小写。界面继续使用 **Observa
 ### 宿主与本地存储
 
 - [DSH 的 React 模块](https://unpkg.com/@deepseek-ai/dsh-client-ui-react@0.3.0-rc.2/package.json)向客户端提供 React。`scripts/build.js` 让插件在运行时调用 `require('react')`，不将 React 打入 `client.js`。本次核对的 DSH 桌面版 `0.3.0-rc.2` 提供 [React 19.3.1](https://unpkg.com/@deepseek-ai/dsh-client-ui-react@0.3.0-rc.2/lib/client.react.js)，版权归 Meta Platforms, Inc. 及其关联公司，采用 [MIT 许可](https://unpkg.com/react@19.3.1/LICENSE)。
-- `server/database.js` 使用 Node.js 内置的 [`node:sqlite` 与 `DatabaseSync`](https://nodejs.org/docs/latest-v24.x/api/sqlite.html#class-databasesync)，保存专题配置、信源、原件版本、检查记录和摘要。本机 DSH 运行时为 Node.js 24.22.3，内置 SQLite 3.54.1。参见 [Node.js 的 MIT 许可及所含组件声明](https://github.com/nodejs/node/blob/v24.22.3/LICENSE)和 [SQLite 公有领域声明](https://www.sqlite.org/copyright.html)。这些版本随宿主变化。
+- `server/catalog.js` 使用 Node.js 内置的 [`node:sqlite` 与 `DatabaseSync`](https://nodejs.org/docs/latest-v24.x/api/sqlite.html#class-databasesync)，保存工程、资料、对话关联和个人库。本机 DSH 运行时为 Node.js 24.22.3，内置 SQLite 3.54.1。参见 [Node.js 的 MIT 许可及所含组件声明](https://github.com/nodejs/node/blob/v24.22.3/LICENSE)和 [SQLite 公有领域声明](https://www.sqlite.org/copyright.html)。这些版本随宿主变化。
 
 ### 订阅与字幕
 
-- `server/feeds.js` 参考 [RSS 2.0](https://www.rssboard.org/rss-specification) 和 [Atom（RFC 4287）](https://www.rfc-editor.org/rfc/rfc4287.html)读取条目标识、原文链接和日期。按 [RFC 5005](https://www.rfc-editor.org/rfc/rfc5005.html) 识别 `next`、`prev-archive` 和 `fh:complete`，分别用于翻页、回看较早归档和识别完整订阅。
-- [W3C WebVTT](https://www.w3.org/TR/webvtt1/) 定义字幕段及时间码。`server/imports.js` 读取时间和纯文本，跳过样式、区域和注释块。字幕只说明该时段对应的文字，画面内容需另行核对。
+- [W3C WebVTT](https://www.w3.org/TR/webvtt1/) 定义字幕段及时间码。字幕只说明该时段对应的文字，画面内容需另行核对。
 - [MDN 字幕教程](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Audio_and_video_delivery/Adding_captions_and_subtitles_to_HTML5_video)和 Ian Devlin 的[在线演示](https://iandevlin.github.io/mdn/video-player-with-captions/)使用 Blender Foundation 制作的《Sintel》片段。演示仓库 [iandevlin/iandevlin.github.io](https://github.com/iandevlin/iandevlin.github.io) 的[页面源码](https://github.com/iandevlin/iandevlin.github.io/blob/master/mdn/video-player-with-captions/index.html)列出英语、德语和西班牙语 WebVTT 字幕轨。插件不随附演示视频、字幕或播放器代码。
 
 ### 原件定位与信源权限
@@ -541,13 +509,13 @@ DSH 当前版本的原生命令名只接受小写。界面继续使用 **Observa
 | YouTube | [播放器参数](https://developers.google.com/youtube/player_parameters)与[字幕下载权限](https://developers.google.com/youtube/data/reference/rest/v3/captions/download)分属不同能力。官方字幕下载方法要求有权编辑相应字幕 |
 | 软件发布与研究材料 | [GitHub Releases](https://docs.github.com/en/rest/releases/releases)可用于对照版本记录和原始发布页。[OpenAlex](https://help.openalex.org/)可用于发现论文与文献关系，具体结论仍回到对应版本的原文 |
 
-### 旧版使用的宿主能力
+### DSH 宿主能力
 
 下面是调研时 `0.3.0-rc.2` 的版本快照。新会话应先对照[当前官方文档](https://deepseek-harness.github.io/deepseek-harness/)和实际安装版本。
 
 - [官方调度插件界面示例](https://unpkg.com/@deepseek-ai/dsh-client-ui-schedule@0.3.0-rc.2/src/client/index.ts)展示了侧栏入口、主区和右侧详情页的组合。
 - [默认模型](https://unpkg.com/@deepseek-ai/dsh-agent-default-model@0.3.0-rc.2/README.zh.md)、[Agent 预设](https://unpkg.com/@deepseek-ai/dsh-agent-preset-registry@0.3.0-rc.2/README.zh.md)与[工作区指令](https://unpkg.com/@deepseek-ai/dsh-agent-instructions@0.3.0-rc.2/README.zh.md)分别决定模型选择、技能及提示词组合、项目指令适用范围。
-- [调度说明](https://unpkg.com/@deepseek-ai/dsh-schedule@0.3.0-rc.2/README.zh.md)介绍 DSH 会话任务的投递和补投。观测站的信源检查由 `index.js` 注册宿主定时器，`server/runner.js` 读取本地到期记录并执行检查。GitHub 授权使用宿主的[凭据服务](https://unpkg.com/@deepseek-ai/dsh-credentials@0.3.0-rc.2/README.zh.md)。
+- [调度说明](https://unpkg.com/@deepseek-ai/dsh-schedule@0.3.0-rc.2/README.zh.md)介绍 DSH 会话任务的投递和补投。`server/routines.js` 对照原工程和专用会话核对投递目标。
 - [语音转写结果类型](https://unpkg.com/@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.2/src/types.ts)包含文本、音频时长与推理耗时，没有承诺逐段时间码。需要回到原片时要核实实际媒体处理能力。
 
 ---

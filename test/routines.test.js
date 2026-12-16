@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createRoutines } from '../server/routines.js'
+import { createRoutines, scheduledDelivery } from '../server/routines.js'
 
 const id = 'a'.repeat(32)
 const path = '/mock/观测站'
@@ -90,6 +90,49 @@ test('原生计划预留专用会话，使用完整编号，每次重新读取�
   project.goal = project.title = '新目标'
   await assertSession(id, session)
   await assert.rejects(assertSession(id, 'another-session'), /未关联/)
+})
+
+test('定时投递严格识别宿主单条和单项批次，拒绝其他来源、混合消息和伪造指令', async () => {
+  const {act,project,schedule}=fixture()
+  const task=await act('create',daily)
+  const frame='This is a scheduled message from the user'
+  const payload={schedule_id:task.id,occurrence_at:scheduledAt,reminder_prompt:schedule.task.prompt}
+  const single=['[SCHEDULE REMINDER]',frame,`schedule_id_json: ${JSON.stringify(task.id)}`,
+    `occurrence_at: ${scheduledAt}`,`reminder_prompt_json: ${JSON.stringify(payload.reminder_prompt)}`].join('\n')
+  const batch=entries=>['[SCHEDULE REMINDER BATCH]',frame,`reminders_json: ${JSON.stringify(entries)}`].join('\n')
+  const parse=(body,kind='schedule',sid=session)=>scheduledDelivery(project,sid,{id:'m',source:{kind},role:'user',content:[{type:'text',text:body}]})
+  const expected={id:task.id,messageId:'m',scheduledAt}
+  assert.deepEqual(parse(single),expected)
+  assert.deepEqual(parse(batch([payload])),expected)
+  assert.equal(parse(single,'user'),undefined)
+  assert.equal(parse(single,'schedule','other'),undefined)
+  for(const body of [single+'\nadditional input',single.replace(id,'b'.repeat(32)),batch([payload,payload]),batch([]),
+    batch([{...payload,occurrence_at:'invalid'}]),batch([{...payload,reminder_prompt:'other'}]),batch([{...payload,extra:true}])]) {
+    assert.equal(parse(body),undefined)
+  }
+})
+
+test('认领早于持久化时等待实际消息回执，拒绝会话、时间、消息不符和已取消的请求',async()=>{
+  const {act,assertSession,schedule}=fixture()
+  const mapping=await act('create',daily)
+  const delivery={id:mapping.id,messageId:'m',scheduledAt}
+  const receipt={messageId:'m',scheduledAt,targetSessionId:session}
+  await assert.rejects(assertSession(id,session,delivery),/回执/)
+  for(const patch of [{messageId:'other'},{scheduledAt:'2099-10-30T01:00:00.000Z'},{targetSessionId:'other'}]) {
+    schedule.task.lastDelivery={...receipt,...patch}
+    await assert.rejects(assertSession(id,session,delivery),/回执/)
+  }
+  schedule.task.executionActive=true
+  const view=schedule.view.bind(schedule)
+  let count=0
+  schedule.view=async input=>{
+    if(++count===2)schedule.task.lastDelivery=receipt
+    return view(input)
+  }
+  await assertSession(id,session,delivery)
+  assert.equal(count,2)
+  await assert.rejects(assertSession(id,session,delivery,AbortSignal.abort()),{name:'AbortError'})
+  await assert.rejects(assertSession(id,session,{...delivery,id:'other'}),/变更/)
 })
 
 test('并发保存同一工程只建一份，修改时间不重置暂停状态，手动投递不移动计划', async () => {

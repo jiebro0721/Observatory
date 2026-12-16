@@ -1,4 +1,5 @@
 const paths={
+  marquee:'M8 4H4v4m0 3v2m0 3v4h4m3 0h2m3 0h4v-4m0-3v-2m0-3V4h-4m-3 0h-2',
   scope:'M3 10 18 3l3 6-15 6z M2 13l1 2 M13 12l5 9 M12 13l-5 8 M15 4.5l3 6',
   plus:'M5 12h14 M12 5v14',close:'M6 6l12 12 M18 6 6 18',check:'m4 12 5 5L20 6',up:'m6 15 6-6 6 6',down:'m6 9 6 6 6-6',
   grip:'M9 5h.01 M15 5h.01 M9 12h.01 M15 12h.01 M9 19h.01 M15 19h.01',

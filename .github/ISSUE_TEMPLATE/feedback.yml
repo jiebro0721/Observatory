@@ -1,0 +1,31 @@
+name: 反馈使用体验
+description: 入口难找、提示看不懂、多走了一步，或有更顺手的做法
+title: "[体验] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        不用设计解决方案，说说当时想做什么就好。这里是公开页面，请用虚构例子。截图请裁掉真实对话、文件路径和个人资料。
+  - type: textarea
+    id: goal
+    attributes:
+      label: 当时想完成什么？
+      placeholder: 我想把两条资料放在一张表里比较重量。
+    validations:
+      required: true
+  - type: textarea
+    id: experience
+    attributes:
+      label: 哪一步停住了，或让你觉得特别顺手？
+      description: 记得的话，写下你最先点的地方和当时的预期。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本和使用环境
+      placeholder: 观测站 0.3.0 / DSH 0.3.0-rc.2 / Windows 桌面右栏
+  - type: textarea
+    id: idea
+    attributes:
+      label: 如果只改一个地方，你会改什么？

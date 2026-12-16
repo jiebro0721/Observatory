@@ -344,6 +344,28 @@ export class Catalog {
     }, 'write')
   }
 
+  // A proposed design and its first instance become visible together. Validate
+  // both optimistic versions and both recovery files before replacing either.
+  saveDesign(state, library) {
+    const published=[]
+    return this.#transaction(db=>{
+      const current=this.#get(state.id)
+      if(!current || current.archived || current.allowAgentComponents!==true)throw new Error('工程未允许 Agent 创建新组件')
+      const projectText=JSON.stringify({...state,revision:nextRevision(current,state.revision)})
+      const libraryText=JSON.stringify({...library,revision:nextRevision(this.#library(),library.revision)})
+      const project=document(projectText,'project',current), next=document(libraryText,'library')
+      const changes=[prepareMirror(this.#projectPath(project.id),'project',project),prepareMirror(this.#libraryPath(),'library',next)]
+      db.prepare('UPDATE projects SET document=? WHERE id=?').run(projectText,project.id)
+      db.prepare('UPDATE library SET document=? WHERE id=1').run(libraryText)
+      for(const change of changes){publishMirror(change);if(change)published.push(change)}
+      return project
+    },'write',()=>{
+      for(const {path,original,bytes} of published.reverse()){
+        if(original && regularFile(path) && readFileSync(path).equals(bytes))publishMirror({path,bytes:original,original:bytes})
+      }
+    })
+  }
+
   // Standalone SQLite snapshot of projects, personal library and bindings.
   // Restore by copying to a fresh profile as catalog.sqlite and opening it.
   // VACUUM INTO uses a consistent read on a second connection while we hold

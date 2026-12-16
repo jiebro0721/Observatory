@@ -22,7 +22,7 @@ function field(value, name, limit) {
   return text
 }
 
-function channelName(value) {
+export function channelName(value) {
   const name = field(value, '渠道名称', 256).normalize('NFKC').trim()
   if (!name || name.length > 256 || /[\x00-\x1f\x7f]/.test(name) || name === 'prototype' || Object.hasOwn(Object.prototype, name)) {
     throw new Error('请提供有效的渠道名称')
@@ -44,7 +44,7 @@ export function normalizeLimits(limits = {}) {
 
 // Keep the cleaned direct link for opening. Only the lookup key collapses
 // alternate entry points, playback cursors and ordering of query parameters.
-function identity(href) {
+export function identity(href) {
   const url = new URL(href)
   const { hostname: host, pathname: path, searchParams: query } = url
   if (!url.port && /^(?:(?:www|m)\.)?zhihu\.com$/.test(host)) {
@@ -89,7 +89,7 @@ function identity(href) {
   return url.href
 }
 
-function publicationDate(value) {
+export function publicationDate(value) {
   const date = field(value, '发布日期', 64)
   if (!date) return ''
   const day = date.slice(0, 10)
@@ -100,11 +100,11 @@ function publicationDate(value) {
   return date
 }
 
-function readItem(item, manual) {
+export function readItem(item, manual, maxText = 12000) {
   if (!object(item)) throw new Error('资料必须是对象')
   const id = field(item.id, '资料编号', 128)
   const title = field(item.title, '标题', 240)
-  const text = field(item.text, '摘要', 12000)
+  const text = field(item.text, '摘要', maxText)
   const author = field(item.author, '作者', 240)
   const date = publicationDate(item.date)
   const source = field(item.url, '原件网址', 8192)
@@ -139,6 +139,16 @@ function readBatch(items, manual) {
   return [...unique.values()]
 }
 
+// Record versions are independent of project revisions. Older projects have no
+// version counter: the first edit pins their current contents to version 1.
+export function snapshot(record, now) {
+  const { history = [], ...previous } = record
+  previous.version ??= 1
+  history.push(previous)
+  if (history.length > MAX_HISTORY) history.splice(1, history.length - MAX_HISTORY)
+  Object.assign(record, { history, updated: now, version: previous.version + 1 })
+}
+
 function revise(record, data, manual, runId, now) {
   // A subsequent hit can be a partial excerpt. Do not clear previous evidence
   // or change a direct link just because the search used another URL alias.
@@ -148,10 +158,8 @@ function revise(record, data, manual, runId, now) {
     for (const key of excerptFields) data[key] ||= record[key]
   }
   if (Object.keys(data).every(key => record[key] === data[key])) return false
-  const { history, ...previous } = record
-  history.push(previous)
-  if (history.length > MAX_HISTORY) history.splice(1, history.length - MAX_HISTORY)
-  Object.assign(record, data, { updated: now, unread: !manual, manual, runId: manual ? '' : runId })
+  snapshot(record, now)
+  Object.assign(record, data, { unread: !manual, manual, runId: manual ? record.runId : runId })
   return true
 }
 
@@ -203,7 +211,7 @@ export function applyRecords(project, { items, runId, manual = false, now = Date
       }
       counts[data.channel] = used + 1
     }
-    const added = { id: randomUUID(), ...data, created: now, updated: now, unread: !manual, manual, history: [], runId: manual ? '' : runId }
+    const added = { id: randomUUID(), ...data, created: now, updated: now, version: 1, unread: !manual, manual, history: [], runId: manual ? '' : runId }
     project.records.push(added)
     byId.set(added.id, added)
     if (key) byUrl.set(key, added)

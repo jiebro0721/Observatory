@@ -1,0 +1,59 @@
+name: 报告故障
+description: 安装失败、操作出错、结果不符合预期或版本兼容问题
+title: "[故障] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢试用观测站。请先[看看是否已有相同问题](https://github.com/jiebro0721/Observatory/issues)，每个问题开一条 Issue。
+
+        **内容公开可见。** 请用虚构资料复现，别贴密钥、数据库、备份、完整日志或对话。若涉及敏感数据，请停止复现，私下联系邀请人。
+  - type: input
+    id: environment
+    attributes:
+      label: 系统、DSH 和观测站版本
+      description: 请保留 DSH 的 rc 后缀。安装失败时写打算安装的版本即可。
+      placeholder: Windows 11 / DSH 桌面 0.3.0-rc.2 / 观测站 0.3.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: 安装方式
+      options:
+        - 在 DSH 中粘贴 GitHub 地址
+        - 下载 ZIP 后链接本地目录
+        - 从源码构建后链接本地目录
+        - 其他或不确定
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样触发
+      description: 从哪个界面开始，依次点了什么？也可以直接写试用清单第几步。
+      placeholder: |
+        1. 在空白画板添加一条资料并放成独立卡片
+        2. 选中摘要中的六个字
+        3. 切到资料库，再回到画板
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      placeholder: 仍只选中原来的六个字
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 写出你看到的现象、脱敏后的报错短句和复现频率。截图只保留相关控件。
+    validations:
+      required: true
+  - type: input
+    id: context
+    attributes:
+      label: 还有哪些可能相关的条件？
+      placeholder: 例如窄栏、深色主题、125% 缩放、中文输入法、从 0.2.1 升级

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 试用清单
+    url: https://github.com/jiebro0721/Observatory/blob/main/docs/TESTING.md
+    about: 五分钟核对创建、放置、片段引用和恢复，无需调用模型。
+  - name: 兼容性与排错
+    url: https://github.com/jiebro0721/Observatory/blob/main/docs/COMPATIBILITY.md
+    about: 查看实测环境、升级前备份步骤与常见问题。

@@ -17,7 +17,7 @@ const { mount, clientModules } = await import(`data:text/javascript;base64,${Buf
 const project = { id: 'a'.repeat(32) }
 const path = 'C:\\library\\观测站'
 
-function setup({ draft = 'applied', intent, limited = false, onBind } = {}) {
+function setup({ draft = 'applied', intent, limited = false, onBind, onCheck, disconnected=false, reply } = {}) {
   const slots = new Map(), events = new Map(), disposers = [], calls = [], tabs = []
   let active = 'original', currentPanel = null, onChange, onSelect, definition, decoration, close
   let navigation = new AbortController()
@@ -26,7 +26,14 @@ function setup({ draft = 'applied', intent, limited = false, onBind } = {}) {
   const ctx = {
     effect: install => disposers.push(install()),
     get(key) { return this[key] },
-    inject(keys, install) { if (keys.every(k => this[k])) install(this) },
+    inject(keys, install) {
+      if(keys.includes('remote')||keys.includes('remote.commands')){
+        assert.deepEqual(keys,['remote','remote.commands'])
+        if(!disconnected)install({effect:this.effect,remote:remoteService})
+        return
+      }
+      if(keys.every(k => this[k]))install(this)
+    },
     on(name, fn) { events.set(name, fn); disposers.push(() => events.delete(name)) },
     slots: {
       inject: (_, install) => disposers.push(install()),
@@ -57,14 +64,19 @@ function setup({ draft = 'applied', intent, limited = false, onBind } = {}) {
         finally { calls.push(['release', id]) }
       },
     },
-    conversation: { input: { requestDraftInitialization(binding, options) { calls.push([binding.sessionId, options]); return draft } } },
+    conversation: { input: { for(){return {insertQuote(text,summary){calls.push(['quote',text,summary]);return draft==='applied'}}} } },
+    get remote(){throw new Error('cannot get property "remote" without inject')},
     uiWorkspace: { openSession(id) { calls.push(['open', id]); session(id); ctx.layout.selectPanel(null) } },
   }
+  const remoteService={commands:{async execute(...args){calls.push(['execute',...args]);return reply?reply():{ok:true,value:{result:{kind:'success',text:'已排队'}}}}}}
   if (limited) { delete ctx.sidebarRight; delete ctx.conversation }
   async function call(payload) {
     calls.push(payload)
     if (payload.action === 'workspace') return { path }
     if (payload.action === 'bind') return onBind?.()
+    if (payload.action === 'binding') return project
+    if (payload.action === 'citations.check')return onCheck?.()
+    if (payload.action === 'citations')return payload.refs.map((ref,i)=>({text:`quote-${i}`,summary:ref}))
     if (payload.action === 'intent') return intent?.()
   }
   mount(ctx, { App: 'App', Icon: 'Icon', t: text => text, call })
@@ -79,27 +91,75 @@ function setup({ draft = 'applied', intent, limited = false, onBind } = {}) {
   }
 }
 
-test('fresh sessions use only the shared workspace, bind, retain, prefill and navigate in order', async () => {
+test('fresh sessions bind, open a menu and leave the composer untouched', async () => {
   const { host, calls, tabs, slots, dispose } = setup()
   assert.equal(slots.size, 5)
   assert.deepEqual(calls, [])
-  const prompt = '  原文\n第二行  '
-  const id = await host.newSession(project, prompt)
+  const id = await host.introduce(project)
   assert.deepEqual(calls, [{ action: 'workspace' }, { path }, { workspaceId: 'shared' },
     { action: 'bind', sessionId: id, project: project.id }, ['retain', id],
-    [id, { prompt, whenDraftExists: 'keep' }], ['open', id], ['release', id]])
-  const next = await host.newSession({ id: 'b'.repeat(32) }, 'next')
+    ['open', id], ['release', id]])
+  assert.equal(tabs[0].mode,'menu')
+  const next = await host.introduce({ id: 'b'.repeat(32) })
   assert.notEqual(id, next)
   assert.deepEqual(tabs.map(tab => tab.sessionId), [id, next])
-  await host.ask('original', 'citation')
-  assert.deepEqual(calls.at(-3), ['original', { prompt: 'citation', whenDraftExists: 'append' }])
+  await host.introduce(project,'original',[{id:'card'},{id:'path'}])
+  assert.deepEqual(calls.filter(c=>c[0]==='quote'),[['quote','quote-0',{id:'card'}],['quote','quote-1',{id:'path'}]])
+  assert.equal(tabs.at(-1).mode,'panel')
+  dispose()
+})
+
+test('过期引用在新建对话前被拒绝，不创建工作区、绑定或改动草稿',async()=>{
+  const {host,calls,tabs,dispose}=setup({onCheck(){throw new Error('引用已过期')}})
+  const refs=[{recordId:'missing',widgetId:'library',version:1}]
+  await assert.rejects(()=>host.introduce(project,null,refs),/引用已过期/)
+  assert.deepEqual(calls,[{action:'citations.check',project:project.id,refs}])
+  assert.deepEqual(tabs,[])
+  dispose()
+})
+
+test('explicit workbench tasks use the host command RPC once without changing draft or navigation',async()=>{
+  const {host,calls,tabs,dispose}=setup()
+  const sid=await host.prepareSession(project)
+  const requestId=crypto.randomUUID()
+  await host.runTask(sid,project.id,'review',requestId,'两行\n内容')
+  assert.deepEqual(calls.filter(c=>c[0]==='execute'),[['execute',sid,`/ob review --project ${project.id} --request ${requestId}\n两行\n内容`,[]]])
+  assert.equal(calls.some(c=>['open','quote'].includes(c[0])),false)
+  assert.equal(tabs.length,0)
+  dispose()
+  assert.throws(()=>host.taskService(),/尚未连接/)
+})
+
+test('宿主明确拒绝和提交后断线分别提示，均不改动对话输入或发第二次任务',async()=>{
+  for(const rejected of [true,false]){
+    const {host,calls,dispose}=setup({reply(){
+      if(rejected)return {ok:true,value:{result:{kind:'error',text:'本轮被拒绝'}}}
+      throw new Error('connection lost')
+    }})
+    const id=await host.prepareSession(project)
+    await assert.rejects(host.runTask(id,project.id,'layout',crypto.randomUUID(),'排版'),err=>{
+      assert.equal(!!err.rejected,rejected)
+      assert.match(err.message,rejected?/本轮被拒绝/:/原样重试/)
+      return true
+    })
+    assert.equal(calls.filter(c=>c[0]==='execute').length,1)
+    assert.equal(calls.some(c=>['open','quote'].includes(c[0])),false)
+    dispose()
+  }
+})
+
+test('命令连接不可用时保留工作台，不创建或投递会话',async()=>{
+  const {host,slots,calls,dispose}=setup({disconnected:true})
+  assert.ok(slots.has('main'))
+  assert.throws(()=>host.taskService(),/尚未连接/)
+  assert.deepEqual(calls,[])
   dispose()
 })
 
 test('draft refusal, failed binding and inaccessible conversations do not navigate', async () => {
   for (const draft of ['blocked', 'preserved']) {
     const { host, calls, tabs, dispose } = setup({ draft })
-    await assert.rejects(host.newSession(project, 'keep me'), /输入框/)
+    await assert.rejects(host.introduce(project, null, [{id:'ref'}]), /输入框/)
     assert.equal(calls.at(-1)[0], 'release')
     assert.equal(tabs.length, 0)
     assert.throws(() => host.openSession('archived', project.id))
@@ -107,7 +167,7 @@ test('draft refusal, failed binding and inaccessible conversations do not naviga
     dispose()
   }
   const { host, calls } = setup({ onBind: () => { throw Error('offline') } })
-  await assert.rejects(host.newSession(project, 'text'), /offline/)
+  await assert.rejects(host.introduce(project), /offline/)
   assert.equal(calls.at(-1).action, 'bind')
 })
 
@@ -128,7 +188,7 @@ test('only successful local commands may navigate; ignore late and duplicate res
   await command()
   assert.deepEqual(tabs, [{ sessionId: 'original', mode: 'list', query: 'term', nonce: 'request' }])
   decoration.ui.run({ sessionId: 'original' })
-  assert.equal(tabs.at(-1).mode, 'list')
+  assert.equal(tabs.at(-1).mode, 'menu')
   dispose()
 })
 
@@ -172,7 +232,7 @@ test('manual workbench survives missing optional services', async () => {
   const { host, slots, calls, dispose } = setup({ limited: true })
   assert.deepEqual([...slots.keys()], ['sidebar.panellist', 'main'])
   assert.ok(clientModules.includes('@deepseek-ai/dsh-client-ui-sidebar-right'))
-  await assert.rejects(host.newSession(project, 'text'), /DSH/)
+  await assert.rejects(host.introduce(project), /DSH/)
   assert.deepEqual(calls, [])
   dispose()
 })
@@ -203,7 +263,7 @@ test('slow bind cannot hijack a later user navigation or a disposed plugin', asy
   for (const unload of [false, true]) {
     const binding = Promise.withResolvers(), started = Promise.withResolvers()
     const { host, ctx, calls, tabs, dispose } = setup({ onBind: () => { started.resolve(); return binding.promise } })
-    const pending = host.newSession(project, 'prompt')
+    const pending = host.introduce(project)
     await started.promise
     if (unload) dispose()
     else ctx.layout.selectPanel('plugins')

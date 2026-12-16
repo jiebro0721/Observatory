@@ -1,9 +1,12 @@
 import { join } from 'node:path'
 import { lstatSync, mkdirSync } from 'node:fs'
 import { Catalog } from './catalog.js'
+import { projectedPosition } from './board-layout.js'
 import { applyRecords, normalizeLimits } from './records.js'
-import { uid, builtins, text, check, firstLayout, asTemplate, arrange, reviseLayout, definition, applyTemplate } from './layout.js'
+import { uid, builtins, text, check, firstLayout, asTemplate, arrange, reviseLayout, definition, applyTemplate, restoreLayout, designTemplate } from './layout.js'
+import { applyMaterials } from './materials.js'
 import { exportLibrary, importLibrary } from './library-transfer.js'
+import { issueCitations, revokeCitations, revokeDeleted, validateCitations } from './citations.js'
 
 const codeOf = id=>id.slice(0,6).toUpperCase()
 const identity = ({id,title,code})=>({id,title,code})
@@ -12,7 +15,7 @@ function preview(p) {
   const running=p.runs.find(r=>r.status==='running')
   return {...identity(p),revision:p.revision,updated:p.updated,created:p.created,pinned:p.pinned,archived:p.archived,
     group:p.group,goal:p.goal.slice(0,220),origin:p.origin,count:p.records.length,unread:p.records.filter(x=>x.unread).length,
-    latest:newest?.title,channel:newest?.channel,summary:p.runs[0]?.summary?.slice(0,200),status:running?.status??p.runs[0]?.status,
+    latest:newest?.title,channel:newest?.channel,summary:p.runs[0]?.summary?.slice(0,200),status:running?.status??p.runs[0]?.status,task:(running??p.runs[0])?.task,
     columns:p.layout.columns,widgetTitles:p.layout.widgets.slice(0,3).map(w=>w.title),
     widgets:p.layout.widgets.slice(0,6).map(x=>x.component?.kind||x.type),scheduled:p.routine?.active,scheduledAt:p.routine?.scheduledAt}
 }
@@ -55,6 +58,7 @@ export class Workbench {
     if(prev?.routine?.sessionId===sid)check(id===prev.id,'这是专用定时对话，请另开普通对话')
     if (id!==null) check(!this.get(id).archived,'请先恢复归档工程')
     this.catalog.bind(sid,id)
+    if((prev?.id??null)!==id){revokeCitations(this,sid);this.onBindingChange?.(sid)}
     return id?identity(this.get(id)):null
   }
   setRoutine(id,routine){
@@ -68,6 +72,9 @@ export class Workbench {
     const saved=this.save({...p,routine:routine??null})
     if(old && old!==sid && this.catalog.bound(old)===id)this.catalog.bind(old,null)
     if(sid)this.catalog.bind(sid,id)
+    if(old!==sid || p.routine?.id!==routine?.id)for(const key of new Set([old,sid]))if(key){
+      revokeCitations(this,key);this.onBindingChange?.(key)
+    }
     return saved
   }
   intent(sid,notice){
@@ -91,14 +98,17 @@ export class Workbench {
     while(codes.has(codeOf(id)))id=uid()
     return this.catalog.create({schema:1,id,code:codeOf(id),title,goal:goal||title,created:now,updated:now,
       revision:1,origin,group:'',instructions:'',archived:false,pinned:false,limits:normalizeLimits(limits),
-      layout:firstLayout(template,library),allowed:Object.keys(builtins),records:[],history:[],runs:[],routine:null})
+      layout:firstLayout(template,library),allowed:Object.keys(builtins),allowAgentComponents:false,records:[],history:[],runs:[],routine:null})
   }
-  start(id,sid,prompt,limits){
+  start(id,sid,prompt,limits,meta={}){
     const p=this.get(id)
     check(!p.archived && this.catalog.bound(sid)===id,'请先在当前对话选择这个工程')
     const run={id:uid(),sessionId:sid,started:this.now(),status:'running',counts:{},added:0,updated:0,
       prompt:text(prompt||p.goal,18000,true),limits:normalizeLimits(limits??p.limits)}
     if(p.routine?.sessionId===sid)run.routine=p.routine.id
+    if(meta.task)run.task=text(meta.task,32,true)
+    if(meta.requestId)run.requestId=text(meta.requestId,128,true)
+    if(meta.deliveryId&&run.routine)run.deliveryId=text(meta.deliveryId,256,true)
     p.runs.unshift(run)
     p.runs=p.runs.filter((r,i)=>i<100||r.status==='running')
     this.save(p)
@@ -148,6 +158,24 @@ export class Workbench {
     const saved=report.added?this.catalog.saveLibrary(library,lib.revision):lib
     return {report,library:saved}
   }
+  // Only the scoped tool calls this entry. A proposal cannot supply an existing
+  // component ID, a target project binding, other instances or extra permissions.
+  design(id,revision,component){
+    const p=this.get(id),lib=this.catalog.library(),now=this.now()
+    check(!p.archived&&p.allowAgentComponents===true,'工程未允许 Agent 创建新组件')
+    check(p.revision===revision,'工程已更新，请重新读取后再保存')
+    check(component&&typeof component==='object'&&!component.id,'请为新组件提供独立设计')
+    const result=definition({kind:'cards',fields:['title','text','url'],density:'comfortable',accent:false,limit:8,...component},null,now)
+    lib.components.push(result)
+    const positions=p.layout.widgets.flatMap((w,i)=>(w.board??'main')==='main'?[projectedPosition(p.layout,w,i)]:[])
+    const bottom=Math.max(0,...positions.map(f=>f.y+f.height))
+    const addition={type:result.id,x:24,y:Math.min(1_000_000,bottom+24),z:Math.min(1_000_000,Math.max(0,...positions.map(f=>f.z))+1)}
+    if(result.design)Object.assign(addition,{width:Math.max(300,result.design.width+32),height:Math.max(180,result.design.height+112)})
+    const next=arrange(p,{...p.layout,widgets:[...p.layout.widgets.map(({id})=>({id})),addition]},lib)
+    reviseLayout(p,next,`创建组件「${result.title}」`,'agent',now)
+    p.updated=now
+    return this.catalog.saveDesign(p,lib).layout.widgets.at(-1)
+  }
   libraryChange(p){
     const lib=this.catalog.library()
     check(lib.revision===p.libraryRevision,'个人库已更新，请刷新再保存')
@@ -156,8 +184,15 @@ export class Workbench {
       check(!p.component?.id||prev,'原组件已移除，请另存为新组件')
       if(prev && p.component.version!==undefined)check(prev.version===p.component.version,'组件已被其他窗口修改，请另存为新组件')
       const result=definition(p.component,prev,this.now())
-      if(prev)lib.components[lib.components.indexOf(prev)]=result
+      if(prev){
+        const versions=lib.versions??=[]
+        lib.versions=[prev,...versions.filter(c=>c.id===prev.id).slice(0,29),...versions.filter(c=>c.id!==prev.id)]
+        lib.components[lib.components.indexOf(prev)]=result
+      }
       else lib.components.push(result)
+    } else if(p.action==='template.design') {
+      const layout=designTemplate(p.layout,lib,p.sourceId)
+      lib.templates.push({id:uid(),title:text(p.title,48,true),layout,updated:this.now()})
     } else if(p.action==='template.save') {
       const project=this.get(p.project)
       check(project.revision===p.revision,'请确认最新排版后再保存模板')
@@ -166,6 +201,7 @@ export class Workbench {
       check(['component','template'].includes(p.kind),'请选择组件或模板')
       const name=p.kind+'s'
       lib[name]=lib[name].filter(x=>x.id!==p.id)
+      if(p.kind==='component'&&lib.versions)lib.versions=lib.versions.filter(x=>x.id!==p.id)
     } else if(p.action==='preferences') {
       check(['grid','list'].includes(p.view))
       lib.preferences={...lib.preferences,view:p.view}
@@ -182,21 +218,33 @@ export class Workbench {
       case 'project':return this.details(project)
       case 'workspace':return this.workspace()
       case 'binding':{const cur=this.current(sessionId);return cur?identity(cur):null}
-      case 'bind':return this.bind(sessionId,project)
+      case 'bind':{
+        if (Object.hasOwn(input,'expectedBinding')) check((this.current(sessionId)?.id??null)===input.expectedBinding,'对话关联已变更，请重新选择')
+        return this.bind(sessionId,project)
+      }
       case 'intent':return this.intent(sessionId)
+      case 'citations':return issueCitations(this,input)
+      case 'citations.check':validateCitations(this.get(project),input.refs);return true
       case 'create':return this.create({...input,origin:input.origin==='home'?'home':'manual'})
       case 'backup':return {path:this.catalog.backup()}
-      case 'template.save':case 'component.save':case 'library.remove':case 'preferences':return this.libraryChange(input)
+      case 'template.design':case 'template.save':case 'component.save':case 'library.remove':case 'preferences':return this.libraryChange(input)
     }
     const p=this.get(project), now=this.now()
     check(input.revision===p.revision,'工程已更新，已保留你的输入。请先查看最新版本。')
     check(!p.archived || action==='archive','请先恢复归档工程')
+    if(typeof action==='string'&&action.startsWith('materials.')){
+      applyMaterials(p,input,now)
+      const saved=this.save(p)
+      if(action==='materials.batch'&&input.operation==='delete')revokeDeleted(this,p.id,input.ids)
+      return saved
+    }
     switch(action){
       case 'settings':{
         for(const [key,max] of [['title',120],['goal',16000],['group',60],['instructions',4000]]){
           if(input[key]!==undefined)p[key]=text(input[key],max,key==='title'||key==='goal')
         }
         if(input.limits!==undefined)p.limits=normalizeLimits(input.limits)
+        if(input.allowAgentComponents!==undefined){check(typeof input.allowAgentComponents==='boolean');p.allowAgentComponents=input.allowAgentComponents}
         if(input.allowed!==undefined){
           const all=new Set([...Object.keys(builtins),...this.catalog.library().components.map(x=>x.id),...p.layout.widgets.map(x=>x.type)])
           check(Array.isArray(input.allowed)&&input.allowed.every(x=>all.has(x)),'组件已发生变化')
@@ -208,7 +256,12 @@ export class Workbench {
       case 'archive':{
         check(!p.routine,'先移除关联的自动化任务，再归档工程。原有资料会保留。')
         p.archived=!p.archived
-        if(p.archived)for(const run of p.runs)if(run.status==='running')Object.assign(run,{status:'cancelled',ended:now})
+        if(p.archived){
+          for(const run of p.runs)if(run.status==='running')Object.assign(run,{status:'cancelled',ended:now})
+          const sessions=this.catalog.sessions(p.id),saved=this.save(p)
+          for(const sid of sessions){revokeCitations(this,sid);this.onBindingChange?.(sid)}
+          return saved
+        }
         break
       }
       case 'record':{
@@ -241,21 +294,18 @@ export class Workbench {
         reviseLayout(p,validated,input.reason||(action==='widget.add'?'添加组件':'调整面板'),'user',now)
         break
       }
-      case 'undo':{
-        check(p.history.length,'没有可以撤销的排版')
-        const latest=new Map(p.layout.widgets.map(w=>[w.id,w]))
-        const previous=p.history.shift().layout
-        // Moving a widget back must not silently discard its newer handwritten text.
-        if(input.layoutOnly!==false){
-          for(const w of previous.widgets){
-            if(w.type==='notes' && latest.has(w.id))w.content=latest.get(w.id).content
-            latest.delete(w.id)
-          }
-          for(const w of latest.values())if(w.type==='notes'&&w.content)previous.widgets.push(w)
-          check(previous.widgets.length<=32,'撤销会超出组件上限，请先保存笔记并移出其他组件')
-        }
-        p.layout=previous;break
+      case 'instance.version':{
+        const next=structuredClone(p.layout),w=next.widgets.find(w=>w.id===input.widget)
+        check(w?.component&&!w.locked,'请选择未锁定的个人组件')
+        const lib=this.catalog.library()
+        const version=[...lib.components,...lib.versions??[]].find(d=>d.id===w.type&&d.version===input.version)
+        check(version,'未找到组件版本')
+        if(w.title===w.component.title)w.title=version.title
+        w.component=structuredClone(version)
+        reviseLayout(p,next,`切换组件版本 v${version.version}`,'user',now)
+        break
       }
+      case 'undo':case 'redo':restoreLayout(p,action==='redo',input.layoutOnly,now);break
       case 'run.stop':{
         const run=p.runs.find(x=>x.id===input.runId && x.status==='running')
         check(run,'轮次已结束'); Object.assign(run,{status:'cancelled',ended:now});break

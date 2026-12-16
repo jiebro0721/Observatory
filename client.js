@@ -38,17 +38,19 @@ var hostMessages = {
   "无法打开观测站工作区": "Could not open the Observatory workspace",
   "对话不可用或已归档": "This conversation is unavailable or archived",
   "DSH 对话服务暂不可用": "The DSH conversation service is currently unavailable",
-  "输入框已有草稿或附件，已保留原内容": "The composer already contains a draft or attachments. They were kept intact.",
-  "输入框暂时无法预填，请稍后重试": "Could not prefill the composer. Please try again shortly."
+  "输入框正在处理其他操作，原草稿已保留": "The composer is busy. Your draft was preserved.",
+  "未能提交命令，请检查对话和任务": "Check the conversation and task before resubmitting.",
+  "任务服务尚未连接，请稍后重试。": "The command service is not connected. Try again in a moment.",
+  "暂时没收到提交结果。可原样重试，系统会核对这次任务，避免重复排队。": "No receipt yet. Retry with the same details to check the existing request and avoid an extra run."
 };
 var name = "observatory";
 var tabId = "@local/observatory/project";
 var tabKind = "observatoryProject";
 var empty = Object.freeze({});
-var isId = (id) => typeof id === "string" && /^[0-9a-f]{32}$/.test(id);
-var hasSession = (id) => typeof id === "string" && id.length > 0;
+var isId = (id4) => typeof id4 === "string" && /^[0-9a-f]{32}$/.test(id4);
+var hasSession = (id4) => typeof id4 === "string" && id4.length > 0;
 function validRequest(request) {
-  return ["list", "panel", "preview"].includes(request?.mode) && (request.project === void 0 ? request.mode !== "preview" : isId(request.project)) && (request.query === void 0 || typeof request.query === "string");
+  return ["list", "panel", "preview", "menu"].includes(request?.mode) && (request.project === void 0 ? request.mode !== "preview" : isId(request.project)) && (request.query === void 0 || typeof request.query === "string");
 }
 function previewKey(sessionId, tab) {
   return `observatory.preview.v1.${encodeURIComponent(sessionId)}.${encodeURIComponent(tab.id)}`;
@@ -84,16 +86,30 @@ function useTabRequest({ sessionId, useTabInfo }) {
   }, [sessionId, tab.id, request, params]);
   return request;
 }
-function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
+function mount(ctx, { App: App2, Icon: Icon2, call: call2, t }) {
   const lifetime = new AbortController();
-  const label = () => t("观测站");
+  const label2 = () => t("观测站");
   let sequence = 0;
   let sidebar;
   let delayedOpen;
   let lastIntent;
+  let executeCommand;
   let mainRequest = empty;
   const mainListeners = /* @__PURE__ */ new Set();
   const bindings = /* @__PURE__ */ new Map();
+  ctx.inject(["remote", "remote.commands"], (scope) => {
+    const execute = (sid, line) => scope.remote.commands.execute(sid, line, []);
+    scope.effect(() => {
+      executeCommand = execute;
+      return () => {
+        if (executeCommand === execute) executeCommand = void 0;
+      };
+    });
+  });
+  function taskService() {
+    if (!executeCommand || lifetime.signal.aborted) throw new Error(t("任务服务尚未连接，请稍后重试。"));
+    return executeCommand;
+  }
   function service(key) {
     const value = ctx.get(key);
     if (!value || lifetime.signal.aborted) throw new Error(t("DSH 对话服务暂不可用"));
@@ -105,7 +121,7 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
     const read2 = ++entry.read;
     let project;
     try {
-      project = await call3({ action: "binding", sessionId });
+      project = await call2({ action: "binding", sessionId });
     } catch {
       return;
     }
@@ -166,42 +182,36 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
     const workspaces = service("workspaces").list.getSnapshot();
     if (!hasSession(sessionId) || sessions.phase !== "ready" || workspaces.phase !== "ready" || workspaces.state === "error" || workspaces.archivedSessionIds.includes(sessionId) || !sessions.ids.includes(sessionId)) throw new Error(t("对话不可用或已归档"));
   }
-  function openSession(sessionId, project) {
+  function openSession(sessionId, project, mode = "panel") {
     checkLink(sessionId);
     if (project != null && !isId(project)) throw new Error(t("工程编号无效"));
     service("uiWorkspace").openSession(sessionId);
-    openPanel(sessionId, project);
+    openPanel(sessionId, project, mode);
     return sessionId;
   }
-  async function prefill(sessionId, prompt, whenDraftExists, navigation, project) {
+  function retain(sessionId, fn) {
     const options = { source: name, facets: { conversation: true }, signal: lifetime.signal };
     return service("sessions").using(sessionId, options, ({ binding }) => {
       const state = binding.session.getSnapshot();
-      if (binding.sessionId !== sessionId || state.removed || state.openState === "error" || whenDraftExists === "keep" && state.blank === false) {
+      if (binding.sessionId !== sessionId || state.removed || state.openState === "error") {
         throw new Error(t("对话不可用或已归档"));
       }
-      const input = service("conversation").input;
-      if (prompt) {
-        const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists });
-        if (result === "preserved") throw new Error(t("输入框已有草稿或附件，已保留原内容"));
-        if (result !== "applied") throw new Error(t("输入框暂时无法预填，请稍后重试"));
-      }
-      if (!navigation.aborted) {
-        if (!visible(sessionId)) service("uiWorkspace").openSession(sessionId);
-        if (project) openPanel(sessionId, project);
-      }
-      return sessionId;
+      return fn(binding);
     });
   }
-  async function newSession(project, prompt = "") {
+  async function prepareSession(project, existing) {
     if (!isId(project?.id)) throw new Error(t("工程编号无效"));
-    const { id } = project;
-    const navigation = service("layout").beginNavigation();
-    service("uiWorkspace");
+    const { id: id4 } = project;
     service("conversation");
+    if (existing) {
+      checkLink(existing);
+      const binding = await call2({ action: "binding", sessionId: existing });
+      if (binding?.id !== id4) throw new Error(t("对话关联已变更，请重新选择"));
+      return existing;
+    }
     const workspaces = service("workspaces");
     const sessions = service("sessions");
-    const { path } = await call3({ action: "workspace" }) ?? {};
+    const { path } = await call2({ action: "workspace" }) ?? {};
     lifetime.signal.throwIfAborted();
     if (typeof path !== "string" || !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)) throw new Error(t("无法打开观测站工作区"));
     const { workspaceId } = await workspaces.create({ path });
@@ -210,12 +220,50 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
     const sessionId = await sessions.create({ workspaceId });
     lifetime.signal.throwIfAborted();
     if (!hasSession(sessionId)) throw new Error(t("对话不可用或已归档"));
-    await call3({ action: "bind", sessionId, project: id });
-    return prefill(sessionId, prompt, "keep", navigation, id);
+    await call2({ action: "bind", sessionId, project: id4 });
+    lifetime.signal.throwIfAborted();
+    return sessionId;
   }
-  async function ask(sessionId, prompt) {
-    checkLink(sessionId);
-    return prefill(sessionId, prompt, "append", service("layout").beginNavigation());
+  async function introduce(project, existing, refs) {
+    const navigation = service("layout").beginNavigation();
+    if (!existing && refs?.length) {
+      await call2({ action: "citations.check", project: project.id, refs });
+      if (navigation.aborted || lifetime.signal.aborted) return;
+    }
+    const sessionId = await prepareSession(project, existing);
+    const quotes = refs?.length ? await call2({ action: "citations", sessionId, project: project.id, refs }) : null;
+    return retain(sessionId, (binding) => {
+      if (navigation.aborted) return sessionId;
+      if (quotes) {
+        const input = service("conversation").input.for(binding.ctx);
+        for (const { text, summary } of quotes) if (!input.insertQuote(text, summary)) throw new Error(t("输入框正在处理其他操作，原草稿已保留"));
+      }
+      if (!visible(sessionId)) service("uiWorkspace").openSession(sessionId);
+      openPanel(sessionId, project.id, quotes ? "panel" : "menu");
+      return sessionId;
+    });
+  }
+  async function runTask(sessionId, project, task, requestId, body = "") {
+    if (!isId(project) || !["new", "search", "review", "organize", "compare", "layout", "component", "update", "on", "off"].includes(task)) throw new Error(t("工程编号无效"));
+    const line = `/ob ${task} --project ${project} --request ${requestId}
+${body.trim()}`;
+    return retain(sessionId, async () => {
+      const execute = taskService();
+      let reply;
+      try {
+        reply = await execute(sessionId, line);
+      } catch {
+        throw new Error(t("暂时没收到提交结果。可原样重试，系统会核对这次任务，避免重复排队。"));
+      }
+      if (!reply?.ok) throw new Error(reply?.error?.message || t("未能提交命令，请检查对话和任务"));
+      const result = reply.value?.result;
+      if (result?.kind !== "success") {
+        const error = new Error(result?.text || t("未能提交命令，请检查对话和任务"));
+        if (result?.kind === "error") error.rejected = true;
+        throw error;
+      }
+      return result.text;
+    });
   }
   function openMain(project, view) {
     if (project != null && !isId(project)) throw new Error(t("工程编号无效"));
@@ -223,9 +271,9 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
     service("layout").selectPanel(name);
     for (const notify of mainListeners) notify();
   }
-  function sessionTitle(id) {
-    const title = ctx.get("sessions")?.list?.getSnapshot()?.byId?.[id]?.title?.trim();
-    return title || `${t("对话")} · ${id.replace(/^session-/, "").slice(0, 8)}`;
+  function sessionTitle(id4) {
+    const title = ctx.get("sessions")?.list?.getSnapshot()?.byId?.[id4]?.title?.trim();
+    return title || `${t("对话")} · ${id4.replace(/^session-/, "").slice(0, 8)}`;
   }
   function updateBinding(sessionId, project) {
     const entry = bindings.get(sessionId);
@@ -235,7 +283,18 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
     entry.project = isId(project?.id) ? project : void 0;
     for (const fn of entry.listeners) fn();
   }
-  const host = { newSession, openSession, openMain, openPanel, ask, sessionTitle, updateBinding };
+  const host = {
+    prepareSession,
+    introduce,
+    taskService,
+    runTask,
+    openSession,
+    openMain,
+    openPanel,
+    sessionTitle,
+    updateBinding,
+    access: (sessionId) => call2({ action: "access", sessionId })
+  };
   function Main() {
     const request = React.useSyncExternalStore((notify) => {
       mainListeners.add(notify);
@@ -250,12 +309,12 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
   function Title2(props) {
     const request = useTabRequest(props);
     const current = useBinding(props.sessionId);
-    const title = request.mode === "list" ? t("选择工程") : request.mode === "preview" ? `${t("正在预览")} · ${request.project.slice(0, 6)}` : current ? `${current.title} · ${current.code}` : label();
+    const title = request.mode === "list" ? t("选择工程") : request.mode === "preview" ? `${t("正在预览")} · ${request.project.slice(0, 6)}` : current ? `${current.title} · ${current.code}` : label2();
     return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Icon2, { size: 16 }), title);
   }
   function Header({ sessionId }) {
     const project = useBinding(sessionId);
-    const title = project ? `${t("当前工程")} · ${project.title} · ${project.code}` : label();
+    const title = project ? `${t("当前工程")} · ${project.title} · ${project.code}` : label2();
     return /* @__PURE__ */ React.createElement(
       "button",
       {
@@ -288,7 +347,7 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
   function slot(scope, key, options, component) {
     scope.slots.inject(key, () => scope.slots.register({ name: key, locale: name, ...options }, component));
   }
-  slot(ctx, "sidebar.panellist", { id: name, order: 20, label }, ({ size }) => /* @__PURE__ */ React.createElement(Icon2, { size }));
+  slot(ctx, "sidebar.panellist", { id: name, order: 20, label: label2 }, ({ size: size2 }) => /* @__PURE__ */ React.createElement(Icon2, { size: size2 }));
   slot(ctx, "main", { key: name }, Main);
   ctx.effect(() => () => {
     lifetime.abort();
@@ -307,9 +366,9 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
     scope.effect(() => scope.sidebarRightTabs.register({
       id: tabId,
       kind: tabKind,
-      title: label,
+      title: label2,
       priority: "extension",
-      guide: [{ id: name, title: label, icon: Icon2, order: 30 }]
+      guide: [{ id: name, title: label2, icon: Icon2, order: 30 }]
     }));
     scope.effect(() => {
       const unsubscribe = sidebar.mounted.subscribe(cancelPanel);
@@ -325,23 +384,23 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
     slot(scope, "sidebar.right.pane.tab.title", { key: tabId }, Title2);
     slot(scope, "conversation.session.header.utilities", { id: name, order: -6 }, Header);
     scope.inject(["commandUi"], (commands) => {
-      commands.effect(() => commands.commandUi.decorate({
-        name,
+      for (const command of [name, "ob"]) commands.effect(() => commands.commandUi.decorate({
+        name: command,
         available: ({ sessionId }) => visible(sessionId),
-        ui: { kind: "action", run: ({ sessionId }) => openPanel(sessionId, void 0, "list") }
+        ui: { kind: "action", run: ({ sessionId }) => openPanel(sessionId, void 0, "menu") }
       }));
     });
     scope.on("connection/reset", () => {
       cancelPanel();
-      for (const id of bindings.keys()) void refreshBinding(id);
+      for (const id4 of bindings.keys()) void refreshBinding(id4);
     });
     scope.on("command/executed", async (sessionId, command, result) => {
-      if (command !== name || result?.kind !== "success" || !visible(sessionId)) return;
+      if (![name, "ob"].includes(command) || result?.kind !== "success" || !visible(sessionId)) return;
       cancelPanel();
       const serial = sequence;
       let intent;
       try {
-        intent = await call3({ action: "intent", sessionId });
+        intent = await call2({ action: "intent", sessionId });
       } catch {
         return;
       }
@@ -353,6 +412,7 @@ function mount(ctx, { App: App2, Icon: Icon2, call: call3, t }) {
 
 // ui/icons.jsx
 var paths = {
+  marquee: "M8 4H4v4m0 3v2m0 3v4h4m3 0h2m3 0h4v-4m0-3v-2m0-3V4h-4m-3 0h-2",
   scope: "M3 10 18 3l3 6-15 6z M2 13l1 2 M13 12l5 9 M12 13l-5 8 M15 4.5l3 6",
   plus: "M5 12h14 M12 5v14",
   close: "M6 6l12 12 M18 6 6 18",
@@ -398,27 +458,119 @@ var paths = {
   send: "M12 20V4 M5 11l7-7 7 7",
   detach: "M14 6l1-1a4 4 0 1 1 5 5l-3 3 M10 18l-1 1a4 4 0 1 1-5-5l3-3 M3 3l18 18"
 };
-function Icon({ name: name2 = "scope", size = 16 }) {
-  return /* @__PURE__ */ React.createElement("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: ["more", "grip"].includes(name2) ? 3.2 : 1.7, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false" }, /* @__PURE__ */ React.createElement("path", { d: paths[name2] || paths.scope }));
+function Icon({ name: name2 = "scope", size: size2 = 16 }) {
+  return /* @__PURE__ */ React.createElement("svg", { width: size2, height: size2, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: ["more", "grip"].includes(name2) ? 3.2 : 1.7, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false" }, /* @__PURE__ */ React.createElement("path", { d: paths[name2] || paths.scope }));
 }
 
-// ui/record-view.js
-var kindOf = (widget) => widget.component?.kind || widget.type;
-var builtInLimits = { cards: 4, timeline: 8, table: 8 };
-function matchingRecords(records, query = "", facet = "all") {
-  const filter = query.trim().toLowerCase();
-  const flag = ["unread", "star"].includes(facet) ? facet : "";
-  if (!filter && !flag) return records;
-  return records.filter((item) => (!flag || item[flag]) && (!filter || ["title", "text", "channel", "author", "date", "url"].some((field) => item[field]?.toLowerCase().includes(filter))));
+// server/path.js
+var pathLimits = Object.freeze({
+  nodes: 2048,
+  edges: 4096,
+  points: 32,
+  references: 8192,
+  coordinate: 1e6,
+  label: 240,
+  minStep: 48,
+  maxStep: 420
+});
+var timelineNodeId = (recordId) => `tl-${recordId}`;
+var positions = ["top", "right", "bottom", "left", "hidden"];
+var lines = ["line", "polyline", "curve"];
+function check(valid, message = "路径图格式无效") {
+  if (!valid) throw new Error(message);
+}
+function object(value) {
+  check(value && typeof value === "object" && [null, Object.prototype].includes(Object.getPrototypeOf(value)));
+}
+function id(value) {
+  check(typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value) && !Object.hasOwn(Object.prototype, value) && value !== "prototype", "路径图编号无效");
+  return value;
+}
+function option(input, output, key, choices) {
+  if (input[key] === void 0) return;
+  check(choices.includes(input[key]), "路径图显示设置无效");
+  output[key] = input[key];
+}
+function labels(input, output) {
+  option(input, output, "labelPosition", positions);
+  option(input, output, "datePosition", positions);
+}
+function point(value) {
+  object(value);
+  const { x, y } = value;
+  check([x, y].every((n) => Number.isFinite(n) && Math.abs(n) <= pathLimits.coordinate), "路径图坐标无效");
+  return { x, y };
+}
+function cleanPath(value, template = false) {
+  if (value === void 0) return void 0;
+  object(value);
+  check(Array.isArray(value.nodes) && value.nodes.length <= pathLimits.nodes && Array.isArray(value.edges) && value.edges.length <= pathLimits.edges, "请检查路径图的节点和连线数量");
+  const graph = { nodes: [], edges: [] };
+  labels(value, graph);
+  option(value, graph, "lineType", lines);
+  option(value, graph, "direction", ["n", "ne", "e", "se", "s", "sw", "w", "nw"]);
+  option(value, graph, "order", ["manual", "asc", "desc"]);
+  option(value, graph, "spacing", ["equal", "time"]);
+  if (value.step !== void 0) {
+    check(Number.isInteger(value.step) && value.step >= pathLimits.minStep && value.step <= pathLimits.maxStep, "路径图间距无效");
+    graph.step = value.step;
+  }
+  const nodes = /* @__PURE__ */ new Map(), edges = /* @__PURE__ */ new Set(), links = /* @__PURE__ */ new Set();
+  let references2 = 0;
+  for (const input of value.nodes) {
+    const position2 = point(input);
+    const key = id(input.id);
+    check(!nodes.has(key), "路径图节点编号重复");
+    const node2 = { id: template ? `n${nodes.size + 1}` : key, ...position2 };
+    nodes.set(key, node2.id);
+    labels(input, node2);
+    if (input.recordIds !== void 0) {
+      check(Array.isArray(input.recordIds), "节点资料列表无效");
+      references2 += input.recordIds.length;
+      check(references2 <= pathLimits.references, "路径图引用的资料过多");
+      const ids = Array.from(input.recordIds, id);
+      check(new Set(ids).size === ids.length, "同一节点请勿重复关联资料");
+      if (!template && ids.length) node2.recordIds = ids;
+    }
+    if (input.label !== void 0) {
+      check(typeof input.label === "string" && input.label.length <= pathLimits.label && input.label.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(input.label), "路径图标签无效");
+      if (!template && input.label.trim()) node2.label = input.label.trim();
+    }
+    if (input.date !== void 0 && input.date !== "") {
+      const date = input.date;
+      check(typeof date === "string" && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date, "节点日期无效");
+      if (!template) node2.date = date;
+    }
+    graph.nodes.push(node2);
+  }
+  for (const input of value.edges) {
+    object(input);
+    const key = id(input.id);
+    check(!edges.has(key), "路径图连线编号重复");
+    const from = nodes.get(input.from), to = nodes.get(input.to);
+    check(from && to && from !== to, "请选择两个不同的路径节点");
+    const link = [from, to].sort().join(":");
+    check(!links.has(link), "两个节点已连接");
+    links.add(link);
+    const { type, points = [] } = input;
+    check(lines.includes(type) && Array.isArray(points) && (type === "line" ? !points.length : type === "curve" ? points.length === 2 : points.length > 0 && points.length <= pathLimits.points), "请检查连线类型和控制点数量");
+    const edge = { id: template ? `e${edges.size + 1}` : key, from, to, type };
+    edges.add(key);
+    if (points.length) edge.points = Array.from(points, point);
+    graph.edges.push(edge);
+  }
+  return graph;
+}
+
+// server/projection.js
+function widgetRecords(w, records) {
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const hidden = new Set(w.excluded);
+  return (w.recordIds ? w.recordIds.map((id4) => byId.get(id4)) : records).filter((r) => r && !hidden.has(r.id));
 }
 function dateOf(item) {
   const value = item.date;
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value) && Number.isFinite(Date.parse(value)) ? value.slice(0, 10) : "";
-}
-var yearOf = (item) => dateOf(item).slice(0, 4) || "-";
-function linkedWidgets(widget, widgets) {
-  const kind = kindOf(widget);
-  return ["cards", "timeline", "table"].filter((type) => type !== kind).map((type) => widgets.find((other) => kindOf(other) === type)).filter(Boolean);
 }
 function sortedRecords(records, { by, desc }, timeline = false) {
   const values = records.map((item) => {
@@ -436,6 +588,38 @@ function sortedRecords(records, { by, desc }, timeline = false) {
     }
     return (desc ? -diff : diff) || b.item.created - a.item.created;
   }).map((entry) => entry.item);
+}
+var timelineDefaults = Object.freeze({ direction: "s", step: 92, labelPosition: "right", datePosition: "right", order: "desc", spacing: "equal" });
+function projectPath(widget, records) {
+  if (widget.path) return widget.path;
+  const legacy = widget.type === "timeline" || widget.component?.kind === "timeline";
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const list2 = legacy ? sortedRecords(records, { by: "date", desc: true }, true) : (widget.recordIds || []).map((id4) => byId.get(id4)).filter(Boolean);
+  const nodes = list2.slice(0, pathLimits.nodes).map((r, i) => ({
+    id: timelineNodeId(r.id),
+    recordIds: [r.id],
+    x: legacy ? 0 : i * 196,
+    y: legacy ? i * timelineDefaults.step : 0
+  }));
+  const edges = nodes.slice(1).map((n, i) => ({ id: `l${i}`, type: "line", from: nodes[i].id, to: n.id }));
+  const settings2 = legacy ? { ...timelineDefaults } : {};
+  if (legacy && widget.component?.fields && !widget.component.fields.includes("date")) settings2.datePosition = "hidden";
+  return { nodes, edges, ...settings2 };
+}
+
+// ui/record-view.js
+var kindOf = (widget) => widget.component?.kind || widget.type;
+var builtInLimits = { cards: 4, timeline: 8, table: 8 };
+function matchingRecords(records, query = "", facet = "all") {
+  const filter = query.trim().toLowerCase();
+  const flag = ["unread", "star"].includes(facet) ? facet : "";
+  if (!filter && !flag) return records;
+  return records.filter((item) => (!flag || item[flag]) && (!filter || (["title", "text", "channel", "author", "date", "url"].some((field) => item[field]?.toLowerCase().includes(filter)) || [...item.tags || [], ...Object.values(item.values || {})].some((v) => String(v).toLowerCase().includes(filter)))));
+}
+var yearOf = (item) => dateOf(item).slice(0, 4) || "-";
+function linkedWidgets(widget, widgets) {
+  const kind = kindOf(widget);
+  return ["cards", "timeline", "table"].filter((type) => type !== kind).map((type) => widgets.find((other) => kindOf(other) === type)).filter(Boolean);
 }
 function timelineGroups(records) {
   const groups2 = [];
@@ -551,7 +735,7 @@ var canvasEnglish = {
 };
 var kinds = { cards: "资料卡", timeline: "时间线", notes: "笔记", table: "对照表" };
 var icons = { cards: "card", timeline: "clock", notes: "note", table: "table" };
-var labels = { image: "图片", title: "标题", text: "摘要", channel: "渠道", author: "作者", date: "日期", url: "原件" };
+var labels2 = { image: "图片", title: "标题", text: "摘要", channel: "渠道", author: "作者", date: "日期", url: "原件" };
 var defaults = {
   cards: ["image", "title", "text", "channel", "author", "date", "url"],
   timeline: ["date", "title", "channel", "author", "url"],
@@ -563,9 +747,9 @@ var fieldsOf = (widget) => widget.component?.fields || defaults[kindOf(widget)];
 var jumpLabels = { timeline: "查看时间线", cards: "定位资料卡", table: "定位表格行" };
 var monthFormat = new Intl.DateTimeFormat(void 0, { year: "numeric", month: "long", timeZone: "UTC" });
 function nameOf(widget, t) {
-  const label = kinds[kindOf(widget)];
+  const label2 = kinds[kindOf(widget)];
   const title = widget.title || widget.component?.title;
-  return title && title !== label ? title : t(label);
+  return title && title !== label2 ? title : t(label2);
 }
 function sourceUrl(raw) {
   if (!raw) return null;
@@ -576,23 +760,23 @@ function sourceUrl(raw) {
   }
   return null;
 }
-function SmallButton({ icon, label, children, className = "", buttonRef, ...props }) {
-  return /* @__PURE__ */ React.createElement("button", { type: "button", ref: buttonRef, className: `ob-btn ob-quiet oc-tool ${className}`, title: label, "aria-label": label, ...props }, /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), children && /* @__PURE__ */ React.createElement("span", null, children));
+function SmallButton({ icon, label: label2, children, className = "", buttonRef, ...props }) {
+  return /* @__PURE__ */ React.createElement("button", { type: "button", ref: buttonRef, className: `ob-btn ob-quiet oc-tool ${className}`, title: label2, "aria-label": label2, ...props }, /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), children && /* @__PURE__ */ React.createElement("span", null, children));
 }
 function Picture({ url, title, t }) {
   const [state, setState] = React.useState("closed");
   if (state !== "open") {
-    const label = t(state === "failed" ? "图片加载失败，重试" : "显示图片");
+    const label2 = t(state === "failed" ? "图片加载失败，重试" : "显示图片");
     return /* @__PURE__ */ React.createElement(
       "button",
       {
         type: "button",
         className: "ob-btn ob-quiet oc-reveal",
-        title: `${label} · ${url.hostname}`,
+        title: `${label2} · ${url.hostname}`,
         onClick: () => setState("open")
       },
       /* @__PURE__ */ React.createElement(Icon, { name: "image", size: 15 }),
-      label,
+      label2,
       /* @__PURE__ */ React.createElement("span", null, url.hostname)
     );
   }
@@ -631,14 +815,14 @@ function fieldContent(field, item, view) {
   if (!value) return null;
   if (field === "date" && kind === "timeline") {
     const added = item.created ? `${t("收录于")} ${new Date(item.created).toLocaleString()}` : "";
-    const action = t(link ? jumpLabels[kindOf(link)] : "资料详情");
+    const action3 = t(link ? jumpLabels[kindOf(link)] : "资料详情");
     return /* @__PURE__ */ React.createElement(
       "button",
       {
         className: "oc-date",
         type: "button",
-        title: [action, item.date, added].filter(Boolean).join(" · "),
-        "aria-label": `${action} · ${value}`,
+        title: [action3, item.date, added].filter(Boolean).join(" · "),
+        "aria-label": `${action3} · ${value}`,
         onClick: locate
       },
       /* @__PURE__ */ React.createElement("time", { dateTime: value }, custom ? value : value.slice(8))
@@ -680,7 +864,7 @@ function RecordActions({ item, view, selected, original }) {
   const { t, open, show, links, jumpTo, readOnly, onSelect, act, busy } = view;
   const [expanded, setExpanded] = React.useState(false);
   const trigger = React.useRef(null);
-  const id = React.useId();
+  const id4 = React.useId();
   const selectLabel = t(selected ? "取消选中" : "选中");
   const title = recordValue(item, "title", t);
   const close = () => {
@@ -741,26 +925,26 @@ function RecordActions({ item, view, selected, original }) {
         "aria-label": `${t("更多操作")} · ${title}`,
         buttonRef: trigger,
         "aria-expanded": expanded,
-        "aria-controls": expanded ? id : void 0,
+        "aria-controls": expanded ? id4 : void 0,
         onClick: () => setExpanded(!expanded)
       }
-    ), expanded && /* @__PURE__ */ React.createElement("div", { id, className: "oc-extra", role: "group", "aria-label": t("更多操作") }, /* @__PURE__ */ React.createElement(SmallButton, { icon: "book", label: t("资料详情"), onClick: run(show) }, t("资料详情")), links.map((target) => {
-      const kind = kindOf(target), label = t(jumpLabels[kind]);
+    ), expanded && /* @__PURE__ */ React.createElement("div", { id: id4, className: "oc-extra", role: "group", "aria-label": t("更多操作") }, /* @__PURE__ */ React.createElement(SmallButton, { icon: "book", label: t("资料详情"), onClick: run(show) }, t("资料详情")), links.map((target) => {
+      const kind = kindOf(target), label2 = t(jumpLabels[kind]);
       return /* @__PURE__ */ React.createElement(
         SmallButton,
         {
           key: target.id,
           icon: icons[kind],
-          label: `${label} · ${nameOf(target, t)}`,
+          label: `${label2} · ${nameOf(target, t)}`,
           onClick: run(() => jumpTo(item.id, target.id))
         },
-        label
+        label2
       );
     }), !readOnly && /* @__PURE__ */ React.createElement(SmallButton, { icon: "edit", label: t("编辑资料"), onClick: run(() => open("record", item)) }, t("编辑资料"))))
   );
 }
 function Entry({ item, context, selected, activeRef }) {
-  const { kind, fields: fields2, open, onSelect, links, jumpTo, custom, t } = context;
+  const { kind, fields: fields3, open, onSelect, links, jumpTo, custom, t } = context;
   const link = links[0];
   const show = () => {
     onSelect(item.id);
@@ -778,7 +962,7 @@ function Entry({ item, context, selected, activeRef }) {
     if (!event.target.closest("button,a,.oc-entry-tools") && !window.getSelection()?.toString()) onSelect(item.id);
   };
   if (kind === "table") {
-    return /* @__PURE__ */ React.createElement("tr", { ...attrs, role: "row", onClick: choose }, fields2.map((field) => /* @__PURE__ */ React.createElement("td", { key: field, role: "cell", className: `oc-cell-${field}` }, ["channel", "author", "date"].includes(field) && /* @__PURE__ */ React.createElement("span", { className: "oc-cell-label" }, t(labels[field])), fieldContent(field, item, view) ?? /* @__PURE__ */ React.createElement("span", { className: "oc-missing" }, "—"))), /* @__PURE__ */ React.createElement("td", { className: "oc-cell-actions", role: "cell" }, /* @__PURE__ */ React.createElement(RecordActions, { ...{ item, view, selected } })));
+    return /* @__PURE__ */ React.createElement("tr", { ...attrs, role: "row", onClick: choose }, fields3.map((field) => /* @__PURE__ */ React.createElement("td", { key: field, role: "cell", className: `oc-cell-${field}` }, ["channel", "author", "date"].includes(field) && /* @__PURE__ */ React.createElement("span", { className: "oc-cell-label" }, t(labels2[field])), fieldContent(field, item, view) ?? /* @__PURE__ */ React.createElement("span", { className: "oc-missing" }, "—"))), /* @__PURE__ */ React.createElement("td", { className: "oc-cell-actions", role: "cell" }, /* @__PURE__ */ React.createElement(RecordActions, { ...{ item, view, selected } })));
   }
   const pieces = [];
   const eventTitle = kind === "timeline" && !custom;
@@ -788,7 +972,7 @@ function Entry({ item, context, selected, activeRef }) {
     if (metadata.length) pieces.push(/* @__PURE__ */ React.createElement("div", { key: `meta-${pieces.length}`, className: "oc-meta" }, metadata));
     metadata = [];
   };
-  for (const field of fields2) {
+  for (const field of fields3) {
     if (eventTitle && (field === "date" || field === "title")) continue;
     if (!custom && (field === "text" && item.text === item.title || field === "author" && item.author === item.channel || field === "channel" && item.channel === item.title)) continue;
     const content = fieldContent(field, item, view);
@@ -801,14 +985,14 @@ function Entry({ item, context, selected, activeRef }) {
     }
   }
   flush();
-  const original = fields2.at(-1) === "url" && sourceUrl(item.url) ? pieces.pop() : null;
+  const original = fields3.at(-1) === "url" && sourceUrl(item.url) ? pieces.pop() : null;
   return /* @__PURE__ */ React.createElement("article", { ...attrs, onClick: choose }, pieces, /* @__PURE__ */ React.createElement(RecordActions, { ...{ item, view, selected, original } }));
 }
-function Table({ fields: fields2, sort, setSort, children, t }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "oc-scroll", role: "region", "aria-label": t("对照表"), tabIndex: 0 }, /* @__PURE__ */ React.createElement("table", { role: "table" }, /* @__PURE__ */ React.createElement("thead", { role: "rowgroup" }, /* @__PURE__ */ React.createElement("tr", { role: "row" }, fields2.map((field) => {
-    const active = sort.by === field;
-    const desc = active && !sort.desc;
-    const label = `${t(labels[field])} · ${t(desc ? "降序排列" : "升序排列")}`;
+function Table({ fields: fields3, sort, setSort, children, t }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "oc-scroll", role: "region", "aria-label": t("对照表"), tabIndex: 0 }, /* @__PURE__ */ React.createElement("table", { role: "table" }, /* @__PURE__ */ React.createElement("thead", { role: "rowgroup" }, /* @__PURE__ */ React.createElement("tr", { role: "row" }, fields3.map((field) => {
+    const active2 = sort.by === field;
+    const desc = active2 && !sort.desc;
+    const label2 = `${t(labels2[field])} · ${t(desc ? "降序排列" : "升序排列")}`;
     return /* @__PURE__ */ React.createElement(
       "th",
       {
@@ -816,9 +1000,9 @@ function Table({ fields: fields2, sort, setSort, children, t }) {
         role: "columnheader",
         className: `oc-cell-${field}`,
         scope: "col",
-        "aria-sort": active ? sort.desc ? "descending" : "ascending" : void 0
+        "aria-sort": active2 ? sort.desc ? "descending" : "ascending" : void 0
       },
-      field === "image" || field === "url" ? t(labels[field]) : /* @__PURE__ */ React.createElement("button", { type: "button", title: label, "aria-label": label, onClick: () => setSort({ by: field, desc }) }, t(labels[field]), /* @__PURE__ */ React.createElement(Icon, { name: active && sort.desc ? "down" : "up", size: 12 }))
+      field === "image" || field === "url" ? t(labels2[field]) : /* @__PURE__ */ React.createElement("button", { type: "button", title: label2, "aria-label": label2, onClick: () => setSort({ by: field, desc }) }, t(labels2[field]), /* @__PURE__ */ React.createElement(Icon, { name: active2 && sort.desc ? "down" : "up", size: 12 }))
     );
   }), /* @__PURE__ */ React.createElement("th", { role: "columnheader", className: "oc-cell-actions", scope: "col" }, t("操作")))), /* @__PURE__ */ React.createElement("tbody", { role: "rowgroup" }, children)));
 }
@@ -832,7 +1016,7 @@ function Timeline({ items, renderEntry, t }) {
 }
 function Records({ widget, widgets, records, filter, filterKey, selected, jump, head, ...actions }) {
   const { t, open, readOnly } = actions;
-  const kind = kindOf(widget), fields2 = fieldsOf(widget);
+  const kind = kindOf(widget), fields3 = fieldsOf(widget);
   const timeline = kind === "timeline", table = kind === "table";
   const limit = widget.component?.limit || builtInLimits[kind];
   const [page, setPage] = React.useState(0);
@@ -840,15 +1024,15 @@ function Records({ widget, widgets, records, filter, filterKey, selected, jump, 
   const [facet, setFacet] = React.useState("");
   const activeRef = React.useRef(null), handled = React.useRef(null), previous = React.useRef(null);
   const start = React.useRef(null), turning = React.useRef(false);
-  const category = timeline && fields2.includes("date") ? yearOf : table && fields2.includes("channel") ? channelOf : null;
+  const category = timeline && fields3.includes("date") ? yearOf : table && fields3.includes("channel") ? channelOf : null;
   const options = React.useMemo(() => {
     const values = category ? [...new Set(records.map(category).filter(Boolean))].sort() : [];
     return timeline ? values.reverse() : values;
   }, [records, category, timeline]);
-  const active = options.includes(facet) ? facet : "";
+  const active2 = options.includes(facet) ? facet : "";
   const rows = React.useMemo(
-    () => sortedRecords(active ? records.filter((item) => category(item) === active) : records, sort, timeline),
-    [records, category, active, sort, timeline]
+    () => sortedRecords(active2 ? records.filter((item) => category(item) === active2) : records, sort, timeline),
+    [records, category, active2, sort, timeline]
   );
   const pages = Math.ceil(rows.length / limit);
   const current = Math.max(0, Math.min(page, pages - 1));
@@ -858,15 +1042,15 @@ function Records({ widget, widgets, records, filter, filterKey, selected, jump, 
     setPage(next);
   };
   const selectedPage = selected ? Math.floor(rows.findIndex((row) => row.id === selected) / limit) : -1;
-  const canLocate = selectedPage >= 0 || !!(active && selected && records.some((item) => item.id === selected));
+  const canLocate = selectedPage >= 0 || !!(active2 && selected && records.some((item) => item.id === selected));
   React.useLayoutEffect(() => {
     const target = jump && jump.widget === widget.id && handled.current !== jump && selected === jump.id;
-    if (target && selectedPage < 0 && active && canLocate) {
+    if (target && selectedPage < 0 && active2 && canLocate) {
       setFacet("");
       return;
     }
-    if (facet && !active) setFacet("");
-    const view = { page, pages, selected, selectedPage, limit, filter, filterKey, facet: active, sort };
+    if (facet && !active2) setFacet("");
+    const view = { page, pages, selected, selectedPage, limit, filter, filterKey, facet: active2, sort };
     const next = recordPage(view, previous.current, { manual: turning.current, jump: target });
     previous.current = { ...view, page: next };
     if (next !== page) {
@@ -878,13 +1062,13 @@ function Records({ widget, widgets, records, filter, filterKey, selected, jump, 
     turning.current = false;
     destination?.focus({ preventScroll: true });
     destination?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [page, pages, selected, selectedPage, limit, filter, filterKey, facet, active, sort, jump, widget.id, canLocate]);
-  const context = { ...actions, fields: fields2, kind, custom: !!widget.component, links: linkedWidgets(widget, widgets) };
+  }, [page, pages, selected, selectedPage, limit, filter, filterKey, facet, active2, sort, jump, widget.id, canLocate]);
+  const context = { ...actions, fields: fields3, kind, custom: !!widget.component, links: linkedWidgets(widget, widgets) };
   const items = rows.slice(first, first + limit);
   const renderEntry = (item) => /* @__PURE__ */ React.createElement(Entry, { key: item.id, item, context, selected: item.id === selected, activeRef });
   const facetLabel = t(timeline ? "全部年份" : "全部渠道");
   const orderLabel = t(sort.desc ? "最新在前" : "最早在前");
-  const tools = /* @__PURE__ */ React.createElement(React.Fragment, null, canLocate && selectedPage !== current && /* @__PURE__ */ React.createElement(
+  const tools2 = /* @__PURE__ */ React.createElement(React.Fragment, null, canLocate && selectedPage !== current && /* @__PURE__ */ React.createElement(
     SmallButton,
     {
       icon: "check",
@@ -893,12 +1077,12 @@ function Records({ widget, widgets, records, filter, filterKey, selected, jump, 
       onClick: () => actions.jumpTo(selected, widget.id)
     },
     t("定位选中项")
-  ), (options.length > 1 || active) && /* @__PURE__ */ React.createElement(
+  ), (options.length > 1 || active2) && /* @__PURE__ */ React.createElement(
     "select",
     {
       "aria-label": facetLabel,
       className: "oc-facet",
-      value: active,
+      value: active2,
       onChange: (event) => setFacet(event.target.value)
     },
     /* @__PURE__ */ React.createElement("option", { value: "" }, facetLabel),
@@ -913,7 +1097,7 @@ function Records({ widget, widgets, records, filter, filterKey, selected, jump, 
     },
     orderLabel
   ), !timeline && !readOnly && /* @__PURE__ */ React.createElement(SmallButton, { label: t("添加资料"), icon: "plus", onClick: () => open("record", null) }));
-  return /* @__PURE__ */ React.createElement("div", { ref: start, className: "oc-records" }, head(tools, rows.length), !items.length ? /* @__PURE__ */ React.createElement(Empty, { ...actions, kind, filtered: !!(filter || filterKey || active), flag: !filter && !active && filterKey, canClear: !!active, clear: () => setFacet("") }) : table ? /* @__PURE__ */ React.createElement(Table, { fields: fields2, sort, setSort, t }, items.map(renderEntry)) : timeline && fields2.includes("date") ? /* @__PURE__ */ React.createElement(Timeline, { ...{ items, renderEntry, t } }) : /* @__PURE__ */ React.createElement("div", { className: `oc-${kind}` }, items.map(renderEntry)), pages > 1 && /* @__PURE__ */ React.createElement("div", { className: "oc-pages" }, /* @__PURE__ */ React.createElement(SmallButton, { label: t("上一页"), icon: "back", disabled: !current, onClick: () => goToPage(current - 1) }), /* @__PURE__ */ React.createElement("span", { "aria-live": "polite", "aria-atomic": "true" }, current + 1, " / ", pages), /* @__PURE__ */ React.createElement(SmallButton, { label: t("下一页"), icon: "arrow", disabled: current + 1 >= pages, onClick: () => goToPage(current + 1) })));
+  return /* @__PURE__ */ React.createElement("div", { ref: start, className: "oc-records" }, head(tools2, rows.length), !items.length ? /* @__PURE__ */ React.createElement(Empty, { ...actions, kind, filtered: !!(filter || filterKey || active2), flag: !filter && !active2 && filterKey, canClear: !!active2, clear: () => setFacet("") }) : table ? /* @__PURE__ */ React.createElement(Table, { fields: fields3, sort, setSort, t }, items.map(renderEntry)) : timeline && fields3.includes("date") ? /* @__PURE__ */ React.createElement(Timeline, { ...{ items, renderEntry, t } }) : /* @__PURE__ */ React.createElement("div", { className: `oc-${kind}` }, items.map(renderEntry)), pages > 1 && /* @__PURE__ */ React.createElement("div", { className: "oc-pages" }, /* @__PURE__ */ React.createElement(SmallButton, { label: t("上一页"), icon: "back", disabled: !current, onClick: () => goToPage(current - 1) }), /* @__PURE__ */ React.createElement("span", { "aria-live": "polite", "aria-atomic": "true" }, current + 1, " / ", pages), /* @__PURE__ */ React.createElement(SmallButton, { label: t("下一页"), icon: "arrow", disabled: current + 1 >= pages, onClick: () => goToPage(current + 1) })));
 }
 function channelOf(item) {
   return item.channel;
@@ -921,7 +1105,7 @@ function channelOf(item) {
 function Notes({ widget, revision, editing, readOnly, head, update, draft, setDraft, busy, t }) {
   const content = widget.content || "";
   const allowed = !readOnly && !widget.locked;
-  const composing = allowed && (editing || draft);
+  const composing2 = allowed && (editing || draft);
   const value = draft?.value ?? content;
   const changed = value !== content;
   const conflict = draft && draft.base !== content && changed;
@@ -931,7 +1115,7 @@ function Notes({ widget, revision, editing, readOnly, head, update, draft, setDr
     if (await update({ content: value }, t("保存笔记"), draft.revision)) setDraft(null);
   };
   const editLabel = t(content ? "编辑笔记" : "写笔记");
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, head(!composing && allowed && /* @__PURE__ */ React.createElement(SmallButton, { icon: "edit", label: editLabel, onClick: begin })), /* @__PURE__ */ React.createElement("div", { className: "oc-notes" }, composing ? /* @__PURE__ */ React.createElement(React.Fragment, null, conflict && /* @__PURE__ */ React.createElement("div", { className: "oc-conflict", role: "alert" }, t("其他窗口更新了笔记。请对照新版修改草稿。"), /* @__PURE__ */ React.createElement("details", { open: true }, /* @__PURE__ */ React.createElement("summary", null, t("最新版本")), /* @__PURE__ */ React.createElement("div", null, content || t("空白笔记"))), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => setDraft(null) }, t("使用新版")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: begin }, t("继续编辑草稿"))), /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, head(!composing2 && allowed && /* @__PURE__ */ React.createElement(SmallButton, { icon: "edit", label: editLabel, onClick: begin })), /* @__PURE__ */ React.createElement("div", { className: "oc-notes" }, composing2 ? /* @__PURE__ */ React.createElement(React.Fragment, null, conflict && /* @__PURE__ */ React.createElement("div", { className: "oc-conflict", role: "alert" }, t("其他窗口更新了笔记。请对照新版修改草稿。"), /* @__PURE__ */ React.createElement("details", { open: true }, /* @__PURE__ */ React.createElement("summary", null, t("最新版本")), /* @__PURE__ */ React.createElement("div", null, content || t("空白笔记"))), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => setDraft(null) }, t("使用新版")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: begin }, t("继续编辑草稿"))), /* @__PURE__ */ React.createElement(
     "textarea",
     {
       className: "ob-field",
@@ -966,7 +1150,7 @@ function Widget({ widget, widgets, index, revision, editing, busy, update, remov
   const unsaved = name2 && name2.value !== name2.base ? "请先保存或取消重命名" : dirty ? "先保存或取消笔记修改" : null;
   const lockLabel = t(locked ? "解锁组件" : unsaved || "锁定组件");
   const removeLabel = t(unsaved || (blocked ? "请先解锁后面的组件" : "移除组件"));
-  const head = (tools, count) => /* @__PURE__ */ React.createElement("div", { className: "oc-head", tabIndex: -1 }, /* @__PURE__ */ React.createElement("div", { className: "oc-name" }, /* @__PURE__ */ React.createElement(Icon, { name: icons[kind], size: 16 }), /* @__PURE__ */ React.createElement("h3", { title }, title), count != null && /* @__PURE__ */ React.createElement("span", { className: "oc-count" }, count), locked && !editing && /* @__PURE__ */ React.createElement("span", { className: "oc-locked", title: t("已锁定") }, /* @__PURE__ */ React.createElement(Icon, { name: "lock", size: 13 }))), tools && /* @__PURE__ */ React.createElement("div", { className: "oc-head-tools" }, tools));
+  const head = (tools2, count) => /* @__PURE__ */ React.createElement("div", { className: "oc-head", tabIndex: -1 }, /* @__PURE__ */ React.createElement("div", { className: "oc-name" }, /* @__PURE__ */ React.createElement(Icon, { name: icons[kind], size: 16 }), /* @__PURE__ */ React.createElement("h3", { title }, title), count != null && /* @__PURE__ */ React.createElement("span", { className: "oc-count" }, count), locked && !editing && /* @__PURE__ */ React.createElement("span", { className: "oc-locked", title: t("已锁定") }, /* @__PURE__ */ React.createElement(Icon, { name: "lock", size: 13 }))), tools2 && /* @__PURE__ */ React.createElement("div", { className: "oc-head-tools" }, tools2));
   React.useEffect(() => {
     setConfirm(false);
   }, [editing, revision]);
@@ -1100,9 +1284,9 @@ function Board({ project, editing, readOnly, t, act, open, selected, onSelect, f
   const { columns, widgets } = snapshot.layout;
   const stale = project.revision !== snapshot.revision;
   const records = snapshot.records;
-  const jumpTo = (id, widget) => {
-    onSelect(id);
-    setJump({ id, widget });
+  const jumpTo = (id4, widget) => {
+    onSelect(id4);
+    setJump({ id: id4, widget });
   };
   const end = () => {
     setMoving(null);
@@ -1250,7 +1434,7 @@ function Moon({ phase = 3 }) {
   return /* @__PURE__ */ React.createElement("svg", { className: "ob-moon", "aria-hidden": "true", viewBox: "0 0 100 100", fill: "currentColor" }, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("clipPath", { id: cut }, /* @__PURE__ */ React.createElement("path", { d: ["M50 6 A44 44 0 1 1 50 94 A31 44 0 0 0 50 6Z", "M50 6 A44 44 0 1 1 50 94Z", "M50 6 A44 44 0 1 1 50 94 A25 44 0 0 1 50 6Z", "M50 6 A44 44 0 1 1 50 94 A44 44 0 1 1 50 6Z"][phase] }))), /* @__PURE__ */ React.createElement("circle", { cx: "50", cy: "50", r: "44", fillOpacity: ".09", stroke: "currentColor", strokeOpacity: ".38" }), /* @__PURE__ */ React.createElement("g", { clipPath: `url(#${cut})` }, /* @__PURE__ */ React.createElement("circle", { cx: "50", cy: "50", r: "44" }), /* @__PURE__ */ React.createElement("g", { fill: "var(--ob-bg)", opacity: ".29" }, /* @__PURE__ */ React.createElement("path", { d: "M13 35q3-10 15-8 6-17 20-10 7 8 1 13 5 5 0 10l-4 6-11-4-4 7-5 2-3-5-6-2Z" }), /* @__PURE__ */ React.createElement("path", { d: "M58 21q10-1 11 10l9 5 3 10-9 6-7-4-5 1-1-6 4-7-6-9Z" }), /* @__PURE__ */ React.createElement("circle", { cx: "51", cy: "56", r: "6" }), /* @__PURE__ */ React.createElement("circle", { cx: "76", cy: "62", r: "8" }), /* @__PURE__ */ React.createElement("circle", { cx: "38", cy: "79", r: "4" })), /* @__PURE__ */ React.createElement("g", { fill: "none", stroke: "var(--ob-bg)", strokeWidth: ".9", opacity: ".28" }, /* @__PURE__ */ React.createElement("path", { d: "M39 78 24 58m16 19 9-10m-9 10 12 10M19 75l22 3 32 1" }), [[35, 29, 7], [62, 56, 3], [73, 75, 5], [42, 68, 2], [18, 51, 3], [82, 33, 3]].map(([x, y, r]) => /* @__PURE__ */ React.createElement("circle", { key: x, cx: x, cy: y, r })))));
 }
 function ExampleCover() {
-  return /* @__PURE__ */ React.createElement("span", { className: "ob-phase-strip", "aria-hidden": "true" }, phases.map(([label], i) => /* @__PURE__ */ React.createElement(Moon, { key: label, phase: i })));
+  return /* @__PURE__ */ React.createElement("span", { className: "ob-phase-strip", "aria-hidden": "true" }, phases.map(([label2], i) => /* @__PURE__ */ React.createElement(Moon, { key: label2, phase: i })));
 }
 function Sketch({ phase, t }) {
   return /* @__PURE__ */ React.createElement("div", { className: "ob-sketch", role: "img", "aria-label": t(phases[phase][0]) }, /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 420 150", preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true", fill: "none", stroke: "currentColor" }, /* @__PURE__ */ React.createElement("ellipse", { cx: "200", cy: "80", rx: "165", ry: "51", transform: "rotate(-14 200 80)", opacity: ".18", strokeDasharray: "3 5" }), [[88, 41], [117, 86], [145, 42], [287, 68], [338, 98], [379, 57], [35, 102]].map(([x, y], i) => /* @__PURE__ */ React.createElement("path", { key: i, d: "M-3 0h6M0-3v6", transform: `translate(${x},${y}) scale(${i % 3 === 0 ? 1.1 : 0.55})`, opacity: ".6" })), /* @__PURE__ */ React.createElement("path", { d: "M0 111 25 105 66 128 95 117 127 130 178 140 218 142 273 112 301 107 320 91 359 106 381 110 420 94V150H0Z", fill: "currentColor", opacity: ".11" }), /* @__PURE__ */ React.createElement("path", { d: "M0 135 53 119 78 124 109 121 130 137 164 132 185 139 237 131 278 143 313 120 350 117 395 90 420 101V150H0Z", fill: "currentColor", opacity: ".19" })), /* @__PURE__ */ React.createElement(Moon, { phase }), /* @__PURE__ */ React.createElement("span", null, t(phases[phase][2])));
@@ -1279,28 +1463,33 @@ function Example({ t, back, open, selected, onSelect }) {
 
 // ui/view-state.js
 function projectList(projects, { query = "", filter = "all", group = "" } = {}) {
-  const active = projects.filter((p) => !p.archived);
+  const active2 = projects.filter((p) => !p.archived);
   const archive = projects.filter((p) => p.archived);
-  const source = filter === "archived" ? archive : active;
+  const source = filter === "archived" ? archive : active2;
   const groups2 = [...new Set(source.map((p) => p.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const selectedGroup = groups2.includes(group) ? group : "";
-  const needle = query.trim().toLowerCase();
-  const shown = source.filter((p) => (filter !== "unread" || p.unread) && (filter !== "pinned" || p.pinned) && (!selectedGroup || selectedGroup === p.group) && (!needle || [p.title, p.code, p.group, p.goal, p.latest].join(" ").toLowerCase().includes(needle)));
-  const empty2 = shown.length ? "" : needle || selectedGroup ? "search" : filter === "archived" ? "archive" : !active.length ? "start" : filter;
+  const needle = query.trim().toLowerCase(), words = needle.split(/\s+/);
+  const matches = (p) => {
+    const text = [p.title, p.code, p.group, p.goal, p.latest].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+  const shown = source.filter((p) => (filter !== "unread" || p.unread) && (filter !== "pinned" || p.pinned) && (!selectedGroup || selectedGroup === p.group) && (!needle || matches(p)));
+  const empty2 = shown.length ? "" : needle || selectedGroup ? "search" : filter === "archived" ? "archive" : !active2.length ? "start" : filter;
   return {
     shown,
     groups: groups2,
     selectedGroup,
     empty: empty2,
-    activeCount: active.length,
+    activeCount: active2.length,
     archiveCount: archive.length,
-    unreadCount: active.filter((p) => p.unread).length,
-    pinnedCount: active.filter((p) => p.pinned).length
+    archiveMatches: needle && !shown.length && filter !== "archived" ? archive.filter(matches).length : 0,
+    unreadCount: active2.filter((p) => p.unread).length,
+    pinnedCount: active2.filter((p) => p.pinned).length
   };
 }
 function briefStatus(item) {
   if (item.archived) return "已归档";
-  if (item.status === "running") return "收集中";
+  if (item.status === "running") return item.task && item.task !== "search" ? "任务进行中" : "收集中";
   if (item.status === "failed") return "未完成";
   if (item.scheduled) return "自动跟进";
   if (item.status === "completed") return "已完成";
@@ -1308,11 +1497,11 @@ function briefStatus(item) {
   return item.origin === "home" && !item.count ? "待开始" : "手动";
 }
 var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-var editable = ["title", "text", "author", "url", "channel", "date", "image"];
-var settings = ["title", "group", "goal", "instructions", "limits", "allowed"];
+var editable = ["title", "text", "author", "url", "channel", "date", "image", "type", "values", "tags", "data", "file", "table"];
+var settings = ["title", "group", "goal", "instructions", "limits", "allowed", "allowAgentComponents"];
 function changesBetween(base, latest, payload) {
   if (payload.action === "settings") return settings.filter((key) => !same(base[key], latest[key]));
-  if (payload.action === "record" && payload.item.id) {
+  if (["record", "materials.save"].includes(payload.action) && payload.item.id) {
     const before = base.records.find((x) => x.id === payload.item.id), after = latest.records.find((x) => x.id === payload.item.id);
     return editable.filter((key) => !same(before?.[key], after?.[key]));
   }
@@ -1320,8 +1509,9 @@ function changesBetween(base, latest, payload) {
 }
 function canMerge(base, latest, payload) {
   if (!base || !latest || latest.id !== base.id || latest.archived) return false;
-  if (payload.action === "record" && payload.item.id && (!base.records.some((x) => x.id === payload.item.id) || !latest.records.some((x) => x.id === payload.item.id))) return false;
-  if (payload.action === "record" || payload.action === "settings") return !changesBetween(base, latest, payload).length;
+  const edit = ["record", "materials.save"].includes(payload.action);
+  if (edit && payload.item.id && (!base.records.some((x) => x.id === payload.item.id) || !latest.records.some((x) => x.id === payload.item.id))) return false;
+  if (edit || payload.action === "settings") return !changesBetween(base, latest, payload).length;
   if (payload.action === "read" || payload.action === "star") {
     const prev = base.records.find((r) => r.id === payload.record), now = latest.records.find((r) => r.id === payload.record);
     if (!prev || !now) return false;
@@ -1335,7 +1525,7 @@ function draftKey(sessionId, project) {
 function loadDrafts(storage2, key) {
   try {
     const data = JSON.parse(storage2?.getItem(key) || "{}");
-    return Object.fromEntries(Object.entries(data).filter(([id, d]) => /^[a-f0-9]{32}$/.test(id) && d && typeof d.base === "string" && d.base.length <= 2e4 && typeof d.value === "string" && d.value.length <= 2e4 && Number.isSafeInteger(d.revision) && d.revision >= 1));
+    return Object.fromEntries(Object.entries(data).filter(([id4, d]) => /^[a-f0-9]{32}$/.test(id4) && d && typeof d.base === "string" && d.base.length <= 2e4 && typeof d.value === "string" && d.value.length <= 2e4 && Number.isSafeInteger(d.revision) && d.revision >= 1));
   } catch {
     return {};
   }
@@ -1349,54 +1539,132 @@ function storeDrafts(storage2, key, drafts) {
     return false;
   }
 }
+var keyOf = (key) => `${key}.board`;
+var id2 = (value) => typeof value === "string" && /^[\w-]{1,128}$/.test(value);
+function camera(value) {
+  if (!value || !id2(value.board) || ![value.x, value.y, value.zoom].every(Number.isFinite) || value.zoom <= 0 || value.zoom > 20) return;
+  const { board, x, y, zoom } = value;
+  return { board, x, y, zoom, selected: Array.isArray(value.selected) ? value.selected.filter(id2).slice(0, 32) : [] };
+}
+function cameraKey(independent) {
+  return independent ? "sideCanvas" : "canvas";
+}
+function taskTarget(sessionId, initial, sessions) {
+  return sessionId ?? initial?.sid ?? sessions[0] ?? "";
+}
+var ordinarySession = (project, sid) => sid && project?.routine?.sessionId === sid ? null : sid;
+function taskAccess(sid, status) {
+  const mode = !sid ? "off" : status?.sid === sid ? status.mode : "loading";
+  return { mode, continuous: mode === "on", ready: mode === "on" || mode === "off" };
+}
+function taskAttempt(attempts, project, task, sid, body, id4 = () => crypto.randomUUID()) {
+  const key = JSON.stringify([project, sid, task, body.trim().replace(/\r\n?/g, "\n")]);
+  const track = task !== "on" && task !== "off";
+  const retry = track && attempts.has(key);
+  const requestId = retry ? attempts.get(key) : id4();
+  if (track) attempts.set(key, requestId);
+  return { requestId, retry, clear() {
+    attempts.delete(key);
+  } };
+}
+function taskSession(run, sessions, latest) {
+  const wanted = run?.sessionId ?? latest;
+  return sessions.includes(wanted) ? wanted : null;
+}
+function taskSessions(sessions = [], runs = [], created) {
+  const known = new Set(sessions);
+  const recent = runs.map((run) => run.sessionId).filter((id4) => known.has(id4));
+  const pending = created && !recent.includes(created) ? [created] : [];
+  return [.../* @__PURE__ */ new Set([...pending, ...recent, ...sessions])];
+}
+function taskBlock(task, body, allowed) {
+  if (!task) return "先选择一项任务";
+  if (task === "component" && !allowed) return "请先在工程设置中允许创建组件";
+  if (!body.trim()) return "请填写本次任务要求";
+  if (body.includes("[ob-ref:")) return "引用只能随普通消息发送，本次没有提交工程任务。";
+  return "";
+}
+function boardSettings(view) {
+  const { mode, sideLayout: sideLayout2, tab, focus } = view;
+  const state = { tab: tab === "materials" ? "materials" : "board" };
+  if (["canvas", "focus", "read"].includes(mode)) state.mode = mode;
+  if (typeof sideLayout2 === "boolean") state.sideLayout = sideLayout2;
+  if (id2(focus)) state.focus = focus;
+  for (const name2 of ["canvas", "sideCanvas"]) {
+    const canvas = view[name2], saved = camera(canvas);
+    if (!saved) continue;
+    state[name2] = { ...saved, sheets: [] };
+    for (const key of ["snap", "grid", "minimap"]) if (typeof canvas[key] === "boolean") state[name2][key] = canvas[key];
+    if (Array.isArray(canvas.sheets)) state[name2].sheets = canvas.sheets.slice(0, 32).map(camera).filter(Boolean);
+  }
+  return state;
+}
+function locators(refs) {
+  const allowed = ["widgetId", "project", "recordId", "nodeId", "version", "side", "field", "start", "end"];
+  return refs.filter((r) => id2(r?.project) && id2(r.recordId) && id2(r.widgetId) && Number.isSafeInteger(r.version)).map((r) => Object.fromEntries(allowed.filter((k) => ["boolean", "number", "string"].includes(typeof r[k])).map((k) => [k, r[k]])));
+}
+function rememberBoard(storage2, key, view, refs) {
+  try {
+    storage2?.setItem(keyOf(key), JSON.stringify({ ...boardSettings(view), refs: locators(refs) }));
+  } catch {
+  }
+}
+function recallBoard(storage2, key, project) {
+  try {
+    const state = JSON.parse(storage2?.getItem(keyOf(key)) || "{}");
+    return { ...boardSettings(state), refs: locators(state.refs ?? []).filter((r) => r.project === project) };
+  } catch {
+    return {};
+  }
+}
 
 // ui/home.jsx
 var samples = ["搜集勾股定理的几种拼图证明", "跟进最近的开源模型发布", "对比三款适合旅行的相机"];
-var kinds2 = { cards: "card", timeline: "clock", table: "table", notes: "note" };
+var kinds2 = { cards: "card", path: "scope", timeline: "clock", table: "table", notes: "note" };
 var shortTime = (x, full = false) => new Date(x).toLocaleString(void 0, { month: "short", day: "numeric", ...full ? { hour: "2-digit", minute: "2-digit" } : {} });
-function Sky() {
-  return /* @__PURE__ */ React.createElement("svg", { className: "ob-sky", viewBox: "0 0 316 110", "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: "1.25", strokeLinecap: "round", strokeLinejoin: "round" }, /* @__PURE__ */ React.createElement("g", { opacity: ".33" }, /* @__PURE__ */ React.createElement("path", { d: "M14 94Q100 21 222 43T317 80", strokeDasharray: "2 5" }), /* @__PURE__ */ React.createElement("ellipse", { cx: "189", cy: "63", rx: "121", ry: "30", transform: "rotate(-19 189 63)" }), /* @__PURE__ */ React.createElement("path", { d: "M52 24l34 23 26-29 21 8m95 19 33 20 24-30" })), /* @__PURE__ */ React.createElement("g", { fill: "currentColor", strokeWidth: ".4" }, [[52, 24, 2], [86, 47, 2], [112, 18, 1.6], [133, 26, 1.4], [228, 45, 1.7], [261, 65, 2], [285, 35, 1.6], [34, 73, 1.2], [279, 81, 1.4], [144, 9, 1], [100, 84, 1.5], [255, 11, 1.4], [300, 58, 1.3]].map(([cx, cy, r]) => /* @__PURE__ */ React.createElement("circle", { key: cx, ...{ cx, cy, r } }))), /* @__PURE__ */ React.createElement("g", { strokeWidth: "1.6" }, /* @__PURE__ */ React.createElement("path", { d: "M130 93h100M123 97h122M140 91V72h79v19" }), /* @__PURE__ */ React.createElement("path", { d: "M140 71a39.5 39.5 0 0 1 79 0z", fill: "var(--ob-tint)" }), /* @__PURE__ */ React.createElement("path", { d: "M180 32q-37 14-20 39m20-39q-22 15-10 39m9-39q24 9 26 39M137 71h85v5h-85z", fill: "var(--ob-bg)" }), /* @__PURE__ */ React.createElement("path", { d: "M184 36v25l45-31-9-15z", fill: "var(--ob-card)" }), /* @__PURE__ */ React.createElement("path", { d: "m206 24 9 15m-13-12 9 15m-23 4 5 8m23-38 11 17 6-4-11-17z", fill: "var(--ob-tint)" }), /* @__PURE__ */ React.createElement("path", { d: "M152 93v-8h13v8m14 0v-8h13v8m13 0V82h8v11" })), /* @__PURE__ */ React.createElement("path", { d: "M64 58q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9zm199-40q0 6 6 6-6 0-6 6 0-6-6-6 6 0 6-6z", fill: "currentColor" }));
-}
 function Thumbnail({ item, t }) {
   const visible = item.widgets.slice(0, item.columns === 1 ? 1 : 2);
   return /* @__PURE__ */ React.createElement("span", { className: "ob-thumb", "aria-hidden": "true" }, visible.map((type, i) => /* @__PURE__ */ React.createElement("span", { key: i, className: `ob-mini ob-mini-${type}` }, /* @__PURE__ */ React.createElement("span", { className: "ob-mini-head" }, /* @__PURE__ */ React.createElement(Icon, { name: kinds2[type], size: 12 }), /* @__PURE__ */ React.createElement("span", null, t(item.widgetTitles?.[i] || ""))), i === 0 && item.latest && type !== "notes" ? /* @__PURE__ */ React.createElement("span", { className: "ob-mini-title" }, item.latest) : /* @__PURE__ */ React.createElement("i", null), /* @__PURE__ */ React.createElement("i", null), /* @__PURE__ */ React.createElement("i", null))), !item.widgets.length && /* @__PURE__ */ React.createElement(Icon, { name: "grid", size: 21 }));
 }
-function Tile({ t, item, side, choose, visit, chat, active, change, run }) {
+function Tile({ t, item, side, choose, visit, chat, active: active2, change, run }) {
   const badge = briefStatus(item);
   const snippet = [item.summary, item.goal, item.latest].find((text) => text && text.trim() !== item.title.trim());
-  return /* @__PURE__ */ React.createElement("article", { className: "ob-tile" + (active ? " ob-current" : "") }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-visit", onClick: visit }, !side && /* @__PURE__ */ React.createElement(Thumbnail, { item, t }), /* @__PURE__ */ React.createElement("span", { className: "ob-tile-info" }, /* @__PURE__ */ React.createElement("span", { className: "ob-flex ob-nogap" }, /* @__PURE__ */ React.createElement("span", { className: "ob-tile-title ob-grow" }, item.title), item.unread > 0 && /* @__PURE__ */ React.createElement("span", { className: "ob-badge" }, item.unread, " ", t("未读"))), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, active && t("当前工程") + " · ", /* @__PURE__ */ React.createElement("code", null, item.code), " · ", shortTime(item.updated), " · ", item.count, " ", t("条资料"), item.group && ` · ${item.group}`), snippet && /* @__PURE__ */ React.createElement("span", { className: "ob-snippet" }, snippet))), !side && !item.archived && /* @__PURE__ */ React.createElement("button", { type: "button", title: t(item.pinned ? "取消置顶" : "置顶"), className: "ob-btn ob-pin" + (item.pinned ? " is-on" : ""), "aria-pressed": item.pinned, onClick: () => change(item, "pin") }, /* @__PURE__ */ React.createElement(Icon, { name: "pin", size: 14 })), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-tile-foot" }, item.archived ? /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => change(item, "archive") }, t("恢复工程")) : side ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: visit }, /* @__PURE__ */ React.createElement(Icon, { name: "eye" }), t("预览")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: choose }, t(active ? "打开面板" : "在本对话使用"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet ob-meta", title: t("运行与改版记录"), onClick: run }, /* @__PURE__ */ React.createElement("span", { className: "ob-dot" + (item.status === "running" || item.scheduled ? " ob-live" : "") }), t(badge), item.scheduled && item.scheduledAt ? " · " + shortTime(item.scheduledAt, true) : ""), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: chat }, /* @__PURE__ */ React.createElement(Icon, { name: "chat", size: 14 }), t("继续对话")))));
+  return /* @__PURE__ */ React.createElement("article", { className: "ob-tile" + (active2 ? " ob-current" : "") }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-visit", onClick: active2 ? choose : visit }, !side && /* @__PURE__ */ React.createElement(Thumbnail, { item, t }), /* @__PURE__ */ React.createElement("span", { className: "ob-tile-info" }, /* @__PURE__ */ React.createElement("span", { className: "ob-flex ob-nogap" }, /* @__PURE__ */ React.createElement("span", { className: "ob-tile-title ob-grow" }, item.title), item.unread > 0 && /* @__PURE__ */ React.createElement("span", { className: "ob-badge" }, item.unread, " ", t("未读"))), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, active2 && t("当前工程") + " · ", /* @__PURE__ */ React.createElement("code", null, item.code), " · ", shortTime(item.updated), " · ", item.count, " ", t("条资料"), item.group && ` · ${item.group}`), snippet && /* @__PURE__ */ React.createElement("span", { className: "ob-snippet" }, snippet))), !side && !item.archived && /* @__PURE__ */ React.createElement("button", { type: "button", title: t(item.pinned ? "取消置顶" : "置顶"), className: "ob-btn ob-pin" + (item.pinned ? " is-on" : ""), "aria-pressed": item.pinned, onClick: () => change(item, "pin") }, /* @__PURE__ */ React.createElement(Icon, { name: "pin", size: 14 })), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-tile-foot" }, item.archived ? /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => change(item, "archive") }, t("恢复工程")) : side ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: visit }, /* @__PURE__ */ React.createElement(Icon, { name: "eye" }), t("预览")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: choose }, t(active2 ? "打开面板" : "在本对话使用"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet ob-meta", title: t("运行与改版记录"), onClick: run }, /* @__PURE__ */ React.createElement("span", { className: "ob-dot" + (item.status === "running" || item.scheduled ? " ob-live" : "") }), t(badge), item.scheduled && item.scheduledAt ? " · " + shortTime(item.scheduledAt, true) : ""), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: chat }, /* @__PURE__ */ React.createElement(Icon, { name: "chat", size: 14 }), t("继续对话")))));
 }
-function Home({ t, side, binding, projects, library, launch, open, visit, choose, change, save, busy, legacy, draft, setDraft, example, homeView, setHomeView }) {
+function Home({ t, side, binding, projects, library, launch, open, visit, choose, change, save, busy, draft, setDraft, example, homeView, setHomeView }) {
   const { query, filter, group } = homeView;
   const update = (diff) => setHomeView((old) => ({ ...old, ...diff }));
   const input = React.useRef(), view = side ? "list" : library.preferences.view || "grid";
-  const { groups: groups2, shown, empty: empty2, activeCount, archiveCount, pinnedCount, unreadCount, selectedGroup } = projectList(projects, homeView);
+  const template = homeView.template || "blank";
+  const missing = !["blank", "default"].includes(template) && !library.templates.some((x) => x.id === template);
+  const { groups: groups2, shown, empty: empty2, activeCount, archiveCount, archiveMatches, pinnedCount, unreadCount, selectedGroup } = projectList(projects, homeView);
   const start = !activeCount && empty2 === "start";
-  const tabs2 = [["all", "全部", activeCount], ["pinned", "已置顶", pinnedCount], ["unread", "未读", unreadCount], ...side ? [] : [["archived", "已归档", archiveCount]]];
+  const tabs = [["all", "全部", activeCount], ["pinned", "已置顶", pinnedCount], ["unread", "未读", unreadCount], ...side ? [] : [["archived", "已归档", archiveCount]]];
   const emptyLabel = { search: "没有匹配的工程", archive: "没有已归档的工程", unread: "没有未读资料", pinned: "还没有置顶工程" };
-  const pickFilter = (id) => update({ filter: id, group: "", query: id === "archived" || filter === "archived" ? "" : query });
-  const submit = (e) => {
+  const pickFilter = (id4) => update({ filter: id4, group: "", query: id4 === "archived" || filter === "archived" ? "" : query });
+  const submit = (e, menu = false) => {
     e.preventDefault();
-    if (!busy && draft.trim()) launch(draft.trim());
+    if (!busy && !missing && draft.trim()) launch(draft.trim(), template, menu);
   };
-  return /* @__PURE__ */ React.createElement("div", { className: `ob-page ob-home${start ? " ob-first" : ""}` }, /* @__PURE__ */ React.createElement("header", { className: "ob-flex ob-top" }, /* @__PURE__ */ React.createElement("h1", { className: "ob-flex ob-grow" }, /* @__PURE__ */ React.createElement(Icon, { size: 21 }), t(side ? "选择工程" : "观测站")), !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: legacy }, /* @__PURE__ */ React.createElement(Icon, { name: "archive" }), t("旧专题")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => open("library") }, /* @__PURE__ */ React.createElement(Icon, { name: "stack" }), t("个人库")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", title: t("数据与备份"), onClick: () => open("backup") }, /* @__PURE__ */ React.createElement(Icon, { name: "backup" }))), !side ? /* @__PURE__ */ React.createElement("section", { className: "ob-start" }, /* @__PURE__ */ React.createElement("div", { className: "ob-hero" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", null, t(start ? "你想持续关注什么？" : "新建目标工程")), /* @__PURE__ */ React.createElement("p", null, t("目标会填入新对话，确认发送后才开始搜集。"))), /* @__PURE__ */ React.createElement(Sky, null)), /* @__PURE__ */ React.createElement("form", { className: "ob-compose", onSubmit: submit }, /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement("div", { className: `ob-page ob-home${start ? " ob-first" : ""}` }, /* @__PURE__ */ React.createElement("header", { className: "ob-flex ob-top" }, /* @__PURE__ */ React.createElement("h1", { className: "ob-flex ob-grow" }, /* @__PURE__ */ React.createElement(Icon, { size: 21 }), t(side ? "选择工程" : "观测站")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => open("library") }, /* @__PURE__ */ React.createElement(Icon, { name: "stack" }), t("个人库")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", title: t("数据与备份"), onClick: () => open("backup") }, /* @__PURE__ */ React.createElement(Icon, { name: "backup" }))), !side ? /* @__PURE__ */ React.createElement("section", { className: "ob-start" }, /* @__PURE__ */ React.createElement("div", { className: "ob-hero" }, /* @__PURE__ */ React.createElement("h2", null, t(start ? "你想持续关注什么？" : "新建目标工程")), /* @__PURE__ */ React.createElement("p", null, t("输入名称或目标，回车进入画板。需要 Agent 时，在 /ob 菜单选择任务。"))), /* @__PURE__ */ React.createElement("form", { className: "ob-compose", onSubmit: submit }, /* @__PURE__ */ React.createElement(
     "textarea",
     {
       "aria-label": t("工程目标"),
+      disabled: busy,
       value: draft,
       rows: 2,
       maxLength: 16e3,
       ref: input,
-      placeholder: t("输入目标或一段完整的提示词…"),
+      placeholder: t("输入工程名称或目标…"),
       onChange: (e) => setDraft(e.target.value),
       onKeyDown: (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit(e);
       }
     }
-  ), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: () => open("manual", draft) }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("手动创建")), /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta ob-hint" }, t("Shift + Enter 换行")), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "ob-btn ob-primary", disabled: busy || !draft.trim() }, t(busy ? "处理中…" : "新对话中继续"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow", size: 15 })))), start && !draft && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-examples" }, samples.map((sample, i) => /* @__PURE__ */ React.createElement("button", { key: sample, className: "ob-btn", onClick: () => {
-    setDraft(t(sample));
+  ), missing && /* @__PURE__ */ React.createElement("span", { role: "status" }, t("模板已移除，请重新选择。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("select", { disabled: busy, className: "ob-field ob-starter", "aria-label": t("面板模板"), value: template, onChange: (e) => update({ template: e.target.value }) }, missing && /* @__PURE__ */ React.createElement("option", { value: template, disabled: true }, t("已移除")), /* @__PURE__ */ React.createElement("option", { value: "blank" }, t("空白画布")), /* @__PURE__ */ React.createElement("option", { value: "default" }, t("默认面板 · 资料卡与时间线")), library.templates.map((x) => /* @__PURE__ */ React.createElement("option", { key: x.id, value: x.id }, x.title))), draft.length > 300 ? /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta" }, draft.length, " / 16000") : /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta ob-hint" }, t("Shift + Enter 换行")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: busy || missing || !draft.trim(), onClick: (e) => submit(e, true) }, /* @__PURE__ */ React.createElement(Icon, { name: "spark", size: 15 }), t("创建并打开 /ob 菜单")), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "ob-btn ob-primary", disabled: busy || missing || !draft.trim() }, t(busy ? "处理中…" : "创建并编辑"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow", size: 15 })))), start && !draft && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-examples" }, samples.map((sample2, i) => /* @__PURE__ */ React.createElement("button", { key: sample2, className: "ob-btn", onClick: () => {
+    setDraft(t(sample2));
     input.current.focus();
-  } }, /* @__PURE__ */ React.createElement(Icon, { name: ["book", "spark", "image"][i], size: 14 }), t(sample))))) : /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-switcher" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open("manual") }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("手动创建")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => launch("") }, /* @__PURE__ */ React.createElement(Icon, { name: "chat" }), t("在本对话新建"))), start ? /* @__PURE__ */ React.createElement("section", { className: "ob-onboard" }, !side ? /* @__PURE__ */ React.createElement("button", { className: "ob-tour", onClick: example }, /* @__PURE__ */ React.createElement(ExampleCover, null), /* @__PURE__ */ React.createElement("span", { className: "ob-tour-info" }, /* @__PURE__ */ React.createElement("span", null, t("示例面板")), /* @__PURE__ */ React.createElement("strong", null, t("月相观察手记")), /* @__PURE__ */ React.createElement("span", null, t("试试资料卡和时间线怎样联动"))), /* @__PURE__ */ React.createElement("span", { className: "ob-tour-go" }, t("查看示例"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))) : /* @__PURE__ */ React.createElement("div", { className: "ob-side-hint" }, /* @__PURE__ */ React.createElement(Icon, { name: "scope", size: 24 }), /* @__PURE__ */ React.createElement("strong", null, t("本对话还没有工程")), /* @__PURE__ */ React.createElement("p", null, t("手动创建后可直接编辑面板。也可以在输入框里补充目标，发送后让 Agent 搜集。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: example }, t("查看示例"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))), !!archiveCount && !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet ob-archive-link", onClick: () => pickFilter("archived") }, /* @__PURE__ */ React.createElement(Icon, { name: "archive", size: 14 }), t("查看已归档工程"), " · ", archiveCount)) : /* @__PURE__ */ React.createElement("section", { className: "ob-projects" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-tools" }, !side && /* @__PURE__ */ React.createElement("h3", { className: "ob-grow" }, t("我的工程"), " ", /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, shown.length)), /* @__PURE__ */ React.createElement("label", { className: "ob-flex ob-search" }, /* @__PURE__ */ React.createElement(Icon, { name: "search", size: 15 }), /* @__PURE__ */ React.createElement("input", { type: "search", placeholder: t("搜索工程或编号"), "aria-label": t("搜索工程或编号"), value: query, onChange: (e) => update({ query: e.target.value }) })), !!groups2.length && /* @__PURE__ */ React.createElement("select", { className: "ob-field", value: selectedGroup, "aria-label": t("分组"), onChange: (e) => update({ group: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("所有分组")), groups2.map((x) => /* @__PURE__ */ React.createElement("option", { key: x }, x))), !side && /* @__PURE__ */ React.createElement("div", { className: "ob-segments" }, ["grid", "list"].map((v) => /* @__PURE__ */ React.createElement(
+  } }, /* @__PURE__ */ React.createElement(Icon, { name: ["book", "spark", "image"][i], size: 14 }), t(sample2))))) : /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-switcher" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open("manual") }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("手动创建")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => open("menu") }, /* @__PURE__ */ React.createElement(Icon, { name: "chat" }), "/ob ", t("任务菜单"))), start ? /* @__PURE__ */ React.createElement("section", { className: "ob-onboard" }, !side ? /* @__PURE__ */ React.createElement("button", { className: "ob-tour", onClick: example }, /* @__PURE__ */ React.createElement(ExampleCover, null), /* @__PURE__ */ React.createElement("span", { className: "ob-tour-info" }, /* @__PURE__ */ React.createElement("span", null, t("示例面板")), /* @__PURE__ */ React.createElement("strong", null, t("月相观察手记")), /* @__PURE__ */ React.createElement("span", null, t("试试资料卡和时间线怎样联动"))), /* @__PURE__ */ React.createElement("span", { className: "ob-tour-go" }, t("查看示例"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))) : /* @__PURE__ */ React.createElement("div", { className: "ob-side-hint" }, /* @__PURE__ */ React.createElement(Icon, { name: "scope", size: 24 }), /* @__PURE__ */ React.createElement("strong", null, t("本对话还没有工程")), /* @__PURE__ */ React.createElement("p", null, t("先选择或创建工程。只有提交任务后才会调用 Agent。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: example }, t("查看示例"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))), !!archiveCount && !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet ob-archive-link", onClick: () => pickFilter("archived") }, /* @__PURE__ */ React.createElement(Icon, { name: "archive", size: 14 }), t("查看已归档工程"), " · ", archiveCount)) : /* @__PURE__ */ React.createElement("section", { className: "ob-projects" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-tools" }, !side && /* @__PURE__ */ React.createElement("h3", { className: "ob-grow" }, t("我的工程"), " ", /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, shown.length)), /* @__PURE__ */ React.createElement("label", { className: "ob-flex ob-search" }, /* @__PURE__ */ React.createElement(Icon, { name: "search", size: 15 }), /* @__PURE__ */ React.createElement("input", { type: "search", placeholder: t("搜索工程或编号"), "aria-label": t("搜索工程或编号"), value: query, onChange: (e) => update({ query: e.target.value }) })), !!groups2.length && /* @__PURE__ */ React.createElement("select", { className: "ob-field", value: selectedGroup, "aria-label": t("分组"), onChange: (e) => update({ group: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("所有分组")), groups2.map((x) => /* @__PURE__ */ React.createElement("option", { key: x }, x))), !side && /* @__PURE__ */ React.createElement("div", { className: "ob-segments" }, ["grid", "list"].map((v) => /* @__PURE__ */ React.createElement(
     "button",
     {
       key: v,
@@ -1408,7 +1676,7 @@ function Home({ t, side, binding, projects, library, launch, open, visit, choose
       })
     },
     /* @__PURE__ */ React.createElement(Icon, { name: v, size: 15 })
-  )))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-tabs" }, tabs2.map(([id, label, count]) => /* @__PURE__ */ React.createElement("button", { type: "button", key: id, className: "ob-btn ob-quiet", "aria-pressed": filter === id, onClick: () => pickFilter(id) }, t(label), count > 0 && (!side || id === "unread") && /* @__PURE__ */ React.createElement("span", { className: "ob-count" }, count))), !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet ob-tour-mini", onClick: example }, /* @__PURE__ */ React.createElement(Icon, { name: "eye", size: 14 }), t("示例面板"))), shown.length ? /* @__PURE__ */ React.createElement("div", { className: "ob-tiles ob-" + view }, shown.map((item) => /* @__PURE__ */ React.createElement(
+  )))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-tabs" }, tabs.map(([id4, label2, count]) => /* @__PURE__ */ React.createElement("button", { type: "button", key: id4, className: "ob-btn ob-quiet", "aria-pressed": filter === id4, onClick: () => pickFilter(id4) }, t(label2), count > 0 && (!side || id4 === "unread") && /* @__PURE__ */ React.createElement("span", { className: "ob-count" }, count))), !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet ob-tour-mini", onClick: example }, /* @__PURE__ */ React.createElement(Icon, { name: "eye", size: 14 }), t("示例面板"))), shown.length ? /* @__PURE__ */ React.createElement("div", { className: "ob-tiles ob-" + view }, shown.map((item) => /* @__PURE__ */ React.createElement(
     Tile,
     {
       key: item.id,
@@ -1417,55 +1685,7455 @@ function Home({ t, side, binding, projects, library, launch, open, visit, choose
       visit: () => visit(item.id, side ? "preview" : "panel"),
       chat: () => visit(item.id, "panel", "chat"),
       run: () => visit(item.id, "panel", "history"),
-      choose: () => choose(item.id)
+      choose: () => binding?.id === item.id ? visit(item.id, "panel") : choose(item.id)
     }
-  ))) : /* @__PURE__ */ React.createElement("div", { className: "ob-zero" }, /* @__PURE__ */ React.createElement(Icon, { name: { search: "search", pinned: "pin", archive: "archive", unread: "check" }[empty2], size: 23 }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, t(emptyLabel[empty2])), empty2 === "search" && /* @__PURE__ */ React.createElement("p", null, t("试试其他关键词或筛选条件。"))), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => update({ group: "", query: "", filter: "all" }) }, t(empty2 === "search" ? "清除筛选" : "查看全部")))));
+  ))) : /* @__PURE__ */ React.createElement("div", { className: "ob-zero" }, /* @__PURE__ */ React.createElement(Icon, { name: { search: "search", pinned: "pin", archive: "archive", unread: "check" }[empty2], size: 23 }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, t(emptyLabel[empty2])), empty2 === "search" && /* @__PURE__ */ React.createElement("p", null, t("试试其他关键词或筛选条件。"))), !side && archiveMatches > 0 && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => update({ group: "", filter: "archived" }) }, t("查看匹配的归档工程"), " · ", archiveMatches), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => update({ group: "", query: "", filter: "all" }) }, t(empty2 === "search" ? "清除筛选" : "查看全部")))));
+}
+
+// ui/references.js
+var referenceKey = (r) => JSON.stringify([r.project, r.widgetId, r.recordId, r.nodeId, r.field, r.start, r.end, r.version, !!r.side]);
+var positionKey = (r) => referenceKey({ ...r, version: void 0 });
+var labels3 = { title: "标题", text: "摘要", image: "图片", author: "作者", url: "原件", date: "日期", channel: "渠道", tags: "标签", data: "结构化数据", table: "表格", file: "本地文档" };
+function rowReferences(refs, row) {
+  const precise = refs.filter((x) => x.widgetId === row.widgetId && x.recordId === row.recordId && x.field && !x.nodeId);
+  return precise.length ? precise : [row];
+}
+function referenceInfo(project, ref, t) {
+  const r = project.records.find((x) => x.id === ref.recordId);
+  const issue = referenceProblem(project, [ref]);
+  if (issue) return { title: r?.title || t("已移除"), source: t(issue), invalid: true };
+  const widget = project.layout.widgets.find((x) => x.id === ref.widgetId);
+  const graph = ref.side ? widget?.side?.path ?? widget?.path : widget?.path;
+  const node2 = ref.nodeId ? graph?.nodes.findIndex((n) => n.id === ref.nodeId) : -1;
+  const field = project.fields?.find((x) => "values." + x.id === ref.field)?.name || t(labels3[ref.field] || "整条资料");
+  const source = [widget?.title || t("资料库"), ref.side && t("侧栏排版"), ref.nodeId && (node2 >= 0 ? `${t("节点")} ${node2 + 1}` : t("节点")), field, ref.start != null && t("文字片段")].filter(Boolean).join(" · ");
+  return { title: r.title, source, excerpt: ref.start != null ? r[ref.field].slice(ref.start, ref.end) : "" };
+}
+function referenceProblem(project, refs) {
+  if (!refs?.length || refs.length > 100) return "一次请选择 1 至 100 个引用";
+  const records = new Map(project.records.map((r) => [r.id, r]));
+  for (const ref of refs) {
+    const r = records.get(ref.recordId);
+    if (!r || ref.project && ref.project !== project.id || ref.version !== (r.version || 1)) return "部分引用版本已变化，请重新选择后再带入对话。";
+    if (ref.field != null) {
+      const field = project.fields?.find((x) => "values." + x.id === ref.field);
+      if (field ? !Object.hasOwn(r.values || {}, field.id) : !Object.hasOwn(labels3, ref.field) || !Object.hasOwn(r, ref.field)) return "引用已过期或资料已变化，请重新选择资料";
+    }
+    if ((ref.start != null || ref.end != null) && (!["text", "title"].includes(ref.field) || typeof r[ref.field] !== "string" || !Number.isInteger(ref.start) || !Number.isInteger(ref.end) || ref.start < 0 || ref.start >= ref.end || ref.end > r[ref.field].length)) return "引用已过期或资料已变化，请重新选择资料";
+    if (ref.widgetId !== "library") {
+      const w = project.layout.widgets.find((w2) => w2.id === ref.widgetId);
+      if (!w || w.recordIds && !w.recordIds.includes(r.id) || w.excluded?.includes(r.id)) return "引用已过期或资料已变化，请重新选择资料";
+      if (ref.nodeId) {
+        const graph = ref.side ? w.side?.path ?? w.path : w.path;
+        if (ref.side && !project.layout.sideIndependent || !["timeline", "path"].includes(w.component?.kind || w.type) || !(graph ? graph.nodes.some((n) => n.id === ref.nodeId && n.recordIds?.includes(r.id)) : ref.nodeId === `tl-${r.id}` && (w.type !== "path" || w.recordIds?.includes(r.id)))) return "引用已过期或资料已变化，请重新选择资料";
+      }
+    }
+  }
+  return "";
+}
+function reference(p, ref) {
+  const record = p.records.find((x) => x.id === ref.recordId);
+  if (!record || ref.project && ref.project !== p.id) return null;
+  return { ...ref, project: p.id, version: ref.version ?? record.version ?? 1, widgetId: ref.widgetId || "library" };
+}
+function selectReferences(p, previous, items, { append = false, toggle = false } = {}) {
+  const next = new Map(append ? previous.map((x) => [positionKey(x), x]) : []);
+  for (const item of items) {
+    const ref = reference(p, item);
+    if (!ref) continue;
+    const key = positionKey(ref);
+    if (toggle && next.has(key)) next.delete(key);
+    else if (!next.has(key)) next.set(key, ref);
+  }
+  return Array.from(next.values());
+}
+var recordIds = (refs) => Array.from(new Set(refs.map((x) => x.recordId)));
+
+// server/board-layout.js
+var boardLimit = 32;
+var boardsOf = (layout2) => layout2.boards ?? [{ id: "main", title: "画板 1" }];
+var dimensions = ["x", "y", "width", "height", "z"];
+var geometryKeys = [...dimensions, "contentScale", "hidden", "group", "board", "path"];
+function projectedPosition(layout2, widget, index) {
+  const columns = layout2.columns === 2 ? 2 : 1;
+  return {
+    x: widget.x ?? index % columns * 504,
+    y: widget.y ?? Math.floor(index / columns) * 444,
+    width: widget.width ?? (columns === 2 ? 480 : 840),
+    height: widget.height ?? 420,
+    z: widget.z ?? index
+  };
+}
+function position(layout2, w, index) {
+  return { ...projectedPosition(layout2, w, index), board: w.board ?? "main", group: w.group ?? "", hidden: !!w.hidden };
+}
+function sidebarPath(w, records) {
+  if (w.path) return structuredClone(w.path);
+  if (["path", "timeline"].includes(w.component?.kind || w.type) && !w.component?.design)
+    return projectPath(w, widgetRecords(w, records));
+}
+function snapshotSide(layout2, w, index, records = []) {
+  const side = { ...position(layout2, w, index), ...w.side };
+  if (!w.side && w.contentScale != null) side.contentScale = w.contentScale;
+  if (!side.path) {
+    const path = sidebarPath(w, records);
+    if (path) side.path = path;
+  }
+  return { ...w, side };
+}
+function preserveSidebar(project, next, pinned = (w) => w.locked) {
+  const before = project.layout;
+  if (!before.sideIndependent || !next.sideIndependent) return next;
+  const indices = new Map(before.widgets.map((w, i) => [w.id, i]));
+  const widgets = next.widgets.map((w, i) => {
+    const index = indices.get(w.id);
+    if (index === void 0) return snapshotSide(next, w, i, project.records);
+    const old = before.widgets[index];
+    if (pinned(old) || old.side && !w.side) return w;
+    const previous = position(before, old, index), current = position(next, w, i), patch = {};
+    for (const key of Object.keys(previous)) {
+      if (w.side?.[key] === void 0 && previous[key] !== current[key]) patch[key] = previous[key];
+    }
+    if (!w.side?.path && !old.side?.path && old.path !== w.path && JSON.stringify(old.path) !== JSON.stringify(w.path)) {
+      const path = sidebarPath(old, project.records ?? []);
+      if (path) patch.path = path;
+    }
+    return Object.keys(patch).length ? { ...w, side: { ...w.side, ...patch } } : w;
+  });
+  return { ...next, widgets };
+}
+function validId(id4) {
+  return typeof id4 === "string" && id4.length > 0 && id4.length <= 128 && id4.isWellFormed() && !/[\s\p{Cc}\p{Bidi_Control}]/u.test(id4) && !Object.hasOwn(Object.prototype, id4) && id4 !== "prototype";
+}
+function boardOptions(input) {
+  const options = {};
+  if (input.boards !== void 0) {
+    if (!Array.isArray(input.boards) || !input.boards.length || input.boards.length > boardLimit)
+      throw new Error("请保留 1 至 32 张画板");
+    const ids = /* @__PURE__ */ new Set();
+    options.boards = Array.from(input.boards, (b) => {
+      if (!validId(b?.id) || ids.has(b.id)) throw new Error("画板编号无效或重复");
+      ids.add(b.id);
+      if (typeof b.title !== "string" || !b.title.trim() || b.title.length > 64 || !b.title.isWellFormed() || /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(b.title)) throw new Error("请填写 64 字以内的画板名称");
+      return { id: b.id, title: b.title.trim() };
+    });
+    if (!ids.has("main")) throw new Error("请保留主画板");
+  }
+  if (input.sideIndependent !== void 0) {
+    if (typeof input.sideIndependent !== "boolean") throw new Error("请检查侧栏设置");
+    options.sideIndependent = input.sideIndependent;
+  }
+  return options;
+}
+function checkBoards(layout2) {
+  const ids = new Set(boardsOf(layout2).map((b) => b.id));
+  for (const w of layout2.widgets) {
+    if (!ids.has(w.board ?? "main") || !ids.has(w.side?.board ?? "main"))
+      throw new Error("请先将组件移到已有画板");
+  }
+}
+function setPosition(target, input) {
+  for (const key of dimensions) {
+    const value = input[key];
+    if (value === void 0) continue;
+    const size2 = key === "width" || key === "height";
+    if (!Number.isFinite(value) || (size2 ? value < 1 || value > 1e5 : Math.abs(value) > 1e6))
+      throw new Error("请检查组件的位置、尺寸和层级");
+    target[key] = value;
+  }
+  const scale = input.contentScale;
+  if (scale !== void 0) {
+    if (!Number.isFinite(scale) || scale < 0.25 || scale > 3) throw new Error("组件内容缩放范围为 25% 到 300%");
+    target.contentScale = scale;
+  }
+  if (input.hidden !== void 0) {
+    if (typeof input.hidden !== "boolean") throw new Error("请检查组件的显示设置");
+    target.hidden = input.hidden;
+  }
+  for (const key of ["group", "board"]) {
+    if (input[key] === void 0) continue;
+    if (key === "group" && (input.group === "" || input.group === null)) delete target.group;
+    else {
+      if (!validId(input[key])) throw new Error("请检查组件分组和画板编号");
+      target[key] = input[key];
+    }
+  }
+}
+
+// server/template-plan.js
+var widgetLimit = 32;
+var hasWriting = (w) => w.type === "notes" && !!(w.content || w.noteStyle?.references?.length);
+function unsupported(value, component = false) {
+  const keys2 = component ? ["schema", "schemaVersion"] : ["schema", "schemaVersion", "version"];
+  return keys2.some((key) => value && Object.hasOwn(value, key) && value[key] !== 1);
+}
+function templateProblem(template) {
+  if (typeof template?.id !== "string" || !template.id) return "模板不存在，请重新选择";
+  const { layout: layout2 } = template;
+  const versionError = "无法识别模板版本，请升级观测站";
+  if (unsupported(template) || unsupported(layout2)) return versionError;
+  const invalid = "模板布局无效，请重新保存模板";
+  if (![1, 2].includes(layout2?.columns) || !Array.isArray(layout2.widgets)) return invalid;
+  if (layout2.widgets.length > widgetLimit) return "模板超过 32 个组件上限";
+  try {
+    boardOptions(layout2);
+    for (const b of layout2.boards ?? []) if (unsupported(b)) return versionError;
+    for (const w of layout2.widgets) {
+      if (typeof w?.type !== "string" || !w.type || typeof w.title !== "string" || !w.title.trim()) return invalid;
+      if (unsupported(w.component, true) || [w, w.path, w.noteStyle, w.side, w.side?.path, w.component?.design].some((x) => unsupported(x)))
+        return versionError;
+      setPosition({}, w);
+      if (w.side !== void 0) {
+        if (!w.side || typeof w.side !== "object" || Array.isArray(w.side)) return invalid;
+        setPosition({}, w.side);
+      }
+    }
+    checkBoards(layout2);
+  } catch (error) {
+    return error.message;
+  }
+}
+function combine(current, incoming, keep, append) {
+  const options = {};
+  const remap = /* @__PURE__ */ new Map(), groups2 = /* @__PURE__ */ new Map();
+  const oldGroups = new Set(keep.flatMap((w) => [w.group, w.side?.group]).filter(Boolean));
+  const taken = /* @__PURE__ */ new Set([...oldGroups, ...incoming.widgets.flatMap((w) => [w.group, w.side?.group])]);
+  let serial = 1;
+  function available(prefix, used) {
+    while (used.has(prefix + serial)) serial++;
+    return prefix + serial++;
+  }
+  if (current.boards || incoming.boards) {
+    const used = new Set(keep.flatMap((w) => [w.board ?? "main", w.side?.board]));
+    const old = boardsOf(current).filter((b) => append || used.has(b.id));
+    const boards = new Map(old.map((b) => [b.id, b]));
+    const ids = /* @__PURE__ */ new Set([...boards.keys(), ...boardsOf(incoming).map((b) => b.id)]);
+    for (const b of boardsOf(incoming)) {
+      const existing = boards.get(b.id);
+      if (!existing) boards.set(b.id, b);
+      else if (b.id !== "main" && existing.title !== b.title) {
+        const id4 = available("board-", ids);
+        remap.set(b.id, id4);
+        boards.set(id4, { id: id4, title: b.title });
+      }
+    }
+    options.boards = [...boards.values()].sort((a, b) => Number(b.id === "main") - Number(a.id === "main"));
+  }
+  const side = append ? current.sideIndependent ?? incoming.sideIndependent : incoming.sideIndependent;
+  if (side !== void 0) options.sideIndependent = side;
+  function place(w) {
+    const out = { ...w };
+    if (remap.has(w.board)) out.board = remap.get(w.board);
+    if (oldGroups.has(w.group)) {
+      if (!groups2.has(w.group)) groups2.set(w.group, available("group-", taken));
+      out.group = groups2.get(w.group);
+    }
+    return out;
+  }
+  const widgets = incoming.widgets.map((w) => w.side ? { ...place(w), side: place(w.side) } : place(w));
+  return { options: boardOptions(options), widgets };
+}
+function planTemplate(current, template, mode) {
+  if (mode !== "append" && mode !== "replace") return { error: "请选择追加或替换" };
+  const error = templateProblem(template);
+  if (error) return { error };
+  const before = current.widgets;
+  const append = mode === "append";
+  const columns = append || before.some((w) => w.locked) ? current.columns : template.layout.columns;
+  const keep = before.filter((w) => append || w.locked || hasWriting(w));
+  const count = keep.length + template.layout.widgets.length;
+  if (count > widgetLimit) return { error: "应用后会超过 32 个组件上限", count };
+  let merged;
+  try {
+    merged = combine(current, template.layout, keep, append);
+  } catch (error2) {
+    return { error: error2.message };
+  }
+  const { options, widgets: incoming } = merged;
+  if (!incoming.length && count === before.length && columns === current.columns && JSON.stringify(options) === JSON.stringify(boardOptions(current))) {
+    return { error: append ? "空白模板没有可追加的组件" : "替换后面板没有变化" };
+  }
+  const slots = Array(count).fill(null);
+  const free = current.boards || before.some((w) => w.x !== void 0 || w.y !== void 0);
+  for (const [index, w] of before.entries()) {
+    if (!append && !w.locked) continue;
+    if (index >= count && free) continue;
+    if (index >= count) return { error: "模板组件太少，无法填满锁定组件前的位置。" };
+    slots[index] = w;
+  }
+  if (!append) {
+    let end = count;
+    for (let i = before.length - 1; i >= 0; i--) {
+      const w = before[i];
+      if (w.locked ? i < count : !hasWriting(w)) continue;
+      end = Math.min(i, end - 1);
+      while (slots[end]) end--;
+      slots[end] = w;
+    }
+  }
+  let next = 0;
+  return { columns, ...options, slots: slots.map((w) => w ? { widget: w, added: false } : { widget: incoming[next++], added: true }) };
+}
+
+// ui/board-math.js
+var GRID = 16;
+var MAX_COORD = 1e6;
+var MAX_SIZE = 1e5;
+var clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+var coord = (n) => clamp(n, -MAX_COORD, MAX_COORD);
+var size = (n) => clamp(n, 1, MAX_SIZE);
+var geometry = [...dimensions, "board", "group", "hidden"];
+var contentScaleOf = (widget, independent) => (independent ? widget.side?.contentScale : widget.contentScale) ?? 1;
+function boardsOf2(layout2, mainTitle) {
+  const boards = layout2.boards || [];
+  return boards.some((b) => b.id === "main") ? boards : [{ id: "main", title: mainTitle }, ...boards];
+}
+function projectFrames(layout2, independent = false) {
+  return layout2.widgets.map((widget, i) => {
+    const read2 = (key) => (independent ? widget.side?.[key] : void 0) ?? widget[key];
+    const position2 = projectedPosition(layout2, independent ? { ...widget, ...widget.side } : widget, i);
+    return {
+      widget,
+      id: widget.id,
+      locked: !!widget.locked,
+      contentScale: contentScaleOf(widget, independent),
+      ...position2,
+      board: read2("board") || "main",
+      group: read2("group") || "",
+      hidden: !!read2("hidden")
+    };
+  });
+}
+function readingFrames(layout2, independent = false) {
+  const order = new Map(boardsOf2(layout2).map(({ id: id4 }, index) => [id4, index]));
+  return projectFrames(layout2, independent).filter((f) => !f.hidden).sort((a, b) => order.get(a.board) - order.get(b.board) || a.y - b.y || a.x - b.x || a.z - b.z);
+}
+function sideLayout(project, enabled) {
+  const { layout: layout2, records } = project;
+  if (!enabled) return { ...layout2, sideIndependent: false };
+  const widgets = layout2.widgets.map((w, i) => w.locked ? w : snapshotSide(layout2, w, i, records));
+  return { ...layout2, sideIndependent: true, widgets };
+}
+function patchFrames(layout2, changes, independent = false) {
+  const byId = new Map(changes.map((change) => [change.id, change]));
+  return { ...layout2, widgets: layout2.widgets.map((widget) => {
+    const change = byId.get(widget.id);
+    if (!change || widget.locked) return widget;
+    const patch = Object.fromEntries(geometry.filter((k) => k in change).map((k) => [k, change[k]]));
+    if (change.contentScale != null && change.contentScale !== contentScaleOf(widget, independent)) patch.contentScale = change.contentScale;
+    return independent ? { ...widget, side: { ...widget.side, ...patch } } : { ...widget, ...patch };
+  }) };
+}
+function removeFrames(layout2, selected) {
+  const ids = new Set(selected);
+  const widgets = [];
+  for (const [index, widget] of layout2.widgets.entries()) {
+    if (ids.has(widget.id) && !widget.locked) continue;
+    if (widgets.length === index) {
+      widgets.push(widget);
+      continue;
+    }
+    const before = projectedPosition(layout2, widget, index);
+    const after = projectedPosition(layout2, widget, widgets.length);
+    const patch = Object.fromEntries(dimensions.filter((k) => before[k] !== after[k]).map((k) => [k, before[k]]));
+    widgets.push({ ...widget, ...patch });
+  }
+  return { ...layout2, widgets };
+}
+function bounds(frames) {
+  if (!frames.length) return null;
+  const x = Math.min(...frames.map((f) => f.x)), y = Math.min(...frames.map((f) => f.y));
+  return {
+    x,
+    y,
+    width: Math.max(...frames.map((f) => f.x + f.width)) - x,
+    height: Math.max(...frames.map((f) => f.y + f.height)) - y
+  };
+}
+function toBoard(point2, view) {
+  return { x: (point2.x - view.x) / view.zoom, y: (point2.y - view.y) / view.zoom };
+}
+function toScreen(box, view) {
+  return {
+    x: box.x * view.zoom + view.x,
+    y: box.y * view.zoom + view.y,
+    width: box.width * view.zoom,
+    height: box.height * view.zoom
+  };
+}
+function inView(box, view, viewport) {
+  const rect = toScreen(box, view);
+  return rect.x < viewport.width && rect.y < viewport.height && rect.x + rect.width > 0 && rect.y + rect.height > 0;
+}
+function revealCamera(view, box, viewport, margin = 24) {
+  if (!box || !viewport.width || !viewport.height) return {};
+  const screen = toScreen(box, view);
+  if (screen.width > viewport.width - margin * 2 || screen.height > viewport.height - margin * 2)
+    return fitView(box, viewport, margin, view.zoom);
+  const x = clamp(screen.x, margin, viewport.width - margin - screen.width);
+  const y = clamp(screen.y, margin, viewport.height - margin - screen.height);
+  return x === screen.x && y === screen.y ? {} : { x: view.x + (x - screen.x), y: view.y + (y - screen.y) };
+}
+function zoomAt(view, point2, target) {
+  const at = toBoard(point2, view);
+  const zoom = clamp(target, 1e-5, 4);
+  return { zoom, x: point2.x - at.x * zoom, y: point2.y - at.y * zoom };
+}
+function fitView(box, viewport, padding = 24, maxZoom = 1) {
+  if (!box) return { x: padding, y: padding, zoom: 1 };
+  const { width, height } = viewport;
+  const zoom = Math.min(
+    maxZoom,
+    Math.max(1, width - 2 * padding) / Math.max(1, box.width),
+    Math.max(1, height - 2 * padding) / Math.max(1, box.height)
+  );
+  return {
+    zoom,
+    x: (width - box.width * zoom) / 2 - box.x * zoom,
+    y: (height - box.height * zoom) / 2 - box.y * zoom
+  };
+}
+function miniMap(frames, view, viewport, mapSize2) {
+  const windowBox = { ...toBoard({ x: 0, y: 0 }, view), width: viewport.width / view.zoom, height: viewport.height / view.zoom };
+  const transform = fitView(bounds([...frames, windowBox]), mapSize2, 6, Infinity);
+  return { transform, windowBox: toScreen(windowBox, transform) };
+}
+function marquee(start, end) {
+  return {
+    x: Math.min(start.x, end.x),
+    y: Math.min(start.y, end.y),
+    width: Math.abs(end.x - start.x),
+    height: Math.abs(end.y - start.y)
+  };
+}
+function inMarquee(frames, rect) {
+  return frames.filter((f) => !f.hidden && f.x <= rect.x + rect.width && f.x + f.width >= rect.x && f.y <= rect.y + rect.height && f.y + f.height >= rect.y).map((f) => f.id);
+}
+function expandGroups(frames, ids) {
+  const picked = new Set(ids);
+  const groups2 = new Set(frames.filter((f) => picked.has(f.id) && f.group && !f.hidden).map((f) => f.group));
+  return frames.filter((f) => !f.hidden && (picked.has(f.id) || groups2.has(f.group))).map((f) => f.id);
+}
+function selectFrames(frames, selected, ids, toggle) {
+  const targets = expandGroups(frames, ids);
+  if (!toggle) return targets;
+  const next = new Set(selected);
+  for (const id4 of targets) {
+    if (next.has(id4)) next.delete(id4);
+    else next.add(id4);
+  }
+  return [...next];
+}
+function snapped(start, length, delta, targets, direction, { zoom = 1, grid, snap }) {
+  if (!delta) return { delta };
+  const offsets = direction ? [direction < 0 ? 0 : length] : [0, length / 2, length];
+  let distance2 = 6 / zoom, result;
+  if (snap) {
+    for (const offset2 of offsets) {
+      const moving = start + offset2 + delta;
+      for (const guide of targets) {
+        const gap = guide - moving;
+        if (Math.abs(gap) < distance2 || !result && Math.abs(gap) === distance2) {
+          distance2 = Math.abs(gap);
+          result = { delta: delta + gap, guide };
+        }
+      }
+    }
+  }
+  if (result) return result;
+  const edge = start + offsets[0];
+  return { delta: grid ? Math.round((edge + delta) / GRID) * GRID - edge : delta };
+}
+function transformAxis(frames, box, others, axis, dimension, delta, direction, options) {
+  const targets = others.flatMap((f) => [f[axis], f[axis] + f[dimension] / 2, f[axis] + f[dimension]]);
+  const aligned = snapped(box[axis], box[dimension], delta, targets, direction, options);
+  let offset2 = aligned.delta, scale = 1;
+  if (direction) {
+    const min = Math.max(...frames.map((f) => Math.min(1, (axis === "x" ? 112 : 64) / f[dimension])));
+    const max = Math.min(...frames.map((f) => MAX_SIZE / f[dimension]));
+    const requested = 1 + direction * offset2 / box[dimension];
+    scale = clamp(requested, min, max);
+    if (requested !== scale) offset2 = direction * box[dimension] * (scale - 1);
+  } else {
+    offset2 = clamp(offset2, -MAX_COORD - box[axis], MAX_COORD - Math.max(...frames.map((f) => f[axis])));
+  }
+  const origin = box[axis] + (direction === 1 ? 0 : offset2);
+  return {
+    guide: Math.abs(offset2 - aligned.delta) < 1e-6 ? aligned.guide : void 0,
+    apply: (f) => ({
+      [axis]: coord(origin + (f[axis] - box[axis]) * scale),
+      [dimension]: size(frames.length === 1 ? f[dimension] + direction * offset2 : f[dimension] * scale)
+    })
+  };
+}
+function transformFrames(frames, delta, { edge = "", others = [], ...options } = {}) {
+  const box = bounds(frames);
+  if (!box || frames.some((f) => f.locked)) return { frames, guides: {} };
+  const dx = edge.includes("w") ? -1 : edge.includes("e") ? 1 : 0;
+  const dy = edge.includes("n") ? -1 : edge.includes("s") ? 1 : 0;
+  const x = transformAxis(frames, box, others, "x", "width", edge && !dx ? 0 : delta.x, dx, options);
+  const y = transformAxis(frames, box, others, "y", "height", edge && !dy ? 0 : delta.y, dy, options);
+  return { frames: frames.map((f) => ({ ...f, ...x.apply(f), ...y.apply(f) })), guides: { x: x.guide, y: y.guide } };
+}
+function scaleFrames(frames, delta, edge) {
+  const box = bounds(frames);
+  if (!box || !/^[ns][we]$/.test(edge) || frames.some((f) => f.locked)) return frames;
+  const dx = edge.includes("w") ? -box.width : box.width;
+  const dy = edge.includes("n") ? -box.height : box.height;
+  const anchor = { x: box.x + (dx < 0 ? box.width : 0), y: box.y + (dy < 0 ? box.height : 0) };
+  let min = 0, max = Infinity;
+  for (const f of frames) {
+    const scale = f.contentScale ?? 1;
+    min = Math.max(min, 0.25 / scale, Math.min(1, 112 / f.width), Math.min(1, 64 / f.height));
+    max = Math.min(max, 3 / scale, MAX_SIZE / f.width, MAX_SIZE / f.height);
+    for (const key of ["x", "y"]) {
+      const offset2 = f[key] - anchor[key];
+      if (offset2) max = Math.min(max, (Math.sign(offset2) * MAX_COORD - anchor[key]) / offset2);
+    }
+  }
+  const ratio = clamp(1 + (delta.x * dx + delta.y * dy) / (dx * dx + dy * dy), min, max);
+  return frames.map((f) => ({
+    ...f,
+    x: coord(anchor.x + (f.x - anchor.x) * ratio),
+    y: coord(anchor.y + (f.y - anchor.y) * ratio),
+    width: size(f.width * ratio),
+    height: size(f.height * ratio),
+    contentScale: clamp((f.contentScale ?? 1) * ratio, 0.25, 3)
+  }));
+}
+function groupBoxes(frames) {
+  const units = /* @__PURE__ */ new Map();
+  for (const f of frames) {
+    const key = f.group || f;
+    if (!units.has(key)) units.set(key, []);
+    units.get(key).push(f);
+  }
+  return [...units.values()].map((members) => ({ ...bounds(members), members }));
+}
+function arrangeFrames(frames, action3) {
+  const units = groupBoxes(frames);
+  const distribute = action3 === "spaceX" || action3 === "spaceY";
+  if (units.length < (distribute ? 3 : 2) || frames.some((f) => f.locked)) return frames;
+  const horizontal = ["left", "center", "right", "spaceX"].includes(action3);
+  const axis = horizontal ? "x" : "y", length = horizontal ? "width" : "height";
+  const factor = { left: 0, center: 0.5, right: 1, top: 0, middle: 0.5, bottom: 1 }[action3];
+  const box = bounds(units);
+  units.sort((a, b) => a[axis] - b[axis]);
+  const total = units.reduce((n, unit) => n + unit[length], 0);
+  const gap = (units.at(-1)[axis] + units.at(-1)[length] - units[0][axis] - total) / (units.length - 1);
+  let cursor = box[axis];
+  return units.flatMap((unit) => {
+    const target = distribute ? cursor : box[axis] + (box[length] - unit[length]) * factor;
+    cursor += unit[length] + gap;
+    return unit.members.map((f) => ({ ...f, [axis]: coord(f[axis] + target - unit[axis]) }));
+  });
+}
+function changeLayer(frames, selected, action3) {
+  const ids = new Set(selected);
+  const stack = [...frames].sort((a, b) => a.z - b.z);
+  const moved = stack.filter((f) => ids.has(f.id)), rest = stack.filter((f) => !ids.has(f.id));
+  if (!rest.length || !moved.length || moved.some((f) => f.locked)) return [];
+  const forward = action3 === "up" || action3 === "front";
+  const anchor = forward ? moved.at(-1) : moved[0];
+  const index = stack.indexOf(anchor) - (forward ? moved.length - 1 : 0);
+  const target = action3 === "front" ? rest.length : action3 === "back" ? 0 : clamp(index + (forward ? 1 : -1), 0, rest.length);
+  const ordered = [...rest.slice(0, target), ...moved, ...rest.slice(target)];
+  if (ordered.every((f, i) => stack[i] === f)) return [];
+  function assign(first2, end2) {
+    const lower = ordered[first2 - 1]?.z ?? -MAX_COORD, upper = ordered[end2]?.z ?? MAX_COORD;
+    const count = end2 - first2;
+    const step = Math.min(1, (upper - lower) / (count + 1));
+    const start = first2 ? lower + step : end2 < ordered.length ? upper - step * count : 0;
+    const changes = new Map(ordered.slice(first2, end2).map((f, i) => [f.id, coord(start + step * i)]));
+    const level = (f) => changes.get(f.id) ?? f.z;
+    if (![...frames].sort((a, b) => level(a) - level(b)).every((f, i) => ordered[i] === f)) return null;
+    return ordered.slice(first2, end2).filter((f) => f.z !== level(f)).map((f) => ({ id: f.id, z: level(f) }));
+  }
+  let first = target, end = target + moved.length;
+  const direct = assign(first, end);
+  if (direct) return direct;
+  while (first && !ordered[first - 1].locked) first--;
+  while (end < ordered.length && !ordered[end].locked) end++;
+  return assign(first, end) || [];
+}
+function recordIdsOf(value, records) {
+  let ids = value;
+  if (typeof ids === "string") {
+    try {
+      ids = JSON.parse(ids);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(ids)) return [];
+  const valid = new Set(records.map((r) => r.id));
+  return [...new Set(ids.filter((id4) => typeof id4 === "string" && valid.has(id4)))];
+}
+function bindRecords(widget, ids, records) {
+  if (widget.locked || !ids.length) return widget;
+  const additions = new Set(ids);
+  const next = { ...widget };
+  if (Array.isArray(widget.recordIds)) next.recordIds = [.../* @__PURE__ */ new Set([...widget.recordIds, ...ids])];
+  if (widget.excluded) next.excluded = widget.excluded.filter((id4) => !additions.has(id4));
+  if (widget.type === "notes") {
+    const references2 = [...widget.noteStyle?.references || []];
+    const versions = new Map(records.map((r) => [r.id, r.version || 1]));
+    for (const id4 of additions) {
+      if (!references2.some((ref) => ref.widgetId === "library" && ref.recordId === id4)) {
+        references2.push({ widgetId: "library", recordId: id4, version: versions.get(id4) || 1 });
+      }
+    }
+    next.noteStyle = { ...widget.noteStyle, references: references2 };
+  }
+  return next;
+}
+function widgetSize(type, components = []) {
+  const design = components.find((c) => c.id === type)?.design;
+  if (design) return { width: (design.width || 360) + 32, height: (design.height || 220) + 112 };
+  if (type === "notes") return { width: 336, height: 272 };
+  if (type === "table") return { width: 672, height: 400 };
+  if (type === "path" || type === "timeline") return { width: 640, height: 400 };
+  return { width: 432, height: 384 };
+}
+var geometryFor = (geometry2, independent) => independent ? { side: geometry2 } : geometry2;
+function placeWidgets(choice, { point: point2, center, offset: offset2 = 0, ids, components, board, top, independent }) {
+  const separate = choice === "individual", type = separate ? "cards" : choice;
+  const dimensions2 = separate ? { width: 352, height: 304 } : widgetSize(type, components);
+  const rows = separate ? ids.map((id4) => [id4]) : [ids];
+  const columns = Math.min(4, Math.ceil(Math.sqrt(rows.length)));
+  if (!point2 && rows.length) {
+    const lines2 = Math.ceil(rows.length / columns);
+    point2 = {
+      x: center.x - (columns * (dimensions2.width + GRID) - GRID) / 2 + offset2,
+      y: center.y - (lines2 * (dimensions2.height + GRID) - GRID) / 2 + offset2
+    };
+  }
+  return rows.map((recordIds2, i) => {
+    const x = coord(Math.round(point2.x) + i % columns * (dimensions2.width + GRID));
+    const y = coord(Math.round(point2.y) + Math.floor(i / columns) * (dimensions2.height + GRID));
+    const position2 = { board, x, y, ...dimensions2, z: coord(top + i + 1) };
+    return { type, ...geometryFor(position2, independent), ...recordIds2 ? { recordIds: recordIds2 } : {} };
+  });
+}
+function duplicateWidgets(frames, { board, top, independent, offset: offset2, newId }) {
+  const groups2 = /* @__PURE__ */ new Map();
+  return [...frames].sort((a, b) => a.z - b.z).map((f, i) => {
+    if (f.group && !groups2.has(f.group)) groups2.set(f.group, newId());
+    const position2 = {
+      board,
+      x: coord(f.x + offset2.x),
+      y: coord(f.y + offset2.y),
+      width: f.width,
+      height: f.height,
+      z: coord(top + i + 1),
+      group: groups2.get(f.group) || "",
+      hidden: false
+    };
+    return { type: f.widget.type, copyOf: f.id, locked: false, ...geometryFor(position2, independent) };
+  });
+}
+
+// ui/free-board.jsx
+var boardEnglish = {
+  "自由画板": "Free board",
+  "画板": "Board",
+  "切换画板": "Switch board",
+  "画板选项": "Board options",
+  "添加画板": "Add board",
+  "重命名画板": "Rename board",
+  "画板名称": "Board name",
+  "删除画板": "Delete board",
+  "删除这张空画板？": "Delete this empty board?",
+  "请先移走主区和侧栏中的组件": "Move the main and sidebar widgets first",
+  "新建画板": "New board",
+  "移动到画板": "Move to board",
+  "主画板": "Main board",
+  "画板已满": "Board limit reached",
+  "组件": "Widget",
+  "资料": "Record",
+  "资料卡": "Cards",
+  "路径图": "Path",
+  "时间线预设": "Timeline preset",
+  "便签": "Note",
+  "表格": "Table",
+  "添加组件": "Add widget",
+  "添加资料": "Add record",
+  "面板预设": "Panel presets",
+  "组件库": "Widget library",
+  "个人预设": "My presets",
+  "点击添加或拖到画板": "Click to add or drag onto the board",
+  "这张画板还没有组件": "This board is empty",
+  "组件已隐藏": "All widgets are hidden",
+  "查看图层": "View layers",
+  "组件在当前视野之外": "All widgets are out of view",
+  "找回画板上的组件": "Show all widgets",
+  "显示并定位组件": "Show and locate widget",
+  "按住 Shift 点选可增减选择。": "Shift-click to add or remove widgets from the selection.",
+  "点击空白处放置，或点组件加入资料。拖动可平移。": "Click empty space to place records or a widget to add them. Drag to pan.",
+  "放在画板中央": "Place at center",
+  "查看快捷键": "Show shortcuts",
+  "选择全部组件": "Select all widgets",
+  "取消当前操作": "Cancel current action",
+  "微调位置": "Nudge",
+  "移动 10 个单位": "Move 10 units",
+  "拖入资料，或双击空白处添加组件": "Drop records here, or double-click to add a widget",
+  "拖入组件，或双击空白处添加": "Drag a widget here or double-click to add one",
+  "放置资料": "Place records",
+  "条资料": "records",
+  "独立卡片": "Separate cards",
+  "组合为一组资料卡": "One set of cards",
+  "记住选择": "Remember my choice",
+  "重置资料放置方式": "Reset record placement",
+  "资料已在组件内": "These records are already included",
+  "请选择当前工程中的资料": "Choose records from this project",
+  "请先解锁组件": "Unlock the widget first",
+  "组件数量将超过上限": "Too many widgets",
+  "便签最多关联 256 条资料": "A note can have up to 256 references",
+  "独立卡片需要的组件太多。可合并成一组资料卡，或减少所选资料。": "Separate cards would exceed the widget limit. Use one set of cards or select fewer records.",
+  "组件已满。请点已有组件加入资料，或先移除不用的组件。": "The board is full. Click an existing widget to add records, or remove unused widgets first.",
+  "画板已更新，请重试": "Board changed. Try again.",
+  "未能保存画板": "Could not save the board",
+  "保存": "Save",
+  "取消": "Cancel",
+  "关闭": "Close",
+  "移除": "Remove",
+  "已选": "Selected",
+  "图层": "Layers",
+  "定位组件": "Locate widget",
+  "隐藏组件": "Hide widget",
+  "显示组件": "Show widget",
+  "锁定组件": "Lock widget",
+  "解锁组件": "Unlock widget",
+  "已锁定": "Locked",
+  "已隐藏": "Hidden",
+  "上移一层": "Bring forward",
+  "下移一层": "Send backward",
+  "置于顶层": "Bring to front",
+  "置于底层": "Send to back",
+  "组件操作": "Widget actions",
+  "移动组件": "Move widgets",
+  "调整尺寸": "Resize",
+  "位置和尺寸": "Position and size",
+  "宽度": "Width",
+  "高度": "Height",
+  "重命名组件": "Rename widget",
+  "组件名称": "Widget name",
+  "移除组件": "Remove widgets",
+  "移除选中的组件？资料仍会保留在工程中。": "Remove the selected widgets? Records will stay in this project.",
+  "从主区和侧栏移除选中的组件？资料仍会保留在工程中。": "Remove these widgets from both the main board and the sidebar? The records will stay in this project.",
+  "仅在侧栏隐藏": "Hide in sidebar only",
+  "选中的便签内容也会移除。": "Selected notes will also be removed.",
+  "先保存或取消笔记修改": "Save or cancel note edits first",
+  "复制": "Copy",
+  "粘贴": "Paste",
+  "创建副本": "Duplicate",
+  "已复制组件": "Widgets copied",
+  "编组": "Group",
+  "取消编组": "Ungroup",
+  "对齐与分布": "Align and distribute",
+  "左对齐": "Align left",
+  "水平居中": "Center horizontally",
+  "右对齐": "Align right",
+  "顶部对齐": "Align top",
+  "垂直居中": "Center vertically",
+  "底部对齐": "Align bottom",
+  "水平等距": "Space horizontally",
+  "垂直等距": "Space vertically",
+  "撤销": "Undo",
+  "重做": "Redo",
+  "缩小": "Zoom out",
+  "放大": "Zoom in",
+  "实际大小": "Actual size",
+  "适配画板": "Fit board",
+  "聚焦选中组件": "Fit selection",
+  "缩略图": "Minimap",
+  "平移画板": "Pan board",
+  "框选组件": "Select widgets",
+  "网格吸附": "Snap to grid",
+  "智能吸附": "Smart guides",
+  "快捷键": "Shortcuts",
+  "按住空格拖动": "Hold Space and drag",
+  "缩放": "Zoom",
+  "滚轮": "Wheel",
+  "多选": "Multi-select",
+  "单击": "Click",
+  "暂时关闭吸附": "Bypass snapping",
+  "拖动": "Drag",
+  "移动": "Move",
+  "方向键": "Arrow keys",
+  "拖动标题移动，双击改名": "Drag to move, double-click to rename",
+  "组件内容缩放范围为 25% 到 300%": "Widget content can be scaled from 25% to 300%",
+  "缩放组件内容": "Zoom widget content",
+  "放大组件内容": "Zoom in on widget content",
+  "缩小组件内容": "Zoom out of widget content",
+  "恢复到 100%": "Reset to 100%",
+  "同时缩放组件和内容": "Scale widget and content together",
+  "拖动角点": "Drag a corner",
+  "拖动调整大小，按住 Shift 拖动可连同内容一起缩放": "Drag to resize. Hold Shift while dragging to scale the contents too.",
+  "拖动空白处": "Drag empty space",
+  "拖动空白处平移，按住 Shift 拖动可框选": "Drag empty space to pan. Shift-drag to select widgets.",
+  "拖动任意位置平移": "Drag anywhere to pan",
+  "拖动空白处框选组件": "Drag empty space to select widgets",
+  "框选": "Select",
+  "只改变内容大小，组件边框保持不动。": "Change content size while keeping the frame in place.",
+  "按住 Shift 拖动角点，可同时缩放组件和内容。": "Shift-drag a corner to scale the widget and its contents together."
+};
+var recordMime = "application/x-observatory-records";
+var widgetMime2 = "application/x-observatory-widget";
+var names = { cards: "资料卡", path: "路径图", timeline: "路径图", notes: "便签", table: "表格" };
+var icons2 = { cards: "card", path: "link", timeline: "clock", notes: "note", table: "table" };
+var alignments = {
+  left: "左对齐",
+  center: "水平居中",
+  right: "右对齐",
+  top: "顶部对齐",
+  middle: "垂直居中",
+  bottom: "底部对齐",
+  spaceX: "水平等距",
+  spaceY: "垂直等距"
+};
+var layers = { front: "置于顶层", up: "上移一层", down: "下移一层", back: "置于底层" };
+var handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+var mapSize = { width: 152, height: 96 };
+var freshId = () => crypto.randomUUID();
+var cssBox = ({ x, y, width, height }) => ({ left: x, top: y, width, height });
+var middle = (size2) => ({ x: size2.width / 2, y: size2.height / 2 });
+var modifying = (e) => e.ctrlKey || e.metaKey || e.shiftKey;
+var nativeControl = (target) => target.closest('.fb-content-zoom,button,input,textarea,select,option,a,[contenteditable="true"]');
+var localPoint = (e, node2) => {
+  const rect = node2.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+};
+function titleOf(w, t) {
+  if (w.component) return w.title || w.component.title;
+  const defaults3 = { timeline: "时间线", notes: "笔记", table: "对照表" };
+  if (w.title && w.title !== defaults3[w.type] && w.title !== names[w.type]) return w.title;
+  return t(names[w.type] || "组件");
+}
+function Tool({ label: label2, icon, children, className = "", ...props }) {
+  return /* @__PURE__ */ React.createElement("button", { type: "button", title: label2, "aria-label": label2, className: `ob-btn ob-quiet fb-tool ${className}`, ...props }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), children);
+}
+function Popup({ anchor, size: size2, label: label2, close, children }) {
+  const ref = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const popup = ref.current;
+    const place = () => {
+      popup.style.left = `${clamp(anchor.x, 6, Math.max(6, size2.width - popup.offsetWidth - 6))}px`;
+      popup.style.top = `${clamp(anchor.y, 6, Math.max(6, size2.height - popup.offsetHeight - 6))}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(popup);
+    return () => observer.disconnect();
+  }, [anchor, size2]);
+  React.useLayoutEffect(() => {
+    if (!ref.current.contains(document.activeElement)) ref.current.focus({ preventScroll: true });
+  }, []);
+  return /* @__PURE__ */ React.createElement("div", { className: "fb-popup", role: "dialog", "aria-label": label2, tabIndex: -1, ref }, /* @__PURE__ */ React.createElement("div", { className: "fb-popup-title" }, /* @__PURE__ */ React.createElement("strong", null, label2), /* @__PURE__ */ React.createElement(Tool, { label: close.label, icon: "close", onClick: close.run })), children);
+}
+function Overview({ frames, view, size: size2, selected, onChange, t }) {
+  const { transform, windowBox } = miniMap(frames, view, size2, mapSize);
+  const drag = React.useRef(null);
+  function pan(e) {
+    if (drag.current?.id !== e.pointerId) return;
+    const node2 = e.currentTarget, rect = node2.getBoundingClientRect(), point2 = localPoint(e, node2);
+    const center = toBoard({ x: point2.x * mapSize.width / rect.width, y: point2.y * mapSize.height / rect.height }, drag.current.transform);
+    onChange({ x: size2.width / 2 - center.x * view.zoom, y: size2.height / 2 - center.y * view.zoom });
+  }
+  return /* @__PURE__ */ React.createElement(
+    "svg",
+    {
+      className: "fb-map",
+      viewBox: "0 0 152 96",
+      role: "img",
+      "aria-label": t("缩略图"),
+      onPointerDown: (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { transform, id: e.pointerId };
+        pan(e);
+      },
+      onPointerMove: pan,
+      onLostPointerCapture: () => {
+        drag.current = null;
+      }
+    },
+    frames.map((frame) => /* @__PURE__ */ React.createElement("rect", { key: frame.id, ...toScreen(frame, transform), rx: "1.5", "data-selected": selected.includes(frame.id) })),
+    /* @__PURE__ */ React.createElement("rect", { className: "fb-map-window", ...windowBox })
+  );
+}
+var steps = [0.25, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+function ContentZoom({ frame, t, busy, resize, compact }) {
+  const value = frame.contentScale, rounded = Math.round(value * 100);
+  const choices = steps.includes(value) ? steps : [...steps, value].sort((a, b) => a - b);
+  const change = (contentScale) => resize(frame, contentScale);
+  return /* @__PURE__ */ React.createElement("div", { role: "group", className: "fb-content-zoom" + (compact ? " fb-compact-zoom" : ""), "aria-label": t("缩放组件内容") }, /* @__PURE__ */ React.createElement(Tool, { label: t("缩小组件内容"), disabled: busy || value <= 0.25, onClick: () => change(steps.findLast((n) => n < value)) }, "−"), /* @__PURE__ */ React.createElement(
+    "select",
+    {
+      className: "fb-zoom-value",
+      value,
+      disabled: busy,
+      "aria-label": t("缩放组件内容"),
+      title: t("只改变内容大小，组件边框保持不动。"),
+      onChange: (e) => change(Number(e.target.value))
+    },
+    choices.map((n) => /* @__PURE__ */ React.createElement("option", { key: n, value: n }, n === value ? rounded : Math.round(n * 100), "%"))
+  ), /* @__PURE__ */ React.createElement(Tool, { label: t("放大组件内容"), icon: "plus", disabled: busy || value >= 3, onClick: () => change(steps.find((n) => n > value)) }), !compact && /* @__PURE__ */ React.createElement(Tool, { label: t("恢复到 100%"), icon: "refresh", disabled: busy || value === 1, onClick: () => change(1) }));
+}
+function Frame({ frame, rank, selected, target, readOnly, busy, t, children, lock, menu, resize }) {
+  const { widget, locked, id: id4, group } = frame, title = titleOf(widget, t);
+  return /* @__PURE__ */ React.createElement(
+    "section",
+    {
+      className: "fb-frame",
+      style: { ...cssBox(frame), zIndex: rank },
+      "data-widget-id": id4,
+      "aria-label": title,
+      tabIndex: -1,
+      "data-selected": selected,
+      "data-target": target,
+      "data-locked": locked
+    },
+    /* @__PURE__ */ React.createElement("div", { className: "fb-head", title: readOnly ? title : t(locked ? "已锁定" : "拖动标题移动，双击改名") }, /* @__PURE__ */ React.createElement(Icon, { name: group ? "stack" : icons2[widget.type] || "grid", size: 15 }), /* @__PURE__ */ React.createElement("h3", null, title), !readOnly && !locked && /* @__PURE__ */ React.createElement(ContentZoom, { ...{ frame, t, busy, resize }, compact: true }), locked && readOnly && /* @__PURE__ */ React.createElement(Icon, { name: "lock", size: 14 }), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        "aria-pressed": locked,
+        label: t(locked ? "解锁组件" : "锁定组件"),
+        icon: locked ? "lock" : "unlock",
+        disabled: busy,
+        onClick: () => lock([frame], !locked)
+      }
+    ), /* @__PURE__ */ React.createElement(Tool, { label: t("组件操作"), "data-popup": "selection", icon: "more", onClick: (e) => menu(e, frame) }))),
+    /* @__PURE__ */ React.createElement("div", { className: "fb-content", style: { zoom: frame.contentScale, "--fb-content-scale": frame.contentScale } }, children)
+  );
+}
+function LayerList({ frames, t, readOnly, busy, lock, hide, locate, selected }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "fb-list" }, !frames.length && /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("这张画板还没有组件")), frames.length > 1 && /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("按住 Shift 点选可增减选择。")), [...frames].sort((a, b) => b.z - a.z).map((f) => {
+    const title = titleOf(f.widget, t);
+    return /* @__PURE__ */ React.createElement("div", { className: "fb-layer", key: f.id, "data-hidden": f.hidden }, /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        label: `${t(f.hidden ? "显示并定位组件" : "定位组件")} · ${title}`,
+        disabled: f.hidden && (f.locked || busy || readOnly),
+        "aria-pressed": selected.includes(f.id),
+        icon: f.group ? "stack" : icons2[f.widget.type] || "grid",
+        onClick: (event) => locate(f, event)
+      },
+      /* @__PURE__ */ React.createElement("span", null, title),
+      f.hidden && /* @__PURE__ */ React.createElement("small", null, t("已隐藏"))
+    ), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        icon: "eye",
+        label: t(f.hidden ? "显示组件" : "隐藏组件"),
+        "aria-pressed": !f.hidden,
+        disabled: busy || f.locked,
+        onClick: () => hide([f], !f.hidden)
+      }
+    ), /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        icon: f.locked ? "lock" : "unlock",
+        label: t(f.locked ? "解锁组件" : "锁定组件"),
+        disabled: busy,
+        onClick: () => lock([f], !f.locked)
+      }
+    )));
+  }));
+}
+function SizeForm({ frame, t, busy, save }) {
+  return /* @__PURE__ */ React.createElement("form", { className: "fb-size", onSubmit: (event) => {
+    event.preventDefault();
+    const values = [...new FormData(event.currentTarget)].map(([key, value]) => [key, Number(value)]);
+    save([{ id: frame.id, ...Object.fromEntries(values) }], "位置和尺寸");
+  } }, Object.entries({ x: "X", y: "Y", width: t("宽度"), height: t("高度") }).map(([key, label2]) => {
+    const position2 = key === "x" || key === "y";
+    return /* @__PURE__ */ React.createElement("label", { key }, label2, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        className: "ob-field",
+        type: "number",
+        required: true,
+        step: "any",
+        name: key,
+        defaultValue: frame[key],
+        min: position2 ? -MAX_COORD : 1,
+        max: position2 ? MAX_COORD : MAX_SIZE
+      }
+    ));
+  }), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", type: "submit", disabled: busy }, t("保存")));
+}
+function Shortcuts({ t, readOnly }) {
+  const shortcuts = [
+    ["平移画板", t("拖动空白处")],
+    ["拖动任意位置平移", t("按住空格拖动")],
+    ["多选", `Shift + ${t("单击")}`],
+    ["框选组件", `Shift + ${t("拖动空白处")}`],
+    ["选择全部组件", "Ctrl + A"],
+    ["缩放", `Ctrl + ${t("滚轮")}`],
+    ["适配画板", "Ctrl + 0"],
+    ["实际大小", "Ctrl + 1"],
+    ["取消当前操作", "Esc"],
+    ["查看快捷键", "?"]
+  ];
+  if (!readOnly) shortcuts.push(
+    ["同时缩放组件和内容", `Shift + ${t("拖动角点")}`],
+    ["暂时关闭吸附", `Alt + ${t("拖动")}`],
+    ["微调位置", t("方向键")],
+    ["移动 10 个单位", `⇧ + ${t("方向键")}`],
+    ["放在画板中央", "Enter"],
+    ["复制", "Ctrl + C"],
+    ["粘贴", "Ctrl + V"],
+    ["创建副本", "Ctrl + D"],
+    ["编组", "Ctrl + G"],
+    ["取消编组", "Ctrl + ⇧ + G"],
+    ["撤销", "Ctrl + Z"],
+    ["重做", "Ctrl + Y"],
+    ["重命名组件", "F2"],
+    ["移除组件", "Delete"]
+  );
+  return /* @__PURE__ */ React.createElement("div", { className: "fb-shortcuts" }, shortcuts.map(([label2, key]) => /* @__PURE__ */ React.createElement("div", { key: label2 }, t(label2), /* @__PURE__ */ React.createElement("kbd", null, key))));
+}
+function useBoardView({ viewport, view, onView, frames, boards, side, setMenu, gesture }) {
+  const [size2, setSize] = React.useState({ width: 0, height: 0 });
+  const [camera2, setCamera] = React.useState(() => ({
+    board: view?.board || "main",
+    x: view?.x ?? 24,
+    y: view?.y ?? 24,
+    zoom: view?.zoom || 1,
+    selected: view?.selected || [],
+    grid: view?.grid ?? true,
+    snap: view?.snap ?? true,
+    minimap: view?.minimap ?? false,
+    sheets: view?.sheets || []
+  }));
+  const current = React.useRef(camera2), initialized = React.useRef(!!view?.zoom), lastJump = React.useRef(null);
+  const notify = React.useRef(onView);
+  React.useLayoutEffect(() => {
+    notify.current = onView;
+  }, [onView]);
+  const change = React.useCallback((patch) => {
+    const next = { ...current.current, ...patch };
+    current.current = next;
+    setCamera(next);
+    notify.current?.(next);
+  }, []);
+  const switchBoard = (board, patch = {}) => {
+    const { x, y, zoom, selected, board: from, sheets } = current.current;
+    if (board === from) {
+      change(patch);
+      return;
+    }
+    const saved = sheets.find((v) => v.board === board);
+    const visible = frames.filter((f) => f.board === board && !f.hidden);
+    const target = saved || { board, selected: [], ...fitView(bounds(visible), size2) };
+    const history = sheets.filter((v) => v.board !== from && v.board !== board && boards.some((b) => b.id === v.board));
+    if (boards.some((b) => b.id === from)) history.push({ board: from, x, y, zoom, selected });
+    change({ ...target, ...patch, sheets: history });
+  };
+  function locate(frame, nodeId) {
+    setMenu(frame.hidden ? { kind: "layers", x: 8, y: 8 } : null);
+    const sheet = frames.filter((f) => f.board === frame.board).map((f) => f.id === frame.id ? frame : f);
+    const selected = expandGroups(sheet, [frame.id]);
+    switchBoard(frame.board, { selected, ...fitView(frame, size2, side ? 12 : 24) });
+    if (!frame.hidden) requestAnimationFrame(() => {
+      const section = [...viewport.current?.querySelectorAll(".fb-frame") || []].find((n) => n.dataset.widgetId === frame.id);
+      const node2 = nodeId && [...section?.querySelectorAll("[data-path-node]") || []].find((n) => n.dataset.pathNode === nodeId);
+      (node2 || section)?.focus({ preventScroll: true });
+      node2?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  }
+  React.useLayoutEffect(() => {
+    const node2 = viewport.current;
+    const measure = () => setSize({ width: node2.clientWidth, height: node2.clientHeight });
+    const observer = new ResizeObserver(measure);
+    observer.observe(node2);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  React.useLayoutEffect(() => {
+    if (!size2.width || !size2.height) return;
+    const board = boards.some((b) => b.id === camera2.board) ? camera2.board : "main";
+    if (!initialized.current || camera2.board !== board) {
+      initialized.current = true;
+      const active2 = frames.filter((f) => f.board === board && !f.hidden);
+      change({ board, selected: expandGroups(active2, camera2.selected), ...fitView(bounds(active2), size2, side ? 12 : 24) });
+    }
+    if (!view?.jump) lastJump.current = null;
+    else if (lastJump.current !== view.jump) {
+      lastJump.current = view.jump;
+      const target = frames.find((f) => f.id === view.jump.widgetId);
+      if (target) locate(target, view.jump.nodeId);
+      else change({});
+    }
+  }, [view?.jump, size2, frames, camera2.board, boards]);
+  React.useEffect(() => {
+    const node2 = viewport.current;
+    function wheel(event) {
+      if (event.defaultPrevented || event.target.closest(".fb-popup,.fb-map")) return;
+      if (gesture.current) {
+        event.preventDefault();
+        return;
+      }
+      if (nativeControl(event.target)) {
+        if (event.ctrlKey || event.metaKey) event.preventDefault();
+        return;
+      }
+      const v = current.current, amount = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node2.clientHeight : 1;
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        change(zoomAt(v, localPoint(event, node2), v.zoom * Math.exp(-event.deltaY * amount * 2e-3)));
+      } else if (node2.contains(document.activeElement) && !event.target.closest(".fb-content")) {
+        event.preventDefault();
+        change({
+          x: v.x - (event.shiftKey ? event.deltaY : event.deltaX) * amount,
+          y: v.y - (event.shiftKey ? event.deltaX : event.deltaY) * amount
+        });
+      }
+    }
+    node2.addEventListener("wheel", wheel, { passive: false });
+    return () => node2.removeEventListener("wheel", wheel);
+  }, [change]);
+  return { size: size2, camera: camera2, change, switchBoard, locate };
+}
+function FreeBoard({
+  t,
+  project,
+  library,
+  readOnly,
+  side,
+  independent,
+  renderWidget,
+  act,
+  open,
+  dirty,
+  mayLeaveField,
+  view,
+  onView,
+  onDropRecords,
+  designing,
+  placing,
+  onCancelPlace
+}) {
+  const separate = !!(side && independent);
+  return /* @__PURE__ */ React.createElement(Board2, { key: `${project.id}.${separate}`, independent: separate, ...{
+    t,
+    project,
+    library,
+    readOnly,
+    side,
+    renderWidget,
+    act,
+    open,
+    dirty,
+    mayLeaveField,
+    view,
+    onView,
+    onDropRecords,
+    designing,
+    placing,
+    onCancelPlace
+  } });
+}
+function Board2({
+  t,
+  project,
+  library,
+  readOnly,
+  side,
+  independent,
+  renderWidget,
+  act,
+  open,
+  dirty,
+  mayLeaveField,
+  view,
+  onView,
+  onDropRecords,
+  designing,
+  placing,
+  onCancelPlace
+}) {
+  const { layout: layout2, records = [] } = project, components = library?.components || [];
+  const viewport = React.useRef(null), pending = React.useRef(false), gesture = React.useRef(null);
+  const mounted = React.useRef(true);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [busy, setBusy] = React.useState(false), [menu, setMenu] = React.useState(null);
+  const [hand, setHand] = React.useState(false), [space, setSpace] = React.useState(false);
+  const [boxMode, setBoxMode] = React.useState(false);
+  const [over, setOver] = React.useState(null), [preview, setPreview] = React.useState(null);
+  const [clipboard, setClipboard] = React.useState(null), [notice, setNotice] = React.useState("");
+  const memoryKey = `obv.recordDrop.${project.id}`;
+  const [remembered, setRemembered] = React.useState(() => {
+    try {
+      return localStorage.getItem(memoryKey);
+    } catch {
+      return null;
+    }
+  });
+  const frames = React.useMemo(() => projectFrames(layout2, independent), [layout2, independent]);
+  const boards = React.useMemo(() => boardsOf2(layout2, `${t("画板")} 1`), [layout2, t]);
+  const { size: size2, camera: camera2, change, switchBoard, locate } = useBoardView({ viewport, view, onView, frames, boards, side, setMenu, gesture });
+  const { board, zoom } = camera2, sheet = boards.find((b) => b.id === board) || boards[0];
+  const all = React.useMemo(() => frames.filter((f) => f.board === board), [frames, board]);
+  const visible = React.useMemo(() => all.filter((f) => !f.hidden), [all]);
+  const contents2 = React.useMemo(() => visible.map((f) => renderWidget(f.widget)), [visible, renderWidget]);
+  const selected = preview?.selected || expandGroups(visible, camera2.selected);
+  const picked = visible.filter((f) => selected.includes(f.id));
+  const locked = picked.some((f) => f.locked), editable2 = !readOnly && !busy;
+  const hasNote = (items) => items.some((f) => f.widget.type === "notes");
+  const unsavedNote = dirty && hasNote(picked);
+  const moving = preview?.frames || picked, selection = bounds(moving);
+  const shown = preview?.frames ? visible.map((f) => moving.find((m) => m.id === f.id) || f) : visible;
+  const display = preview?.camera || camera2;
+  const order = [...visible].sort((a, b) => a.z - b.z);
+  const top = Math.max(0, ...all.map((f) => f.z));
+  const placingRecords = !!(!readOnly && !designing && placing?.length);
+  const placementKey = placingRecords ? JSON.stringify(placing) : "";
+  const historyBlocked = !editable2 || !!dirty;
+  const canUndo = !historyBlocked && !!project.history?.length;
+  const canRedo = !historyBlocked && !!project.redo?.length;
+  const options = ["cards", "path", "table", "notes", "timeline"].map((id4) => ({
+    id: id4,
+    title: t(id4 === "timeline" ? "时间线预设" : names[id4]),
+    icon: icons2[id4]
+  }));
+  const personal = components.map((c) => ({ id: c.id, title: c.title, icon: icons2[c.kind] || "grid" }));
+  const recordOptions = [
+    { id: "individual", title: t("独立卡片"), icon: "card" },
+    { id: "cards", title: t("组合为一组资料卡"), icon: "stack" },
+    ...options.slice(1, 3)
+  ];
+  const fit = (items = visible) => change(fitView(bounds(items), size2, side ? 12 : 24));
+  const outside = !!(size2.width && size2.height && visible.length && !visible.some((f) => inView(f, camera2, size2)));
+  const scale = (target) => change(zoomAt(camera2, middle(size2), target));
+  const focus = () => viewport.current?.focus({ preventScroll: true });
+  const close = () => {
+    setMenu(null);
+    focus();
+  };
+  const launch = (key) => {
+    close();
+    open(key);
+  };
+  const boardPoint = (e) => localPoint(e, viewport.current);
+  function popup(kind, data = {}) {
+    setMenu({ x: 8, y: 8, ...data, kind });
+  }
+  function toggle(kind) {
+    if (menu?.kind === kind) close();
+    else popup(kind);
+  }
+  React.useLayoutEffect(() => {
+    if (placingRecords) {
+      setMenu(null);
+      setHand(false);
+      setBoxMode(false);
+      focus();
+    }
+  }, [placementKey]);
+  function remember(choice) {
+    setRemembered(choice);
+    try {
+      if (choice) localStorage.setItem(memoryKey, choice);
+      else localStorage.removeItem(memoryKey);
+    } catch {
+    }
+  }
+  React.useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 3200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  async function perform(payload) {
+    if (readOnly || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      const saved = await act(payload);
+      if (saved && mounted.current) return saved;
+    } catch (error) {
+      setNotice(error?.message || t("未能保存画板"));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  async function save(next, reason, keepOpen = false) {
+    const saved = await perform({ action: "layout", layout: next, reason: t(reason) });
+    if (saved && !keepOpen) close();
+    return saved;
+  }
+  const geometry2 = (changes, reason, keepOpen) => changes.length && save(patchFrames(layout2, changes, independent), reason, keepOpen);
+  function resize(frame, contentScale) {
+    if (!editable2 || frame.locked || !Number.isFinite(contentScale) || frame.contentScale === contentScale) return;
+    return geometry2([{ id: frame.id, contentScale }], "缩放组件内容", true);
+  }
+  async function history(action3) {
+    if (action3 === "undo" ? !canUndo : !canRedo) return;
+    if (await perform({ action: action3 })) close();
+  }
+  function lock(items, value) {
+    if (dirty && value && hasNote(items)) {
+      setNotice(t("先保存或取消笔记修改"));
+      return;
+    }
+    const ids = new Set(items.map((f) => f.id));
+    const widgets = layout2.widgets.map((w) => ids.has(w.id) ? { ...w, locked: value } : w);
+    save({ ...layout2, widgets }, value ? "锁定组件" : "解锁组件", menu?.kind === "layers");
+  }
+  async function hide(items, value) {
+    if (items.some((f) => f.locked)) return;
+    const changes = items.map((f) => ({ id: f.id, hidden: value }));
+    const saved = await geometry2(changes, value ? "隐藏组件" : "显示组件", menu?.kind === "layers");
+    if (saved && value) change({ selected: selected.filter((id4) => !items.some((f) => f.id === id4)) });
+    return saved;
+  }
+  async function locateWidget(frame, event) {
+    if (frame.hidden) {
+      if (readOnly || frame.locked || busy) return;
+      const saved = await hide([frame], false);
+      if (!saved?.layout) return;
+      frame = projectFrames(saved.layout, independent).find((f) => f.id === frame.id);
+      if (!frame || frame.hidden) return;
+    } else if (modifying(event)) {
+      change({ selected: selectFrames(visible, selected, [frame.id], true) });
+      return;
+    }
+    locate(frame);
+  }
+  function group(clear) {
+    if (locked || (clear ? !picked.some((f) => f.group) : groupBoxes(picked).length < 2)) return;
+    const group2 = clear ? "" : freshId();
+    geometry2(picked.map((f) => ({ id: f.id, group: group2 })), clear ? "取消编组" : "编组");
+  }
+  async function moveTo(board2) {
+    if (locked || !board2) return;
+    if (await geometry2(picked.map((f) => ({ ...f, board: board2 })), "移动到画板")) {
+      switchBoard(board2, { selected, ...fitView(bounds(picked), size2) });
+    }
+  }
+  async function remove() {
+    if (unsavedNote || locked || !picked.length) return;
+    if (await save(removeFrames(layout2, selected), "移除组件")) change({ selected: [] });
+  }
+  function rename(f) {
+    if (!editable2 || f.locked) return;
+    const title = titleOf(f.widget, t);
+    popup("rename", { id: f.id, original: title, text: title, ...toScreen(f, camera2) });
+  }
+  async function saveTitle(event) {
+    event.preventDefault();
+    const title = menu.text.trim();
+    if (!title || !editable2) return;
+    if (menu.kind === "rename") {
+      const widget = layout2.widgets.find((w) => w.id === menu.id);
+      if (!widget || widget.locked || titleOf(widget, t) !== menu.original) {
+        setNotice(t("画板已更新，请重试"));
+        return;
+      }
+      const widgets = layout2.widgets.map((w) => w === widget ? { ...w, title } : w);
+      await save({ ...layout2, widgets }, "重命名组件");
+    } else if (menu.kind === "newBoard") {
+      const id4 = freshId();
+      if (await save({ ...layout2, boards: [...boards, { id: id4, title }] }, "添加画板")) {
+        switchBoard(id4, { selected: [], ...fitView(null, size2) });
+      }
+    } else {
+      if (sheet.title !== menu.original) {
+        setNotice(t("画板已更新，请重试"));
+        return;
+      }
+      await save({ ...layout2, boards: boards.map((b) => b.id === board ? { ...b, title } : b) }, "重命名画板");
+    }
+  }
+  const canDeleteBoard = board !== "main" && !layout2.widgets.some((w) => w.board === board || w.side?.board === board);
+  async function deleteBoard() {
+    if (canDeleteBoard && await save({ ...layout2, boards: boards.filter((b) => b.id !== board) }, "删除画板")) switchBoard("main");
+  }
+  function newBoard() {
+    if (boards.length >= boardLimit) {
+      setNotice(t("画板已满"));
+      return;
+    }
+    popup("newBoard", { text: `${t("画板")} ${boards.length + 1}` });
+  }
+  function copy() {
+    if (!picked.length) return;
+    setClipboard({ frames: picked, count: 0 });
+    setNotice(t("已复制组件"));
+    close();
+  }
+  async function append(widgets, reason) {
+    if (!widgets.length) return;
+    if (layout2.widgets.length + widgets.length > widgetLimit) {
+      setNotice(`${t("组件数量将超过上限")} · ${widgetLimit}`);
+      return;
+    }
+    const saved = await save({ ...layout2, widgets: [...layout2.widgets, ...widgets] }, reason);
+    if (!saved?.layout) return;
+    const added = projectFrames(saved.layout, independent).slice(layout2.widgets.length);
+    const ids = added.map((f) => f.id);
+    change({ selected: ids, ...revealCamera(camera2, bounds(added), size2, side ? 12 : 24) });
+    return ids;
+  }
+  async function paste(duplicate = false) {
+    const source = duplicate ? picked : clipboard?.frames;
+    if (!source?.length || !editable2) return;
+    if (!source.every((f) => frames.some((item) => item.id === f.id))) {
+      setNotice(t("画板已更新，请重试"));
+      return;
+    }
+    const count = duplicate ? 1 : clipboard.count + 1;
+    const offset2 = { x: 24 * count, y: 24 * count };
+    const items = duplicateWidgets(source, { board, top, independent, offset: offset2, newId: freshId });
+    if (await append(items, duplicate ? "创建副本" : "粘贴") && !duplicate) setClipboard({ ...clipboard, count });
+  }
+  async function insert(choice, point2, ids, store = false) {
+    if (!editable2 || designing && ids) return;
+    if (ids && recordIdsOf(ids, records).length !== ids.length) {
+      setNotice(t("请选择当前工程中的资料"));
+      return;
+    }
+    const widgets = placeWidgets(choice, {
+      point: point2,
+      center: toBoard(middle(size2), camera2),
+      offset: ids ? 0 : visible.length % 5 * GRID,
+      ids,
+      components,
+      board,
+      top,
+      independent
+    });
+    const added = await append(widgets, ids ? "放置资料" : "添加组件");
+    if (added && ids) {
+      if (store) remember(choice);
+      onDropRecords?.(ids, added);
+    }
+  }
+  async function placeRecords(value, point2, targetId, choose) {
+    if (!editable2 || designing) return;
+    const ids = recordIdsOf(value, records);
+    if (!ids.length) {
+      setNotice(t("请选择当前工程中的资料"));
+      return;
+    }
+    if (targetId) {
+      const target = visible.find((f) => f.id === targetId);
+      if (!target || target.locked) {
+        setNotice(t("请先解锁组件"));
+        return;
+      }
+      const next = bindRecords(target.widget, ids, records);
+      if (next.noteStyle?.references?.length > 256) {
+        setNotice(t("便签最多关联 256 条资料"));
+        return;
+      }
+      if (JSON.stringify(next) === JSON.stringify(target.widget)) setNotice(t("资料已在组件内"));
+      else {
+        const widgets = layout2.widgets.map((w) => w.id === targetId ? next : w);
+        if (!await save({ ...layout2, widgets }, "放置资料")) return;
+      }
+      change({ selected: expandGroups(visible, [targetId]) });
+      onDropRecords?.(ids, [targetId]);
+      return;
+    }
+    if (layout2.widgets.length >= widgetLimit) {
+      setNotice(t("组件已满。请点已有组件加入资料，或先移除不用的组件。"));
+      return;
+    }
+    const world = point2 && toBoard(point2, camera2);
+    if (!choose && [...recordOptions, ...personal].some((o) => o.id === remembered) && !(remembered === "individual" && layout2.widgets.length + ids.length > widgetLimit)) {
+      return insert(remembered, world, ids);
+    } else popup("placement", { ...point2 || middle(size2), world, ids, remember: false });
+  }
+  function dragOver(e) {
+    const types = e.dataTransfer.types;
+    if (!editable2 || !types.includes(widgetMime2) && (designing || !types.includes(recordMime))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id4 = types.includes(recordMime) && e.target.closest(".fb-frame")?.dataset.widgetId;
+    e.dataTransfer.dropEffect = visible.some((f) => f.id === id4 && f.locked) ? "none" : "copy";
+    setOver(id4 || "board");
+  }
+  function drop(e) {
+    setOver(null);
+    if (!editable2) return;
+    const type = e.dataTransfer.getData(widgetMime2), ids = e.dataTransfer.getData(recordMime);
+    if (!type && !ids) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const point2 = boardPoint(e);
+    if (type && [...options, ...personal].some((o) => o.id === type)) insert(type, toBoard(point2, camera2));
+    else if (ids) placeRecords(ids, point2, e.target.closest(".fb-frame")?.dataset.widgetId, e.altKey);
+  }
+  function selectForMenu(event, frame) {
+    if (!selected.includes(frame.id)) change({ selected: expandGroups(visible, [frame.id]) });
+    popup("selection", boardPoint(event));
+  }
+  function begin(event) {
+    if (gesture.current || ![0, 1].includes(event.button) || event.target.closest(".fb-map,.fb-popup,.fb-empty button")) return;
+    const point2 = boardPoint(event), world = toBoard(point2, camera2);
+    const id4 = event.target.closest(".fb-frame")?.dataset.widgetId;
+    const edge = event.target.closest("[data-resize]")?.dataset.resize;
+    const forcePan = event.button === 1 || space || hand && !placingRecords;
+    const background = !id4 && !edge && !nativeControl(event.target);
+    const pan = forcePan || placingRecords || background && !boxMode && !modifying(event);
+    if (!pan && (event.target.closest(".fb-content") || nativeControl(event.target))) return;
+    if (!pan && busy) return;
+    if (event.pointerType === "mouse" && event.detail > 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    focus();
+    let kind = "box", items = picked;
+    if (pan) kind = placingRecords && !forcePan ? "place" : "pan";
+    else if (edge || id4) {
+      if (!edge) {
+        const ids = selected.includes(id4) && !modifying(event) ? selected : selectFrames(visible, selected, [id4], modifying(event));
+        change({ selected: ids });
+        if (!ids.includes(id4)) return;
+        items = visible.filter((f) => ids.includes(f.id));
+      }
+      if (!editable2 || !items.length || items.some((f) => f.locked)) return;
+      kind = "frame";
+    }
+    const capture = event.target;
+    capture.setPointerCapture(event.pointerId);
+    gesture.current = {
+      kind,
+      pointer: event.pointerId,
+      capture,
+      point: point2,
+      world,
+      items,
+      camera: camera2,
+      edge,
+      id: id4,
+      forcePan,
+      revision: project.revision,
+      placementKey,
+      alt: event.altKey,
+      toggle: modifying(event),
+      others: visible.filter((f) => !items.includes(f))
+    };
+  }
+  function updateGesture(event, start) {
+    const point2 = boardPoint(event), dx = point2.x - start.point.x, dy = point2.y - start.point.y;
+    if (!start.moved && Math.hypot(dx, dy) < 3) return null;
+    start.moved = true;
+    if (start.kind === "pan" || start.kind === "place") return { camera: { ...start.camera, x: start.camera.x + dx, y: start.camera.y + dy } };
+    if (start.kind === "box") {
+      const rect = marquee(start.world, toBoard(point2, start.camera));
+      return { rect, selected: selectFrames(visible, start.camera.selected, inMarquee(visible, rect), start.toggle) };
+    }
+    const { zoom: zoom2, grid: grid2, snap } = start.camera;
+    if (start.edge?.length === 2 && event.shiftKey) return { frames: scaleFrames(start.items, { x: dx / zoom2, y: dy / zoom2 }, start.edge), proportional: true };
+    return transformFrames(start.items, { x: dx / zoom2, y: dy / zoom2 }, {
+      edge: start.edge,
+      others: start.others,
+      zoom: zoom2,
+      grid: grid2 && !event.altKey,
+      snap: snap && !event.altKey
+    });
+  }
+  function move(event) {
+    const start = gesture.current;
+    if (start?.pointer !== event.pointerId) return;
+    const result = updateGesture(event, start);
+    if (result) setPreview(result);
+  }
+  function cancelGesture(event) {
+    const start = gesture.current;
+    if (!start || event && event.pointerId !== start.pointer) return;
+    gesture.current = null;
+    if (start.capture.hasPointerCapture(start.pointer)) start.capture.releasePointerCapture(start.pointer);
+    setPreview(null);
+  }
+  async function end(event) {
+    const start = gesture.current;
+    if (start?.pointer !== event.pointerId) return;
+    const result = updateGesture(event, start);
+    gesture.current = null;
+    if (start.camera.board !== board || start.placementKey !== placementKey) {
+      setPreview(null);
+      return;
+    }
+    if (start.kind === "place" && !result) {
+      if (project.revision !== start.revision) setNotice(t("画板已更新，请重试"));
+      else await placeRecords(placing, start.point, start.id, start.alt || event.altKey);
+    } else if (result?.frames) {
+      if (project.revision !== start.revision) setNotice(t("画板已更新，请重试"));
+      else {
+        setPreview(result);
+        await geometry2(result.frames, result.proportional ? "同时缩放组件和内容" : start.edge ? "调整尺寸" : "移动组件");
+      }
+    } else if (result?.camera) change({ x: result.camera.x, y: result.camera.y });
+    else if (result?.rect) change({ selected: result.selected });
+    else if (!start.toggle && (start.kind === "box" || start.kind === "pan" && !start.forcePan)) change({ selected: [] });
+    else if (!start.toggle && start.kind === "frame" && start.id) change({ selected: expandGroups(visible, [start.id]) });
+    setPreview(null);
+  }
+  function doubleClick(e) {
+    if (!editable2 || placingRecords || hand || space || nativeControl(e.target) || e.target.closest(".fb-content,.fb-popup,.fb-map,.fb-handle")) return;
+    const id4 = e.target.closest(".fb-frame")?.dataset.widgetId;
+    if (id4) rename(visible.find((f) => f.id === id4));
+    else {
+      const point2 = boardPoint(e);
+      popup("insert", { ...point2, world: toBoard(point2, camera2) });
+    }
+  }
+  function onKey(e) {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.target.closest(".fb-content")) return;
+    const command = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
+    const stop2 = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (key === "escape") {
+      if (gesture.current) cancelGesture();
+      else if (menu) close();
+      else if (placingRecords) onCancelPlace?.();
+      else if (hand) setHand(false);
+      else if (boxMode) setBoxMode(false);
+      else if (selected.length) change({ selected: [] });
+      else return;
+      stop2();
+      return;
+    }
+    if (gesture.current || e.target.closest('input,textarea,select,[contenteditable="true"],.fb-popup')) return;
+    if (key === "?" && !command && !e.altKey) {
+      stop2();
+      if (!e.repeat) toggle("shortcuts");
+      return;
+    }
+    if (key === " " && !e.target.closest("button")) {
+      stop2();
+      setSpace(true);
+      return;
+    }
+    if (command && ["=", "+", "-", "0", "1"].includes(key)) {
+      stop2();
+      if (key === "0") fit();
+      else scale(key === "1" ? 1 : zoom * (key === "-" ? 0.8 : 1.25));
+      return;
+    }
+    if (placingRecords) {
+      if (key === "enter" && !command && !e.target.closest("button,a")) {
+        stop2();
+        if (!menu && !busy && !e.repeat) placeRecords(placing, null, null, e.altKey);
+      }
+      return;
+    }
+    if (command && key === "a") {
+      stop2();
+      change({ selected: visible.map((f) => f.id) });
+      return;
+    }
+    if (readOnly) return;
+    if (command && ["z", "y", "d", "g", "v", "c"].includes(key)) {
+      if (key === "c" && (!picked.length || window.getSelection()?.toString())) return;
+      if (key === "v" && !clipboard) return;
+      stop2();
+      if (busy || e.repeat) return;
+      if (key === "z" || key === "y") history(key === "y" || e.shiftKey ? "redo" : "undo");
+      if (key === "c") copy();
+      if (key === "v" || key === "d") paste(key === "d");
+      if (key === "g") group(e.shiftKey);
+      return;
+    }
+    if (!picked.length || locked || busy || command || e.altKey || nativeControl(e.target)) return;
+    if (key === "f2" && picked.length === 1) {
+      stop2();
+      rename(picked[0]);
+      return;
+    }
+    if (key === "delete" || key === "backspace") {
+      stop2();
+      popup("remove");
+      return;
+    }
+    const direction = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] }[key];
+    if (direction) {
+      stop2();
+      const step = e.shiftKey ? 10 : 1;
+      const moved = transformFrames(picked, { x: direction[0] * step, y: direction[1] * step }).frames;
+      geometry2(moved, "移动组件").then((saved) => {
+        if (saved && size2.width && size2.height && !moved.some((f) => inView(f, camera2, size2)))
+          change(revealCamera(camera2, bounds(moved), size2, side ? 12 : 24));
+      });
+    }
+  }
+  const popupNames = {
+    insert: "添加组件",
+    placement: "放置资料",
+    settings: "画板选项",
+    layers: "图层",
+    selection: "组件操作",
+    size: "位置和尺寸",
+    rename: "重命名组件",
+    remove: "移除组件",
+    newBoard: "新建画板",
+    boardTitle: "重命名画板",
+    deleteBoard: "删除画板",
+    shortcuts: "快捷键"
+  };
+  function palette2(items, placement, limitCards = false) {
+    return /* @__PURE__ */ React.createElement("div", { className: "fb-list fb-palette" }, items.map(({ id: id4, title, icon }) => /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        label: title,
+        icon,
+        key: id4,
+        disabled: !editable2 || limitCards && id4 === "individual",
+        draggable: !placement && editable2,
+        onDragStart: (event) => {
+          event.dataTransfer.effectAllowed = "copy";
+          event.dataTransfer.setData(widgetMime2, id4);
+          event.currentTarget.closest(".fb-popup").dataset.dragging = "true";
+        },
+        onDragEnd: (event) => {
+          const popup2 = event.currentTarget.closest(".fb-popup");
+          if (popup2) delete popup2.dataset.dragging;
+          setOver(null);
+        },
+        onClick: () => insert(id4, menu.world, placement ? menu.ids : void 0, menu.remember)
+      },
+      /* @__PURE__ */ React.createElement("span", null, title)
+    )));
+  }
+  function selectionTools() {
+    const count = groupBoxes(picked).length;
+    return /* @__PURE__ */ React.createElement("div", { className: "fb-list" }, /* @__PURE__ */ React.createElement(Tool, { icon: "expand", label: t("聚焦选中组件"), onClick: () => {
+      fit(picked);
+      close();
+    } }, t("聚焦选中组件")), !readOnly && !locked && picked.length === 1 && /* @__PURE__ */ React.createElement("div", { className: "fb-zoom-panel" }, /* @__PURE__ */ React.createElement("strong", null, t("缩放组件内容")), /* @__PURE__ */ React.createElement(ContentZoom, { frame: picked[0], ...{ t, busy, resize } }), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("按住 Shift 拖动角点，可同时缩放组件和内容。"))), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "fb-grid" }, /* @__PURE__ */ React.createElement(Tool, { label: t("复制"), icon: "copy", onClick: copy }, t("复制")), /* @__PURE__ */ React.createElement(Tool, { label: t("创建副本"), disabled: busy, onClick: () => paste(true) }, t("创建副本")), picked.length === 1 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool, { label: t("重命名组件"), icon: "edit", disabled: locked || busy, onClick: () => rename(picked[0]) }, t("重命名组件")), /* @__PURE__ */ React.createElement(Tool, { label: t("位置和尺寸"), disabled: locked || busy, onClick: () => popup("size") }, t("位置和尺寸"))), Object.entries(layers).map(([action3, label2]) => /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        key: action3,
+        label: t(label2),
+        disabled: locked || busy,
+        onClick: () => geometry2(changeLayer(all, selected, action3), label2)
+      },
+      t(label2)
+    )), /* @__PURE__ */ React.createElement(Tool, { label: t("编组"), disabled: locked || busy || count < 2, onClick: () => group(false) }, t("编组")), /* @__PURE__ */ React.createElement(Tool, { label: t("取消编组"), disabled: locked || busy || !picked.some((f) => f.group), onClick: () => group(true) }, t("取消编组"))), count > 1 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("对齐与分布")), /* @__PURE__ */ React.createElement("div", { className: "fb-grid" }, Object.entries(alignments).map(([action3, label2]) => /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        key: action3,
+        label: t(label2),
+        disabled: locked || busy || action3.startsWith("space") && count < 3,
+        onClick: () => geometry2(arrangeFrames(picked, action3), label2)
+      },
+      t(label2)
+    )))), boards.length > 1 && /* @__PURE__ */ React.createElement(
+      "select",
+      {
+        className: "ob-field",
+        value: "",
+        disabled: locked || busy,
+        "aria-label": t("移动到画板"),
+        onChange: (event) => moveTo(event.target.value)
+      },
+      /* @__PURE__ */ React.createElement("option", { disabled: true, value: "" }, t("移动到画板")),
+      boards.filter((b) => b.id !== board).map((b) => /* @__PURE__ */ React.createElement("option", { key: b.id, value: b.id }, b.title))
+    ), /* @__PURE__ */ React.createElement("div", { className: "fb-grid" }, /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        icon: locked ? "unlock" : "lock",
+        label: t(locked ? "解锁组件" : "锁定组件"),
+        disabled: busy,
+        onClick: () => lock(picked, !locked)
+      },
+      t(locked ? "解锁组件" : "锁定组件")
+    ), /* @__PURE__ */ React.createElement(Tool, { icon: "eye", label: t("隐藏组件"), disabled: locked || busy, onClick: () => hide(picked, true) }, t("隐藏组件"))), /* @__PURE__ */ React.createElement(Tool, { icon: "trash", className: "fb-remove", label: t("移除组件"), disabled: locked || busy, onClick: () => popup("remove") }, t("移除组件"))));
+  }
+  function popupContents() {
+    const kind = menu.kind;
+    if (kind === "layers") return /* @__PURE__ */ React.createElement(LayerList, { frames: readOnly ? visible : all, ...{ t, readOnly, busy, lock, hide, selected, locate: locateWidget } });
+    if (kind === "shortcuts") return /* @__PURE__ */ React.createElement(Shortcuts, { t, readOnly });
+    if (kind === "selection") return picked.length ? selectionTools() : null;
+    if (kind === "size") return picked.length === 1 && /* @__PURE__ */ React.createElement(SizeForm, { t, frame: picked[0], busy: busy || locked, save: geometry2 });
+    if (kind === "insert" || kind === "placement") {
+      const placement = kind === "placement";
+      const limitCards = placement && layout2.widgets.length + menu.ids.length > widgetLimit;
+      return /* @__PURE__ */ React.createElement(React.Fragment, null, placement ? /* @__PURE__ */ React.createElement("label", { className: "fb-check" }, /* @__PURE__ */ React.createElement(
+        "input",
+        {
+          type: "checkbox",
+          checked: menu.remember,
+          onChange: (e) => setMenu({ ...menu, remember: e.target.checked })
+        }
+      ), t("记住选择")) : /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("点击添加或拖到画板")), limitCards && /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("独立卡片需要的组件太多。可合并成一组资料卡，或减少所选资料。")), palette2(placement ? recordOptions : options, placement, limitCards), !!personal.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("个人预设")), palette2(personal, placement)), !placement && !designing && /* @__PURE__ */ React.createElement(Tool, { label: t("组件库"), icon: "grid", onClick: () => launch("widgets") }, t("组件库")));
+    }
+    if (kind === "settings") return /* @__PURE__ */ React.createElement("div", { className: "fb-list" }, !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool, { icon: "plus", label: t("添加画板"), disabled: busy, onClick: newBoard }, t("添加画板")), /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        icon: "edit",
+        label: t("重命名画板"),
+        disabled: busy,
+        onClick: () => popup("boardTitle", { text: sheet.title, original: sheet.title })
+      },
+      t("重命名画板")
+    ), board !== "main" && /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        icon: "trash",
+        label: t(canDeleteBoard ? "删除画板" : "请先移走主区和侧栏中的组件"),
+        disabled: !canDeleteBoard || busy,
+        onClick: () => popup("deleteBoard")
+      },
+      t("删除画板")
+    ), !designing && /* @__PURE__ */ React.createElement(Tool, { icon: "columns", label: t("面板预设"), onClick: () => launch("templates") }, t("面板预设")), clipboard && /* @__PURE__ */ React.createElement(Tool, { label: t("粘贴"), icon: "copy", disabled: busy, onClick: () => paste() }, t("粘贴")), /* @__PURE__ */ React.createElement("div", { className: "fb-grid" }, /* @__PURE__ */ React.createElement(Tool, { icon: "undo", label: t("撤销"), disabled: !canUndo, onClick: () => history("undo") }, t("撤销")), /* @__PURE__ */ React.createElement(Tool, { icon: "undo", className: "fb-redo", label: t("重做"), disabled: !canRedo, onClick: () => history("redo") }, t("重做"))), /* @__PURE__ */ React.createElement("label", { className: "fb-check" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: camera2.grid, onChange: (e) => change({ grid: e.target.checked }) }), t("网格吸附")), /* @__PURE__ */ React.createElement("label", { className: "fb-check" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: camera2.snap, onChange: (e) => change({ snap: e.target.checked }) }), t("智能吸附")), remembered && !designing && /* @__PURE__ */ React.createElement(Tool, { icon: "refresh", label: t("重置资料放置方式"), onClick: () => remember(null) }, t("重置资料放置方式"))), /* @__PURE__ */ React.createElement(Tool, { label: t("快捷键"), onClick: () => popup("shortcuts") }, t("快捷键")));
+    if (kind === "remove" || kind === "deleteBoard") {
+      const removing = kind === "remove";
+      return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", null, t(removing ? layout2.sideIndependent ? "从主区和侧栏移除选中的组件？资料仍会保留在工程中。" : "移除选中的组件？资料仍会保留在工程中。" : "删除这张空画板？")), removing && independent && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: busy || locked, onClick: () => hide(picked, true) }, t("仅在侧栏隐藏")), removing && picked.some((f) => f.widget.type === "notes" && f.widget.content) && /* @__PURE__ */ React.createElement("p", null, t("选中的便签内容也会移除。")), removing && unsavedNote && /* @__PURE__ */ React.createElement("p", null, t("先保存或取消笔记修改")), /* @__PURE__ */ React.createElement("div", { className: "fb-grid" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", onClick: close }, t("取消")), /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          className: "ob-btn fb-remove",
+          type: "button",
+          disabled: busy || removing && (unsavedNote || locked),
+          onClick: removing ? remove : deleteBoard
+        },
+        t(removing ? "移除" : "删除画板")
+      )));
+    }
+    return /* @__PURE__ */ React.createElement("form", { className: "fb-list", onSubmit: saveTitle }, /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        className: "ob-field",
+        "aria-label": t(kind === "rename" ? "组件名称" : "画板名称"),
+        autoFocus: true,
+        required: true,
+        maxLength: 64,
+        onFocus: (e) => e.target.select(),
+        value: menu.text,
+        onChange: (e) => setMenu({ ...menu, text: e.target.value }),
+        onKeyDown: (e) => {
+          if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
+        }
+      }
+    ), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", type: "submit", disabled: !menu.text.trim() || busy }, t("保存")));
+  }
+  const grid = GRID * display.zoom;
+  const spaceBetween = grid * 2 ** Math.max(0, Math.ceil(Math.log2(8 / grid)));
+  const gridStyle = camera2.grid ? {
+    backgroundSize: `${spaceBetween}px ${spaceBetween}px`,
+    backgroundPosition: `${display.x - spaceBetween / 2}px ${display.y - spaceBetween / 2}px`
+  } : { backgroundImage: "none" };
+  const aim = placingRecords ? "place" : hand || space ? "hand" : boxMode ? "select" : "auto";
+  const showHandles = !readOnly && !locked && !preview?.rect && !placingRecords && selection;
+  const percentage = `${Number((display.zoom * 100).toFixed(display.zoom < 0.01 ? 3 : 0))}%`;
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "fb-board",
+      "aria-label": t("自由画板"),
+      "aria-busy": busy,
+      role: "region",
+      onKeyDown: onKey,
+      "data-readonly": !!readOnly,
+      onKeyUp: (e) => {
+        if (e.key === " ") setSpace(false);
+      },
+      onBlur: (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setSpace(false);
+      },
+      onPointerDownCapture: (e) => {
+        if (menu && !e.target.closest(".fb-popup,[data-popup]")) setMenu(null);
+      }
+    },
+    /* @__PURE__ */ React.createElement("div", { className: "fb-bar fb-top" }, /* @__PURE__ */ React.createElement(
+      "select",
+      {
+        className: "ob-field fb-switch",
+        "aria-label": t("切换画板"),
+        value: board,
+        title: sheet.title,
+        onChange: (e) => {
+          if (mayLeaveField && !mayLeaveField()) return;
+          close();
+          switchBoard(e.target.value);
+        }
+      },
+      boards.map((b) => /* @__PURE__ */ React.createElement("option", { value: b.id, key: b.id }, b.title))
+    ), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool, { className: "fb-wide", icon: "plus", label: t("添加画板"), disabled: busy, onClick: newBoard }), /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        className: "fb-add",
+        icon: "plus",
+        label: t("添加组件"),
+        "data-popup": "insert",
+        "aria-expanded": menu?.kind === "insert",
+        disabled: busy,
+        onClick: () => toggle("insert")
+      },
+      t("组件")
+    ), !designing && /* @__PURE__ */ React.createElement(Tool, { icon: "book", label: t("添加资料"), onClick: () => launch("record") }, t("资料"))), /* @__PURE__ */ React.createElement("span", { className: "fb-spacer" }), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool, { className: "fb-wide", icon: "undo", label: t("撤销"), disabled: !canUndo, onClick: () => history("undo") }), /* @__PURE__ */ React.createElement(Tool, { className: "fb-wide fb-redo", icon: "undo", label: t("重做"), disabled: !canRedo, onClick: () => history("redo") }), !designing && /* @__PURE__ */ React.createElement(Tool, { className: "fb-wide", icon: "columns", label: t("面板预设"), onClick: () => launch("templates") }, t("面板预设"))), /* @__PURE__ */ React.createElement(Tool, { icon: "stack", label: t("图层"), "data-popup": "layers", "aria-expanded": menu?.kind === "layers", onClick: () => toggle("layers") }), /* @__PURE__ */ React.createElement(Tool, { icon: "more", label: t("画板选项"), "data-popup": "settings", "aria-expanded": menu?.kind === "settings", onClick: () => toggle("settings") })),
+    placingRecords && /* @__PURE__ */ React.createElement("div", { className: "fb-placing", role: "status" }, /* @__PURE__ */ React.createElement("span", null, placing.length, " ", t("条资料"), /* @__PURE__ */ React.createElement("span", { className: "fb-wide" }, " · ", t("点击空白处放置，或点组件加入资料。拖动可平移。"))), /* @__PURE__ */ React.createElement(Tool, { label: t("放在画板中央"), disabled: busy, onClick: (e) => placeRecords(placing, null, null, e.altKey) }, t("放在画板中央")), /* @__PURE__ */ React.createElement(Tool, { label: t("取消"), icon: "close", onClick: () => {
+      close();
+      onCancelPlace?.();
+    } }, /* @__PURE__ */ React.createElement("span", { className: "fb-wide" }, t("取消")))),
+    /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        className: "fb-viewport",
+        ref: viewport,
+        tabIndex: 0,
+        "aria-label": t("自由画板"),
+        style: gridStyle,
+        "data-board-zoom": display.zoom,
+        "data-aim": aim,
+        "data-dragging": !!preview,
+        "data-over": over === "board",
+        onPointerDownCapture: begin,
+        onPointerMove: move,
+        onPointerUp: end,
+        onPointerCancel: cancelGesture,
+        onLostPointerCapture: cancelGesture,
+        onDoubleClick: doubleClick,
+        onDragOver: dragOver,
+        onDrop: drop,
+        onDropCapture: () => setOver(null),
+        onDragEndCapture: () => setOver(null),
+        onDragLeave: (e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setOver(null);
+        }
+      },
+      outside && !preview && !menu && !placingRecords && /* @__PURE__ */ React.createElement("div", { className: "fb-empty" }, /* @__PURE__ */ React.createElement("strong", null, t("组件在当前视野之外")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", type: "button", onClick: () => {
+        fit();
+        focus();
+      } }, /* @__PURE__ */ React.createElement(Icon, { name: "expand", size: 15 }), t("找回画板上的组件"), /* @__PURE__ */ React.createElement("kbd", null, "Ctrl + 0"))),
+      !visible.length && !placingRecords && /* @__PURE__ */ React.createElement("div", { className: "fb-empty" }, /* @__PURE__ */ React.createElement(Icon, { name: "stack", size: 24 }), all.length && !readOnly ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, t("组件已隐藏")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", "data-popup": "layers", onClick: () => toggle("layers") }, t("查看图层"))) : readOnly ? /* @__PURE__ */ React.createElement("strong", null, t(all.length ? "组件已隐藏" : "这张画板还没有组件")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, t(designing ? "拖入组件，或双击空白处添加" : "拖入资料，或双击空白处添加组件")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", type: "button", "data-popup": "insert", onClick: () => toggle("insert") }, /* @__PURE__ */ React.createElement(Icon, { name: "plus", size: 15 }), t("添加组件")), !designing && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", onClick: () => launch("record") }, t("添加资料"))))),
+      /* @__PURE__ */ React.createElement("div", { className: "fb-world", style: { transform: `translate(${display.x}px,${display.y}px) scale(${display.zoom})` } }, shown.map((frame, index) => /* @__PURE__ */ React.createElement(
+        Frame,
+        {
+          key: frame.id,
+          frame,
+          rank: order.indexOf(visible[index]),
+          selected: selected.includes(frame.id),
+          target: over === frame.id,
+          menu: selectForMenu,
+          ...{ t, readOnly, busy, lock, resize }
+        },
+        contents2[index]
+      ))),
+      showHandles && /* @__PURE__ */ React.createElement("div", { className: "fb-selection", style: cssBox(toScreen(selection, display)) }, handles.map((edge) => /* @__PURE__ */ React.createElement("span", { key: edge, "data-resize": edge, className: "fb-handle", title: t(edge.length === 2 ? "拖动调整大小，按住 Shift 拖动可连同内容一起缩放" : "调整尺寸") })), preview?.frames && /* @__PURE__ */ React.createElement("span", { className: "fb-measure" }, Math.round(selection.width), " × ", Math.round(selection.height), preview.proportional && picked.length === 1 && ` · ${Math.round(preview.frames[0].contentScale * 100)}%`)),
+      preview?.rect && /* @__PURE__ */ React.createElement("div", { className: "fb-marquee", style: cssBox(toScreen(preview.rect, display)) }),
+      preview?.guides?.x != null && /* @__PURE__ */ React.createElement("i", { className: "fb-guide", style: { left: preview.guides.x * zoom + display.x, top: 0, height: "100%" } }),
+      preview?.guides?.y != null && /* @__PURE__ */ React.createElement("i", { className: "fb-guide", style: { top: preview.guides.y * zoom + display.y, left: 0, width: "100%" } }),
+      camera2.minimap && !!shown.length && !!size2.width && !!size2.height && /* @__PURE__ */ React.createElement(
+        Overview,
+        {
+          frames: shown,
+          view: display,
+          size: size2,
+          selected,
+          onChange: change,
+          t
+        }
+      ),
+      menu && /* @__PURE__ */ React.createElement(
+        Popup,
+        {
+          key: menu.kind,
+          anchor: menu,
+          size: size2,
+          label: t(popupNames[menu.kind]),
+          close: { label: t("关闭"), run: close }
+        },
+        popupContents()
+      ),
+      notice && /* @__PURE__ */ React.createElement("div", { role: "status", className: "fb-notice" }, notice)
+    ),
+    /* @__PURE__ */ React.createElement("div", { className: "fb-bar fb-bottom" }, /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        label: t("拖动任意位置平移"),
+        "aria-pressed": hand || space,
+        disabled: placingRecords,
+        onClick: () => {
+          setHand(!hand);
+          setBoxMode(false);
+        }
+      },
+      /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor", strokeWidth: "1.7", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("path", { d: "M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8c0 4-2 7-7 7-3 0-4.5-1.7-6-4l-3-5c-1-1.7 1-3 2.4-1.7z" }))
+    ), /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        label: t("框选组件"),
+        "aria-pressed": boxMode,
+        disabled: placingRecords,
+        onClick: () => {
+          setHand(false);
+          setBoxMode(!boxMode);
+        }
+      },
+      /* @__PURE__ */ React.createElement(Icon, { name: "marquee", size: 15 }),
+      /* @__PURE__ */ React.createElement("span", { className: "fb-wide" }, t("框选"))
+    ), picked.length > 0 && /* @__PURE__ */ React.createElement(
+      Tool,
+      {
+        icon: "settings",
+        "data-popup": "selection",
+        label: t("组件操作"),
+        "aria-expanded": menu?.kind === "selection",
+        onClick: () => toggle("selection")
+      },
+      /* @__PURE__ */ React.createElement("span", { className: "fb-wide" }, t("已选")),
+      picked.length
+    ), /* @__PURE__ */ React.createElement("span", { className: "fb-spacer" }), !placingRecords && /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "fb-pan-hint ob-meta",
+        "data-popup": "shortcuts",
+        "aria-label": t("查看快捷键"),
+        "aria-expanded": menu?.kind === "shortcuts",
+        title: t("查看快捷键"),
+        onClick: () => toggle("shortcuts")
+      },
+      /* @__PURE__ */ React.createElement("span", null, t(hand || space ? "拖动任意位置平移" : boxMode ? "拖动空白处框选组件" : "拖动空白处平移，按住 Shift 拖动可框选")),
+      /* @__PURE__ */ React.createElement("kbd", null, "?")
+    ), /* @__PURE__ */ React.createElement(Tool, { label: t("缩小"), disabled: zoom <= 1e-5, onClick: () => scale(zoom * 0.8) }, "−"), /* @__PURE__ */ React.createElement(Tool, { className: "fb-percent", label: t("实际大小"), onClick: () => scale(1) }, percentage), /* @__PURE__ */ React.createElement(Tool, { label: t("放大"), icon: "plus", disabled: zoom >= 4, onClick: () => scale(zoom * 1.25) }), /* @__PURE__ */ React.createElement(Tool, { label: t("适配画板"), icon: "expand", onClick: () => fit() }), /* @__PURE__ */ React.createElement(Tool, { label: t("缩略图"), icon: "grid", "aria-pressed": camera2.minimap, onClick: () => change({ minimap: !camera2.minimap }) }))
+  );
+}
+
+// ui/tasks.jsx
+var tasks = [
+  ["new", "启动工程", "第一次搜集资料并安排画板", "spark"],
+  ["search", "搜集", "查找并保存相关原件", "search"],
+  ["review", "阅读", "只读现有资料并给出摘要", "book"],
+  ["organize", "整理", "按主题组织资料与组件", "stack"],
+  ["compare", "比较资料", "只读资料并对比差异", "columns"],
+  ["layout", "排版", "调整画板上组件的位置和大小", "grid"],
+  ["component", "设计组件", "在本工程试用并存入个人库", "card"],
+  ["update", "更新画板", "搜集新内容并更新画板", "refresh"]
+];
+var taskName = (id4) => tasks.find((x) => x[0] === id4)?.[1] || id4;
+var reportsCounts = (task) => !task || ["search", "new", "update"].includes(task);
+function TaskMenu({ t, project: p, sessionId, host, sessions = [], busy, submitTask, choose, projects = [], open, close, initial }) {
+  const [task, setTask] = React.useState(initial?.task || ""), [body, setBody] = React.useState(initial?.body ?? "");
+  const current = ordinarySession(p, sessionId);
+  const [sid, setSid] = React.useState(() => taskTarget(current, initial, sessions));
+  const [status, setStatus] = React.useState(null), [attempt, retry] = React.useState(0);
+  const { mode: access, continuous, ready } = taskAccess(sid, status);
+  const accessRead = React.useRef(0);
+  const [query, setQuery] = React.useState("");
+  const input = React.useRef(null);
+  const chosen = tasks.find((x) => x[0] === task);
+  const block = taskBlock(chosen?.[0], body, p?.allowAgentComponents);
+  const canSubmit = ready && !busy && !block;
+  const onSession = (id4) => {
+    setStatus(null);
+    setSid(id4);
+  };
+  const pick = (id4) => {
+    setTask(id4);
+    requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+  };
+  React.useEffect(() => {
+    const read2 = ++accessRead.current;
+    if (sid && p) host.access(sid).then((a) => {
+      if (read2 === accessRead.current) setStatus({ sid, mode: a.project !== p.id ? "unbound" : a.on ? "on" : "off" });
+    }).catch(() => {
+      if (read2 === accessRead.current) setStatus({ sid, mode: "failed" });
+    });
+    return () => {
+      ++accessRead.current;
+    };
+  }, [sid, p?.id, host, attempt]);
+  async function changeAccess() {
+    const next = !continuous;
+    const linked = await submitTask({ task: next ? "on" : "off", sid, body: "", onSession });
+    if (linked) {
+      ++accessRead.current;
+      setSid(linked);
+      setStatus({ sid: linked, mode: next ? "on" : "off" });
+    } else {
+      ++accessRead.current;
+      setStatus(null);
+      retry((n) => n + 1);
+    }
+  }
+  if (!p) {
+    const matches = projects.filter((x) => !x.archived && `${x.title} ${x.code}`.toLowerCase().includes(query.trim().toLowerCase()));
+    return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("p", null, t("先选择或创建工程。只有提交任务后才会调用 Agent。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", onClick: () => open("manual") }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("新建工程")), /* @__PURE__ */ React.createElement("input", { className: "ob-field", type: "search", "aria-label": t("选择工程"), placeholder: t("搜索工程或编号"), value: query, onChange: (e) => setQuery(e.target.value) }), matches.map((x) => /* @__PURE__ */ React.createElement("button", { key: x.id, className: "ob-btn ob-chat-link", disabled: busy, onClick: () => choose(x.id, false, true) }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, x.title), /* @__PURE__ */ React.createElement("code", null, x.code))), !matches.length && query.trim() && /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta", role: "status" }, t("没有匹配的工程")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => setQuery("") }, t("清除搜索"))));
+  }
+  return /* @__PURE__ */ React.createElement("form", { className: "ob-stack ob-task-menu", "aria-busy": busy, "data-modified": !!body.trim(), onSubmit: (event) => {
+    event.preventDefault();
+    if (canSubmit) submitTask({ task, sid, body, onSession });
+  } }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("strong", { className: "ob-grow" }, p.title), /* @__PURE__ */ React.createElement("code", { className: "ob-meta" }, p.code)), /* @__PURE__ */ React.createElement("div", { className: "ob-task-list" }, tasks.map(([id4, title, detail, icon]) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: id4,
+      type: "button",
+      className: "ob-btn",
+      "aria-pressed": task === id4,
+      disabled: busy || id4 === "component" && !p.allowAgentComponents,
+      title: t(detail),
+      onClick: () => pick(id4)
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: icon }),
+    /* @__PURE__ */ React.createElement("span", null, t(title)),
+    /* @__PURE__ */ React.createElement("code", null, id4),
+    /* @__PURE__ */ React.createElement("small", null, t(detail))
+  ))), !p.allowAgentComponents && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet ob-meta", disabled: busy, onClick: () => open("settings", { task, sid, body }) }, /* @__PURE__ */ React.createElement(Icon, { name: "settings", size: 14 }), t("在工程设置中允许 Agent 创建新组件")), chosen && /* @__PURE__ */ React.createElement("div", { className: "ob-stack ob-task-input" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("strong", { className: "ob-grow" }, t("本次任务要求")), !!p.goal && !body.trim() && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: () => {
+    setBody(p.goal);
+    input.current?.focus();
+  } }, t("填入工程目标"))), /* @__PURE__ */ React.createElement("textarea", { ref: input, className: "ob-field", "aria-label": t("本次任务要求"), placeholder: t("这次想让 Agent 做什么？"), rows: 3, maxLength: 16e3, required: true, disabled: busy, value: body, onChange: (e) => setBody(e.target.value) })), !!sessionId && !current && /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("这是专用定时对话，请在普通对话中提交任务。")), !current && /* @__PURE__ */ React.createElement("label", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("在哪个对话中执行")), /* @__PURE__ */ React.createElement("select", { className: "ob-field ob-grow", value: sid, onChange: (e) => onSession(e.target.value), disabled: busy }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("新建观测站对话")), sid && !sessions.includes(sid) && /* @__PURE__ */ React.createElement("option", { value: sid, disabled: true }, t("对话关联已变更，请重新选择")), sessions.map((s) => /* @__PURE__ */ React.createElement("option", { key: s, value: s }, host.sessionTitle(s))))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta", role: "status" }, t({ on: "这个对话中的后续消息也可以操作工程。", off: "Agent 只在本次任务中访问工程。", failed: "暂时无法核对连续模式", loading: "读取中", unbound: "对话关联已变更，请重新选择" }[access])), ready ? /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: changeAccess }, continuous ? "/ob off" : "/ob on", " · ", t(continuous ? "立即关闭" : sid ? "开启连续模式" : "新建对话并开启连续模式")) : access !== "loading" && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => {
+    setStatus(null);
+    retry((n) => n + 1);
+  } }, t("重新读取"))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-task-bottom" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: close }, t("取消")), /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta", role: "status" }, !busy && ready && t(block || (!sid ? "提交时将新建对话" : "将在所选对话中排队"))), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "ob-btn ob-primary", disabled: !canSubmit }, /* @__PURE__ */ React.createElement(Icon, { name: "send" }), t(busy ? "处理中…" : "提交任务"))));
+}
+
+// ui/path-model.js
+var uid = () => crypto.randomUUID();
+var directions = {
+  e: [1, 0, "→"],
+  se: [1, 1, "↘"],
+  s: [0, 1, "↓"],
+  sw: [-1, 1, "↙"],
+  w: [-1, 0, "←"],
+  nw: [-1, -1, "↖"],
+  n: [0, -1, "↑"],
+  ne: [1, -1, "↗"]
+};
+var distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+var mix = (a, b, t = 0.5) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+function offset(origin, direction = "e", length = 196) {
+  const [x, y] = directions[direction];
+  const factor = length / Math.hypot(x, y);
+  return { x: origin.x + x * factor, y: origin.y + y * factor };
+}
+function snapDirection(origin, point2) {
+  const index = Math.round(Math.atan2(point2.y - origin.y, point2.x - origin.x) * 4 / Math.PI);
+  return offset(origin, Object.keys(directions)[(index + 8) % 8], distance(origin, point2));
+}
+function unplaced(graph, records) {
+  const placed = new Set(graph.nodes.flatMap((n) => n.recordIds || []));
+  return records.filter((r) => !placed.has(r.id));
+}
+function readDrop(raw, records) {
+  if (!raw || raw.length > 1e6) return [];
+  try {
+    const ids = JSON.parse(raw);
+    if (!Array.isArray(ids) || ids.length > pathLimits.references) return [];
+    const available = new Set(records.map((r) => r.id));
+    return [...new Set(ids)].filter((id4) => available.has(id4));
+  } catch {
+    return [];
+  }
+}
+function nodeInfo(node2, byId) {
+  const records = (node2.recordIds || []).map((id4) => byId.get(id4)).filter(Boolean);
+  return { records, label: node2.label || records[0]?.title, date: node2.date || records[0] && dateOf(records[0]) || "" };
+}
+function pathFrame(graph) {
+  const vertical = ["n", "s"].includes(graph.direction);
+  let left = vertical ? -54 : -100, right = 100, top = -86, bottom = 86;
+  for (const node2 of graph.nodes) {
+    const faces = [node2.labelPosition || graph.labelPosition || "bottom", node2.datePosition || graph.datePosition || "top"];
+    const both = faces.includes("bottom") || faces.includes("top");
+    left = Math.min(left, node2.x - (faces.includes("left") ? 224 : both ? 100 : 54));
+    right = Math.max(right, node2.x + (faces.includes("right") ? 224 : both ? 100 : 54));
+    top = Math.min(top, node2.y - (faces.includes("top") ? 108 : 54));
+    bottom = Math.max(bottom, node2.y + (faces.includes("bottom") ? 108 : 54));
+  }
+  for (const edge of graph.edges) for (const p of edge.points || []) {
+    left = Math.min(left, p.x - 16);
+    right = Math.max(right, p.x + 16);
+    top = Math.min(top, p.y - 16);
+    bottom = Math.max(bottom, p.y + 16);
+  }
+  return { left, top, width: Math.ceil(right - left), height: Math.ceil(bottom - top) };
+}
+function pathPoint(frame, bounds2, scale, client) {
+  return {
+    x: frame.left + (client.clientX - bounds2.left) / scale,
+    y: frame.top + (client.clientY - bounds2.top) / scale
+  };
+}
+function pathScroll(frame, view, targets, previous) {
+  function position2(axis, start, dimension, extent, scroll) {
+    let value = previous?.[scroll] ?? 0;
+    if (targets.length) {
+      const offsets = targets.map((n) => n[axis] - frame[start]);
+      const low = Math.min(...offsets), high = Math.max(...offsets);
+      const center = high - low + 48 <= view[extent] ? (low + high) / 2 : offsets.at(-1);
+      value = center - view[extent] / 2;
+    }
+    return Math.max(0, Math.min(frame[dimension] - view[extent], value));
+  }
+  return {
+    scrollLeft: position2("x", "left", "width", "clientWidth", "scrollLeft"),
+    scrollTop: position2("y", "top", "height", "clientHeight", "scrollTop")
+  };
+}
+function connectedIds(graph, source) {
+  const adjacent = /* @__PURE__ */ new Set([source.id]);
+  for (const edge of graph.edges) {
+    if (edge.from === source.id) adjacent.add(edge.to);
+    if (edge.to === source.id) adjacent.add(edge.from);
+  }
+  return adjacent;
+}
+function references(widgetId, node2, records) {
+  return records.map((record) => ({
+    widgetId,
+    recordId: record.id,
+    version: record.version || 1,
+    ...node2 && { nodeId: node2.id }
+  }));
+}
+function withinBox(nodes, first, last) {
+  return nodes.filter((n) => n.x >= Math.min(first.x, last.x) && n.x <= Math.max(first.x, last.x) && n.y >= Math.min(first.y, last.y) && n.y <= Math.max(first.y, last.y));
+}
+function editNode(graph, id4, patch) {
+  return { ...graph, nodes: graph.nodes.map((n) => n.id === id4 ? { ...n, ...patch } : n) };
+}
+function moveNodes(graph, ids, dx, dy) {
+  if (!ids.size || dx === 0 && dy === 0) return graph;
+  const shift = (point2) => ({ ...point2, x: point2.x + dx, y: point2.y + dy });
+  const nodes = graph.nodes.map((n) => ids.has(n.id) ? shift(n) : n);
+  const edges = ids.size === 1 ? graph.edges : graph.edges.map((e) => e.points?.length && ids.has(e.from) && ids.has(e.to) ? { ...e, points: e.points.map(shift) } : e);
+  return { ...graph, nodes, edges };
+}
+function editEdge(graph, id4, patch) {
+  return { ...graph, edges: graph.edges.map((e) => e.id === id4 ? { ...e, ...patch } : e) };
+}
+function removeNode(graph, id4) {
+  return { ...graph, nodes: graph.nodes.filter((n) => n.id !== id4), edges: graph.edges.filter((e) => e.from !== id4 && e.to !== id4) };
+}
+function route(from, to, type = "line") {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const bend2 = Math.min(52, Math.hypot(dx, dy) / 3);
+  const normal = (t) => {
+    const { x, y } = mix(from, to, t);
+    const k = bend2 / (Math.hypot(dx, dy) || 1);
+    return { x: x + k * dy, y: y - k * dx };
+  };
+  if (type === "curve") return { type, points: [normal(1 / 3), normal(2 / 3)] };
+  if (type === "polyline") return { type, points: [dx && dy ? { x: to.x, y: from.y } : normal(0.5)] };
+  return { type, points: [] };
+}
+var join = (from, to, type) => ({ id: uid(), from: from.id, to: to.id, ...route(from, to, type) });
+function connect(graph, from, to) {
+  if (!from || !to || from.id === to.id || graph.edges.some((e) => e.from === from.id && e.to === to.id || e.from === to.id && e.to === from.id)) return graph;
+  return { ...graph, edges: [...graph.edges, join(from, to, graph.lineType)] };
+}
+function appendRecords(graph, ids, from = graph.nodes.at(-1), point2) {
+  const nodes = graph.nodes.slice(), edges = graph.edges.slice();
+  for (const id4 of ids) {
+    const position2 = point2 || (from ? offset(from, graph.direction, graph.step) : { x: 0, y: 0 });
+    const node2 = { id: uid(), x: position2.x, y: position2.y, recordIds: id4 ? [id4] : [] };
+    nodes.push(node2);
+    if (from) edges.push(join(from, node2, graph.lineType));
+    from = node2;
+    point2 = null;
+  }
+  return { ...graph, nodes, edges };
+}
+function extend(graph, from, point2) {
+  return appendRecords(graph, [null], from, point2);
+}
+function arrange(graph, records, settings2, preset = false) {
+  const config = preset ? { ...timelineDefaults, lineType: "line" } : settings2;
+  const base = preset ? appendRecords({ ...graph, ...config }, unplaced(graph, records).map((r) => r.id)) : graph;
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const rows = base.nodes.map((n) => ({ n, time: Date.parse(nodeInfo(n, byId).date) }));
+  if (config.order === "asc" || config.order === "desc") {
+    rows.sort((a, b) => Number(isNaN(a.time)) - Number(isNaN(b.time)) || (a.time - b.time) * (config.order === "asc" ? 1 : -1));
+  }
+  const gaps = rows.slice(1).map((r, i) => Math.abs(r.time - rows[i].time) || 0);
+  const unit = Math.min(...gaps.filter(Boolean));
+  const step = config.step || 196;
+  const lengths = gaps.map((gap) => config.spacing === "time" && gap ? step * gap / unit : step);
+  const extra = lengths.reduce((total, n) => total + n - step, 0);
+  const scale = Math.min(1, (pathLimits.coordinate - 1 - lengths.length * step) / (extra || 1));
+  let length = 0;
+  const nodes = rows.map(({ n }, i) => {
+    if (i) length += step + (lengths[i - 1] - step) * scale;
+    return { ...n, ...offset({ x: 0, y: 0 }, config.direction, length) };
+  });
+  const before = new Map(base.nodes.map((n) => [n.id, n])), after = new Map(nodes.map((n) => [n.id, n]));
+  const chain = base.edges.length === nodes.length - 1 && base.edges.every((e, i) => e.from === base.nodes[i].id && e.to === base.nodes[i + 1].id);
+  const edges = base.edges.map((edge, i) => {
+    const a = before.get(edge.from), b = before.get(edge.to);
+    const u = chain ? nodes[i] : after.get(edge.from), v = chain ? nodes[i + 1] : after.get(edge.to);
+    const next = { ...edge, from: u.id, to: v.id };
+    if (edge.points?.length) next.points = edge.points.map((p, j) => {
+      const t = (j + 1) / (edge.points.length + 1);
+      const old = mix(a, b, t), position2 = mix(u, v, t);
+      return { x: position2.x + p.x - old.x, y: position2.y + p.y - old.y };
+    });
+    return next;
+  });
+  return { ...base, ...config, nodes, edges };
+}
+function subdivide([a, b, c, d], t) {
+  const ab = mix(a, b, t), bc = mix(b, c, t), cd = mix(c, d, t);
+  const left = mix(ab, bc, t), right = mix(bc, cd, t);
+  return { point: mix(left, right, t), first: [ab, left], last: [right, cd] };
+}
+function splitCurve(points, target) {
+  if (!target) return subdivide(points, 0.5);
+  const at = (t) => distance(target, subdivide(points, t).point);
+  let index = 0, best = Infinity;
+  for (let i = 0; i <= 64; i++) {
+    const d = at(i / 64);
+    if (d < best) {
+      best = d;
+      index = i;
+    }
+  }
+  let low = Math.max(0, (index - 1) / 64), high = Math.min(1, (index + 1) / 64);
+  for (let i = 0; i < 32; i++) {
+    const a = (2 * low + high) / 3, b = (low + 2 * high) / 3;
+    if (at(a) < at(b)) high = b;
+    else low = a;
+  }
+  return subdivide(points, (low + high) / 2);
+}
+function splitLine(points, target) {
+  let best = Infinity, hit;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], dx = b.x - a.x, dy = b.y - a.y;
+    const t = target ? ((target.x - a.x) * dx + (target.y - a.y) * dy) / (dx * dx + dy * dy || 1) : 0.5;
+    const point2 = mix(a, b, Math.max(0, Math.min(1, t)));
+    const d = target ? distance(target, point2) : -distance(a, b);
+    if (d >= best) continue;
+    best = d;
+    hit = { point: point2, first: points.slice(1, i), last: points.slice(i, -1) };
+  }
+  if (hit.first.length && distance(hit.first.at(-1), hit.point) < 1e-6) hit.first.pop();
+  if (hit.last.length && distance(hit.last[0], hit.point) < 1e-6) hit.last.shift();
+  return hit;
+}
+function moreBends(edge, from, to) {
+  const { point: point2, first, last } = splitLine([from, ...edge.points || [], to]);
+  return { type: "polyline", points: [...first, point2, ...last] };
+}
+function insertNode(graph, edge, target, recordIds2 = []) {
+  const from = graph.nodes.find((n) => n.id === edge.from), to = graph.nodes.find((n) => n.id === edge.to);
+  const path = [from, ...edge.points || [], to];
+  const { point: point2, first, last } = edge.type === "curve" ? splitCurve(path, target) : splitLine(path, target);
+  const node2 = { id: uid(), ...point2, recordIds: recordIds2 };
+  const half = (points) => ({ points, type: points.length ? edge.type : "line" });
+  const edges = graph.edges.flatMap((e) => e.id === edge.id ? [
+    { ...edge, to: node2.id, ...half(first) },
+    { ...edge, from: node2.id, id: uid(), ...half(last) }
+  ] : [e]);
+  const nodes = graph.nodes.slice();
+  nodes.splice(nodes.indexOf(to), 0, node2);
+  return { ...graph, nodes, edges };
+}
+
+// ui/path-tools.jsx
+var recordMime2 = "application/x-observatory-records";
+var positions2 = { top: "上方", right: "右侧", bottom: "下方", left: "左侧", hidden: "隐藏" };
+var lineStyles = [
+  ["line", "直线", "M2 13 L24 3"],
+  ["polyline", "折线", "M2 13 H13 V3 H24"],
+  ["curve", "曲线", "M2 13 C6 -5 20 21 24 3"]
+];
+var arrows = Object.fromEntries(Object.entries(directions).map(([key, d]) => [key, d[2]]));
+function Button({ icon, label: label2, children, className = "", ...props }) {
+  return /* @__PURE__ */ React.createElement("button", { type: "button", title: label2, "aria-label": label2, className: `ob-btn ob-quiet ${className}`, ...props }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), children);
+}
+function Choice({ t, label: label2, choices, value, set, inherit, ...props }) {
+  return /* @__PURE__ */ React.createElement(
+    "select",
+    {
+      className: "ob-field",
+      value,
+      title: t(label2),
+      "aria-label": t(label2),
+      ...props,
+      onChange: (e) => set(e.target.value)
+    },
+    inherit && /* @__PURE__ */ React.createElement("option", { value: "" }, t("跟随全图")),
+    Object.entries(choices).map(([key, name2]) => /* @__PURE__ */ React.createElement("option", { key, value: key }, t(name2)))
+  );
+}
+function LineStyle({ t, graph, edge, from, to, save, saving }) {
+  const scope = t(edge ? "这段连线" : "新连线样式");
+  const current = edge?.type || graph.lineType || "line";
+  function change(type) {
+    if (current === type) return;
+    return save(edge ? editEdge(graph, edge.id, route(from, to, type)) : { ...graph, lineType: type });
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: "op-styles", role: "group", "aria-label": scope, "data-current": !!edge }, /* @__PURE__ */ React.createElement("span", null, scope), lineStyles.map(([type, label2, d]) => /* @__PURE__ */ React.createElement(
+    Button,
+    {
+      key: type,
+      label: `${scope} · ${t(label2)}`,
+      "aria-pressed": current === type,
+      disabled: saving,
+      onClick: () => change(type)
+    },
+    /* @__PURE__ */ React.createElement(
+      "svg",
+      {
+        width: "26",
+        height: "16",
+        viewBox: "0 0 26 16",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: "1.8",
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true",
+        focusable: "false"
+      },
+      /* @__PURE__ */ React.createElement("path", { d })
+    ),
+    /* @__PURE__ */ React.createElement("span", null, t(label2))
+  )));
+}
+function LabelPositions({ t, state, update, inherit }) {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, [["labelPosition", "标签位置"], ["datePosition", "日期位置"]].map(([key, label2]) => /* @__PURE__ */ React.createElement("label", { key }, t(label2), /* @__PURE__ */ React.createElement(
+    Choice,
+    {
+      ...{ t, label: label2, inherit },
+      choices: positions2,
+      value: state[key] || "",
+      set: (value) => update(key, value || void 0)
+    }
+  ))));
+}
+function LayoutOptions({ t, graph, records, save, close }) {
+  const [settings2, set] = React.useState(() => ({
+    direction: graph.direction || "e",
+    step: graph.step || 196,
+    order: graph.order || "manual",
+    spacing: graph.spacing || "equal",
+    labelPosition: graph.labelPosition || "bottom",
+    datePosition: graph.datePosition || "top"
+  }));
+  const update = (key, value) => set({ ...settings2, [key]: value });
+  const submit = async (event) => {
+    event.preventDefault();
+    const action3 = event.nativeEvent.submitter?.value;
+    const next = action3 === "preset" ? arrange(graph, records, {}, true) : action3 === "arrange" ? arrange(graph, records, settings2) : { ...graph, ...settings2 };
+    if (await save(next)) close();
+  };
+  return /* @__PURE__ */ React.createElement("form", { className: "op-options", onSubmit: submit }, /* @__PURE__ */ React.createElement("div", { className: "op-fields" }, /* @__PURE__ */ React.createElement("label", null, t("延伸方向"), /* @__PURE__ */ React.createElement(Choice, { t, label: "延伸方向", choices: arrows, value: settings2.direction, set: (v) => update("direction", v) })), /* @__PURE__ */ React.createElement("label", null, t("间距"), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "number",
+      className: "ob-field",
+      min: pathLimits.minStep,
+      max: pathLimits.maxStep,
+      required: true,
+      value: settings2.step,
+      onChange: (e) => update("step", e.target.value && Number(e.target.value))
+    }
+  )), /* @__PURE__ */ React.createElement("label", null, t("节点顺序"), /* @__PURE__ */ React.createElement(
+    Choice,
+    {
+      t,
+      label: "节点顺序",
+      choices: { manual: "原顺序", asc: "最早在前", desc: "最新在前" },
+      value: settings2.order,
+      set: (v) => update("order", v)
+    }
+  )), /* @__PURE__ */ React.createElement("label", null, t("节点间隔"), /* @__PURE__ */ React.createElement(
+    Choice,
+    {
+      t,
+      label: "节点间隔",
+      choices: { equal: "等距", time: "按时间间隔" },
+      value: settings2.spacing,
+      set: (v) => update("spacing", v)
+    }
+  )), /* @__PURE__ */ React.createElement(LabelPositions, { ...{ t, update }, state: settings2 })), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("重排会移动已有节点。时间线预设还会按日期排入待安排资料。")), /* @__PURE__ */ React.createElement("div", { className: "op-row" }, /* @__PURE__ */ React.createElement(Button, { type: "submit", value: "save", label: t("保留位置，仅保存设置") }, t("仅保存设置")), /* @__PURE__ */ React.createElement(Button, { type: "submit", value: "arrange", className: "op-main", label: t("按设置重排") }, t("按设置重排")), /* @__PURE__ */ React.createElement(Button, { type: "submit", value: "preset", icon: "clock", label: t("时间线预设") }, t("时间线预设"))));
+}
+function NodeForm({ t, graph, node: node2, save, close, designing, saving }) {
+  const [base] = React.useState(() => ({
+    label: node2.label,
+    date: node2.date,
+    labelPosition: node2.labelPosition,
+    datePosition: node2.datePosition
+  }));
+  const [draft, set] = React.useState(() => ({ ...base, label: base.label || "", date: base.date || "" }));
+  const [discard, setDiscard] = React.useState(false);
+  const editor = React.useRef();
+  React.useLayoutEffect(() => {
+    if (!discard) editor.current?.querySelector("input,select")?.focus({ preventScroll: true });
+  }, [discard]);
+  const modified = Object.keys(base).some((key) => (base[key] || "") !== (draft[key] || ""));
+  const changed = Object.keys(base).some((key) => base[key] !== node2[key]);
+  const update = (key, value) => set({ ...draft, [key]: value });
+  const cancel = () => {
+    if (saving) return;
+    if (modified) setDiscard(!discard);
+    else close();
+  };
+  return /* @__PURE__ */ React.createElement("form", { className: "op-options op-node-form", ref: editor, "data-modified": modified, "aria-busy": saving, onKeyDown: (e) => {
+    if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
+    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  }, onSubmit: async (e) => {
+    e.preventDefault();
+    if (changed || discard || saving) return;
+    if (!modified || await save(editNode(graph, node2.id, draft), [], e.currentTarget)) close();
+  } }, /* @__PURE__ */ React.createElement("fieldset", { disabled: saving || discard, className: "op-fields" }, !designing && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { className: "op-text" }, t("节点标签"), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      className: "ob-field",
+      maxLength: pathLimits.label,
+      placeholder: t("默认显示资料标题"),
+      value: draft.label,
+      onChange: (e) => update("label", e.target.value)
+    }
+  )), /* @__PURE__ */ React.createElement("label", null, t("节点日期"), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      className: "ob-field",
+      type: "date",
+      min: "0001-01-01",
+      max: "9999-12-31",
+      value: draft.date,
+      onChange: (e) => update("date", e.target.value)
+    }
+  ))), /* @__PURE__ */ React.createElement(LabelPositions, { ...{ t, update }, state: draft, inherit: true })), discard ? /* @__PURE__ */ React.createElement("div", { className: "op-row", role: "alert" }, /* @__PURE__ */ React.createElement("span", null, t("放弃未保存的节点修改？")), /* @__PURE__ */ React.createElement(Button, { className: "op-main", autoFocus: true, label: t("继续编辑"), onClick: () => setDiscard(false) }, t("继续编辑")), /* @__PURE__ */ React.createElement(Button, { className: "op-danger", label: t("放弃修改"), onClick: close }, t("放弃修改"))) : /* @__PURE__ */ React.createElement("div", { className: "op-row" }, /* @__PURE__ */ React.createElement(Button, { label: t("取消"), disabled: saving, onClick: cancel }, t("取消")), /* @__PURE__ */ React.createElement(Button, { type: "submit", disabled: saving || changed, icon: "check", label: t("保存节点"), className: "op-main" }, t("保存节点")), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t(changed ? "节点内容已更新，请重新打开编辑。" : designing ? "预设只保存标签和日期的位置。" : "留空时沿用关联资料，原资料不变。"))));
+}
+function RecordChoice({ item, node: node2, t, isSelected, choose }) {
+  const active2 = isSelected(item, node2);
+  return /* @__PURE__ */ React.createElement(
+    Button,
+    {
+      className: "op-check",
+      icon: "check",
+      "data-record-id": item.id,
+      "data-node-id": node2?.id,
+      label: `${t(active2 ? "取消选中资料" : "选中资料")} · ${item.title}`,
+      "aria-pressed": active2,
+      title: `${item.title} · ${t("勾选资料时，按住 Shift 可连选。")}`,
+      onClick: (e) => choose(item, node2, e)
+    }
+  );
+}
+function RecordRow({ item, node: node2, editable: editable2, action: action3, context }) {
+  const { t, show, isSelected, selected } = context;
+  const start = (event) => {
+    const ids = isSelected(item, node2) ? [...new Set(selected.map((s) => s.recordId))] : [item.id];
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData(recordMime2, JSON.stringify(ids));
+    event.stopPropagation();
+  };
+  return /* @__PURE__ */ React.createElement("div", { className: "op-row op-record", draggable: editable2, onDragStart: editable2 ? start : void 0 }, editable2 && /* @__PURE__ */ React.createElement(Icon, { name: "grip", size: 13 }), /* @__PURE__ */ React.createElement(RecordChoice, { ...context, ...{ item, node: node2 } }), /* @__PURE__ */ React.createElement("button", { type: "button", className: "op-open", title: [item.title, item.channel, item.author].filter(Boolean).join(" · "), onClick: () => show(item, node2) }, item.unread && /* @__PURE__ */ React.createElement("span", { className: "op-unread", title: t("未读") }), item.title), item.date && /* @__PURE__ */ React.createElement("time", { dateTime: item.date }, item.date.slice(0, 10)), editable2 && /* @__PURE__ */ React.createElement(Button, { icon: node2 ? "detach" : "plus", label: t(node2 ? "解除节点关联" : "排入路径"), onClick: action3 }));
+}
+function NodeTools({
+  graph,
+  node: node2,
+  info,
+  save,
+  widgetId,
+  side,
+  editable: editable2,
+  all,
+  context,
+  attach,
+  editing,
+  setEditing,
+  linking,
+  setLinking,
+  canConnect,
+  pickRecords,
+  close,
+  designing,
+  saving
+}) {
+  const { t } = context;
+  if (editing) return /* @__PURE__ */ React.createElement(NodeForm, { ...{ t, graph, node: node2, save, designing, saving }, close: () => setEditing(false) });
+  if (linking) return /* @__PURE__ */ React.createElement("section", { className: "op-row op-panel", "aria-label": t("连接节点") }, /* @__PURE__ */ React.createElement("strong", null, t("节点"), " ", info.number), /* @__PURE__ */ React.createElement(Button, { icon: "close", label: t("取消连接"), onClick: () => setLinking(false) }, t("取消连接")), /* @__PURE__ */ React.createElement("span", { className: "ob-meta", role: "status" }, t("点选图中的节点，或在上方选择终点。")));
+  const missing = (node2.recordIds?.length || 0) - info.records.length;
+  const bound = new Set(node2.recordIds);
+  const available = editable2 && !designing ? all.filter((r) => !bound.has(r.id)) : [];
+  return /* @__PURE__ */ React.createElement("section", { className: "op-panel", "aria-label": t("节点详情") }, /* @__PURE__ */ React.createElement("div", { className: "op-row" }, /* @__PURE__ */ React.createElement("strong", null, t("节点"), " ", info.number), editable2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Button, { icon: "edit", label: t(designing ? "调整标签和日期位置" : "编辑标签和日期"), disabled: saving, onClick: () => setEditing(true) }, t("编辑")), graph.nodes.length > 1 && /* @__PURE__ */ React.createElement(
+    Button,
+    {
+      icon: "arrow",
+      label: t("连接到已有节点"),
+      disabled: !canConnect || saving,
+      title: t(canConnect ? "连接到已有节点" : "没有其他可连接的节点"),
+      onClick: () => setLinking(true)
+    },
+    t("连接节点")
+  ), /* @__PURE__ */ React.createElement(
+    Button,
+    {
+      icon: "trash",
+      className: "op-danger",
+      label: t("移除节点和相邻连线，保留资料"),
+      onClick: async () => {
+        if (await save(removeNode(graph, node2.id))) close();
+      }
+    }
+  )), /* @__PURE__ */ React.createElement(Button, { className: "op-end", icon: "close", label: t("关闭"), onClick: close })), (pickRecords || editable2 && !designing) && /* @__PURE__ */ React.createElement("div", { className: "op-row" }, pickRecords, editable2 && !designing && /* @__PURE__ */ React.createElement("span", { draggable: true, className: "op-link", title: t("拖到便签以关联此节点"), onDragStart: (e) => {
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("application/x-observatory-node", JSON.stringify({ widgetId, nodeId: node2.id, ...side && { side } }));
+  } }, /* @__PURE__ */ React.createElement(Icon, { name: "link", size: 15 }), t("节点链接")), !!available.length && /* @__PURE__ */ React.createElement(
+    "select",
+    {
+      className: "ob-field op-add",
+      value: "",
+      "aria-label": t("关联资料"),
+      onChange: (e) => {
+        if (e.target.value) return attach(node2, [e.target.value]);
+      }
+    },
+    /* @__PURE__ */ React.createElement("option", { value: "" }, t("关联资料")),
+    available.map((item) => /* @__PURE__ */ React.createElement("option", { key: item.id, value: item.id }, [item.title, item.channel, item.date?.slice(0, 10)].filter(Boolean).join(" · ")))
+  )), info.records.map((item) => /* @__PURE__ */ React.createElement(
+    RecordRow,
+    {
+      key: item.id,
+      ...{ item, node: node2, context, editable: editable2 },
+      action: () => save(editNode(graph, node2.id, { recordIds: node2.recordIds.filter((id4) => id4 !== item.id) }))
+    }
+  )), missing > 0 && /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("部分关联资料当前不可见")), editable2 && /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("点箭头延伸或分叉，拖动可指定长度。")));
+}
+function EdgeTools({ t, graph, edge, from, to, save, insert, close, control }) {
+  const change = (patch) => save(editEdge(graph, edge.id, patch));
+  const bends = edge.type === "polyline";
+  return /* @__PURE__ */ React.createElement("section", { className: "op-row op-panel", "aria-label": t("编辑连线") }, /* @__PURE__ */ React.createElement(Button, { icon: "plus", label: t("插入节点"), onClick: () => insert(edge) }, t("插入节点")), edge.type !== "curve" && /* @__PURE__ */ React.createElement(
+    Button,
+    {
+      label: t("增加折点"),
+      disabled: edge.points?.length >= pathLimits.points,
+      onClick: () => change(moreBends(edge, from, to))
+    },
+    t("增加折点")
+  ), bends && /* @__PURE__ */ React.createElement(Button, { label: t("移除折点"), onClick: () => {
+    const remove = control < edge.points.length ? control : edge.points.length - 1;
+    const points = edge.points.filter((_, i) => i !== remove);
+    change({ type: points.length ? "polyline" : "line", points });
+  } }, t("移除折点")), /* @__PURE__ */ React.createElement(
+    Button,
+    {
+      icon: "trash",
+      className: "op-danger",
+      label: t("移除连线"),
+      onClick: async () => {
+        if (await save({ ...graph, edges: graph.edges.filter((e) => e !== edge) })) close();
+      }
+    }
+  ), /* @__PURE__ */ React.createElement(Button, { className: "op-end", icon: "close", label: t("关闭"), onClick: close }), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("上方的样式只应用到这段连线。拖动控制点调整形状，双击连线插入节点。")));
+}
+
+// ui/path.css
+var path_default = ".obv .op-path {\n  container: op-path / inline-size;\n  display: flex;\n  flex-flow: column;\n  width: 100%; height: 100%; min-height: 0; min-width: 0;\n  overflow: auto; overflow-anchor: none; overscroll-behavior: contain;\n  color: var(--ob-ink); font-size: 12px; line-height: 1.45;\n}\n.obv .op-path > * { flex: none }\n.obv .fb-content:has(> .op-path) { display: flex; flex-direction: column }\n.obv .fb-content > .op-path { flex: 1; height: auto; container-type: size }\n.obv .op-path :where(button, select, input) { font-size: 12px; line-height: 1.4 }\n.obv .op-path .ob-btn, .obv .op-path .ob-field {\n  font-size: 12px; line-height: 1.4; min-height: 27px; padding: 4px 7px; border-radius: 7px; gap: 4px;\n}\n.obv .op-path .ob-btn:has(>svg:only-child) { padding: 4px }\n.obv .op-path select.ob-field { width: auto; max-width: 100% }\n.obv .op-path .op-main { color: var(--ob-accent); background: var(--ob-tint); border-color: var(--ob-line) }\n.obv .op-path .op-danger, .obv .op-path .op-danger:hover { color: var(--ob-bad) }\n.obv .op-row { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 4px }\n.obv .op-row .op-end { margin-inline-start: auto }\n.obv .op-toolbar { padding: 5px 8px }\n.obv .op-path .op-toolbar .op-jump { width: 8.5em; min-width: 0; flex: 1 1 8.5em; max-width: 17em; margin-inline-start: auto }\n.obv .op-path .op-toolbar .op-end { margin-inline-start: 0 }\n.obv .op-toolbar .ob-meta { margin-inline-start: 5px; font-variant-numeric: tabular-nums }\n.obv .op-toolbar .ob-btn[aria-expanded=true] { color: var(--ob-accent); background: var(--ob-tint) }\n.obv .op-styles {\n  display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 2px;\n  background: var(--ob-subtle); border: 1px solid var(--ob-line); border-radius: 9px;\n}\n.obv .op-styles > span { min-width: 6em; padding: 0 5px; text-align: center; color: var(--ob-muted); font-weight: 500 }\n.obv .op-styles[data-current=true] { border-color: var(--ob-accent) }\n.obv .op-styles[data-current=true] > span { color: var(--ob-accent) }\n.obv .op-path .op-styles .ob-btn { padding: 3px 5px; min-height: 25px; border-radius: 6px }\n.obv .op-path .op-styles .ob-btn[aria-pressed=true] {\n  background: var(--ob-bg); border-color: var(--ob-accent); color: var(--ob-accent);\n}\n.obv .op-path .op-viewport {\n  position: relative; flex: 1 0 108px; min-height: 108px; width: 100%; min-width: 0; overflow: auto; isolation: isolate;\n  border-block: 1px solid var(--ob-line); background-color: var(--ob-bg);\n  background-image: radial-gradient(var(--ob-line) .85px, transparent .95px);\n  background-size: 18px 18px; background-attachment: local; scrollbar-width: thin;\n}\n.obv .op-viewport:focus-visible, .obv .op-viewport.op-over { outline: 2px solid var(--ob-accent); outline-offset: -2px }\n.obv .ow-reading > .op-path { height: auto }\n.obv .ow-reading .op-path .op-viewport { flex: 0 0 clamp(210px, 38dvh, 380px) }\n.obv .op-path > .op-tray { flex: 0 1 auto; min-height: 0; min-width: 0; max-height: 44%; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain }\n.obv .op-tray:has(> .op-panel, > .op-options, > .op-waiting, > [role=alert]) { min-height: 46px }\n.obv .op-path > .op-tray:empty { display: none }\n.obv .op-path[data-editing=true] > .op-tray { max-height: 72% }\n.obv .op-path[data-editing=true] > .op-viewport { flex-basis: 56px; min-height: 56px }\n.obv .ow-reading .op-path > .op-tray { max-height: clamp(144px, 32dvh, 340px) }\n.obv .op-path > .op-tray > [role=alert] { padding: 5px 8px }\n.obv .op-sheet { position: relative; min-width: 100%; min-height: 100%; overflow: clip }\n.obv .op-scene { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; user-select: none }\n.obv .op-routes { position: absolute; inset: 0; fill: none; pointer-events: none; stroke-linejoin: round; stroke-linecap: round }\n.obv .op-stroke { stroke: color-mix(in srgb, var(--ob-accent) 54%, var(--ob-border)); stroke-width: 2.35 }\n.obv .op-hit { stroke: transparent; stroke-width: 16px; cursor: pointer; pointer-events: stroke }\n.obv .op-line-active .op-stroke, .obv .op-routes g:has(> .op-hit:is(:hover,:focus-visible)) > .op-stroke {\n  stroke: var(--ob-accent); stroke-width: 3.5;\n}\n.obv .op-guide { stroke: var(--ob-accent); stroke-width: 1.5; stroke-dasharray: 4 4 }\n.obv .op-box { fill: color-mix(in srgb, var(--ob-brand) 10%, transparent); stroke: var(--ob-brand); stroke-width: 1.5 }\n.obv .op-origin, .obv .op-anchor { position: absolute; width: 0; height: 0 }\n.obv .op-anchor { --op-gap: 19px; --op-side-gap: 27px }\n.obv .op-anchor:is(:hover,:focus-within) { z-index: 1 }\n.obv .op-anchor.op-active { z-index: 2 }\n.obv .op-anchor.op-handles { --op-gap: 54px; --op-side-gap: var(--op-gap) }\n.obv .op-pin, .obv .op-extend, .obv .op-control {\n  position: absolute; transform: translate(-50%, -50%); display: inline-grid; place-items: center;\n  min-width: 24px; max-width: none; height: 24px; padding: 0 4px; background: var(--ob-bg);\n  color: var(--ob-accent); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;\n  border: 2px solid var(--ob-accent); border-radius: 50px; cursor: grab; touch-action: none;\n}\n/* The anchor is zero-width. Size by the full number, independently of the\n   workbench's overflow-wrap rule and the absolute button's available width. */\n.obv .op-path .op-pin {\n  left: 0; top: 0; display: inline-flex; align-items: center; justify-content: center;\n  width: max-content; min-width: 26px; max-width: none; height: 26px; padding: 0 5px;\n  white-space: nowrap; overflow-wrap: normal; word-break: normal; text-align: center;\n  line-height: 1; letter-spacing: normal; font-size: 12px; font-variant-numeric: tabular-nums;\n}\n.obv .op-pin:active, .obv .op-control:active, .obv .op-label:active { cursor: grabbing }\n.obv .op-picked:not(.op-active,.op-hover) .op-pin { background: var(--ob-tint); box-shadow: 0 0 0 3px var(--ob-tint) }\n.obv .op-active .op-pin, .obv .op-hover .op-pin, .obv .op-control[aria-pressed=true] {\n  color: var(--ob-bg); background: var(--ob-accent); box-shadow: 0 0 0 4px var(--ob-tint);\n}\n.obv .op-extend {\n  min-width: 24px; height: 24px; font-size: 16px; line-height: 1; font-weight: 400;\n  padding: 0; background: var(--ob-bg); border: 1px solid var(--ob-border); cursor: crosshair;\n}\n.obv .op-extend:is(:hover,:focus-visible) { border-color: var(--ob-accent); background: var(--ob-tint) }\n.obv .op-control { min-width: 14px; height: 14px; padding: 0; border-radius: 4px; z-index: 3 }\n.obv .op-control::before { content: ''; position: absolute; inset: -5px }\n.obv .op-caption {\n  position: absolute; display: flex; align-items: center; width: max-content; max-width: 162px;\n  background: color-mix(in srgb, var(--ob-bg) 95%, transparent); border-radius: 6px;\n}\n.obv .op-caption.op-top { bottom: var(--op-gap); transform: translateX(-50%) }\n.obv .op-caption.op-bottom { top: var(--op-gap); transform: translateX(-50%) }\n.obv .op-caption.op-left { right: var(--op-side-gap); transform: translateY(-50%) }\n.obv .op-caption.op-right { left: var(--op-side-gap); transform: translateY(-50%) }\n.obv .op-active .op-caption, .obv .op-hover .op-caption, .obv .op-caption:hover { background: var(--ob-tint) }\n.obv .op-label, .obv .op-open {\n  padding: 3px 4px; font-size: 12px; font-weight: 500; border: 0; color: var(--ob-ink); background: transparent;\n  white-space: nowrap; text-align: start; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis;\n}\n.obv .op-label { display: flex; flex-direction: column; cursor: grab; touch-action: none }\n.obv .op-path[data-readonly=true] :is(.op-pin,.op-label) { cursor: pointer; touch-action: auto }\n.obv .op-label > span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis }\n.obv .op-path time { font-size: 11px; color: var(--ob-muted); white-space: nowrap; font-variant-numeric: tabular-nums }\n.obv .op-caption .op-check, .obv .op-record .op-check { align-self: center; flex: none; border: 1px solid var(--ob-line); min-height: 22px; height: 22px; width: 22px }\n.obv .op-check[aria-pressed=true] { border-color: var(--ob-accent) }\n.obv .op-unread { display: inline-block; vertical-align: middle; width: 6px; height: 6px; border-radius: 50%; margin-inline-end: 4px; background: var(--ob-brand) }\n.obv .op-count { position: absolute; top: -9px; left: 100%; font-size: 10px; color: var(--ob-accent); padding: 1px 3px; border-radius: 6px; background: var(--ob-tint); pointer-events: none }\n.obv .op-empty {\n  display: grid; justify-items: center; align-content: center; position: absolute; inset: 12px; gap: 8px;\n  text-align: center; color: var(--ob-muted); pointer-events: none;\n}\n.obv .op-empty .op-row { justify-content: center }\n.obv .op-empty .ob-btn { pointer-events: auto }\n.obv .op-options, .obv .op-panel, .obv .op-waiting { padding: 6px 9px; min-width: 0 }\n.obv .op-options { display: grid; gap: 8px; background: var(--ob-subtle) }\n.obv .op-fields { display: grid; gap: 7px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr)) }\n.obv .op-node-form .op-fields { min-inline-size: 0; border: 0; margin: 0; padding: 0 }\n.obv .op-fields label { min-width: 0; display: grid; gap: 3px; color: var(--ob-muted) }\n.obv .op-fields label .ob-field { color: var(--ob-ink); width: 100% }\n.obv .op-help { padding: 5px 10px }\n.obv .op-panel > .op-row + .op-row { margin-top: 4px }\n.obv .op-panel select.op-add { max-width: 156px; margin-inline-start: auto }\n.obv .op-waiting { border-top: 1px solid var(--ob-line) }\n.obv .op-link { cursor: grab; padding: 4px; color: var(--ob-accent); display: inline-flex; align-items: center; gap: 4px }\n.obv .op-record { flex-wrap: nowrap; color: var(--ob-muted); gap: 4px; min-height: 31px }\n.obv .op-record[draggable=true] { cursor: grab }\n.obv .op-open { flex: 1 }\n.obv .op-open:hover, .obv .op-open:focus-visible { color: var(--ob-accent); text-decoration: underline }\n@container op-path (max-width: 710px) {\n  .obv .op-styles { order: 1; flex-basis: 100% }\n  .obv .op-styles .ob-btn { flex: 1 }\n}\n@container op-path (max-width: 422px) {\n  .obv .op-toolbar .op-end > span { display: none }\n  .obv .op-path .op-toolbar .op-jump { flex-basis: 7em }\n}\n@container op-path (max-width: 340px) {\n  .obv .op-toolbar .ob-meta, .obv .op-record time, .obv .op-styles .ob-btn > span { display: none }\n  .obv .op-toolbar > .ob-btn > span { display: none }\n  .obv .op-path .op-toolbar .ob-btn, .obv .op-path .op-toolbar .ob-field { padding-inline: 4px }\n}\n/* The fixed-height canvas has room for both regions even when zoomed in.\n   Reading mode stays content-sized and only participates in width queries. */\n@container op-path (max-height: 238px) {\n  .obv .op-path .op-viewport { flex-basis: 70px; min-height: 70px }\n  .obv .op-path .op-toolbar { padding-block: 3px; gap: 2px }\n  .obv .op-path .op-toolbar > .ob-btn > span { display: none }\n  .obv .op-path .op-toolbar .op-styles { padding-block: 0 }\n  .obv .op-path .op-tray:has(> .op-panel, > .op-options, > .op-waiting, > [role=alert]) { min-height: 39px }\n  .obv .op-path .op-panel { padding-block: 4px }\n}\n@container op-path (min-width: 360px) {\n  .obv .op-fields .op-text { grid-column: span 2 }\n}\n";
+
+// ui/path.jsx
+var pathEnglish = {
+  "路径图": "Path diagram",
+  "添加节点": "Add node",
+  "添加起点": "Start a path",
+  "节点": "Node",
+  "节点详情": "Node details",
+  "节点标签": "Node label",
+  "编辑标签和日期": "Edit label and date",
+  "节点日期": "Node date",
+  "编辑": "Edit",
+  "移除节点和相邻连线，保留资料": "Remove this node and its connections. Keep records.",
+  "节点链接": "Node link",
+  "拖到便签以关联此节点": "Drag onto a note to link this node",
+  "待安排": "Unplaced",
+  "排入路径": "Add to path",
+  "全部排入": "Append all",
+  "关联资料": "Link record",
+  "解除节点关联": "Unlink record",
+  "部分关联资料当前不可见": "Some linked records are currently hidden",
+  "拖入资料，或双击空白处添加节点。": "Drop records here or double-click to add a node.",
+  "从空白处拖动可框选节点。按住 Shift、Ctrl 或 ⌘ 点选可增减节点。": "Drag from empty space to select nodes. Hold Shift, Ctrl or ⌘ and click to add or remove a node.",
+  "点选连线可改样式，双击可插入节点。": "Click a connection to change its style. Double-click to insert a node.",
+  "已选节点": "Selected nodes",
+  "取消选择节点": "Clear node selection",
+  "定位节点": "Go to node",
+  "回到选中节点": "Return to selection",
+  "选择终点": "Choose destination",
+  "选择编号或标题可定位节点。": "Go to a node by number or title.",
+  "连接这两个节点": "Connect these nodes",
+  "没有其他可连接的节点": "No other available nodes to connect",
+  "点选图中的节点，或在上方选择终点。": "Choose a node in the diagram or select a destination above.",
+  "按 Home 或 End 跳到首尾节点，按 F2 编辑选中的节点。": "Use Home or End to jump to the first or last node. Press F2 to edit the selected node.",
+  "按回车添加起点": "Press Enter to start a path",
+  "放弃未保存的节点修改？": "Discard unsaved node changes?",
+  "放弃修改": "Discard changes",
+  "继续编辑": "Keep editing",
+  "正在编辑节点": "Editing node",
+  "节点工具和资料": "Node tools and records",
+  "拖动任一选中节点即可一起移动。": "Drag any selected node to move the group.",
+  "选中关联资料": "Select linked records",
+  "将所选节点的可见资料加入当前选择。": "Add visible records from the selected nodes to your selection.",
+  "选中资料": "Select record",
+  "取消选中资料": "Deselect record",
+  "勾选资料时，按住 Shift 可连选。": "Hold Shift when checking records to select a range.",
+  "点箭头延伸或分叉，拖动可指定长度。": "Click an arrow to extend or branch. Drag to set the length.",
+  "延伸或分叉": "Extend or branch",
+  "连接到已有节点": "Connect to an existing node",
+  "连接节点": "Connect nodes",
+  "取消连接": "Cancel connection",
+  "调整标签和日期位置": "Position the label and date",
+  "上方的样式只应用到这段连线。拖动控制点调整形状，双击连线插入节点。": "The style above applies only to this connection. Drag a handle to reshape it or double-click to insert a node.",
+  "编辑连线": "Edit connection",
+  "插入节点": "Insert node",
+  "移除连线": "Remove connection",
+  "控制点": "Control point",
+  "增加折点": "Add bend",
+  "移除折点": "Remove bend",
+  "直线": "Straight",
+  "折线": "Polyline",
+  "曲线": "Curve",
+  "新连线样式": "New connections",
+  "这段连线": "This connection",
+  "排列节点": "Arrange nodes",
+  "延伸方向": "Direction",
+  "间距": "Step",
+  "节点顺序": "Order",
+  "原顺序": "Original order",
+  "节点间隔": "Spacing",
+  "按时间间隔": "Time intervals",
+  "等距": "Equal",
+  "时间线预设": "Timeline preset",
+  "上方": "Above",
+  "下方": "Below",
+  "左侧": "Left",
+  "右侧": "Right",
+  "标签位置": "Label position",
+  "日期位置": "Date position",
+  "跟随全图": "Use diagram setting",
+  "隐藏": "Hide",
+  "默认显示资料标题": "Defaults to record title",
+  "留空时沿用关联资料，原资料不变。": "Leave blank to use the linked record. The record stays unchanged.",
+  "重排会移动已有节点。时间线预设还会按日期排入待安排资料。": "Reflow moves existing nodes. The timeline preset also includes unplaced records in date order.",
+  "按设置重排": "Reflow nodes",
+  "保留位置，仅保存设置": "Keep positions and save settings",
+  "仅保存设置": "Save settings",
+  "查看全图": "Fit diagram",
+  "还原比例": "Actual size",
+  "保存节点": "Save node",
+  "尚无节点": "No nodes yet",
+  "路径图已变化，请重新拖动": "The diagram changed. Drag again.",
+  "路径图未保存，请重试": "Could not save this diagram. Try again.",
+  "节点内容已更新，请重新打开编辑。": "The node changed. Reopen the editor to see the latest version.",
+  "路径图格式无效": "Invalid path diagram",
+  "路径图编号无效": "Invalid diagram ID",
+  "路径图显示设置无效": "Invalid diagram settings",
+  "路径图坐标无效": "Invalid diagram coordinates",
+  "路径图间距无效": "Invalid spacing",
+  "路径图节点编号重复": "Duplicate node ID",
+  "路径图连线编号重复": "Duplicate connection ID",
+  "节点资料列表无效": "Invalid linked records",
+  "路径图引用的资料过多": "Too many linked records",
+  "同一节点请勿重复关联资料": "A node cannot link the same record twice",
+  "路径图标签无效": "Invalid node label",
+  "节点日期无效": "Invalid node date",
+  "请检查路径图的节点和连线数量": "Check the number of nodes and connections",
+  "两个节点已连接": "These nodes are already connected",
+  "请选择两个不同的路径节点": "Select two different nodes",
+  "请检查连线类型和控制点数量": "Check the connection type and number of control points"
+};
+var vector = (point2) => `${point2.x} ${point2.y}`;
+var clientPoint = (event) => ({ x: event.clientX, y: event.clientY });
+var modifying2 = (event) => event.ctrlKey || event.metaKey || event.shiftKey;
+function toggleNodes(selected, hits) {
+  const next = new Set(selected);
+  for (const { id: id4 } of hits) {
+    if (next.has(id4)) next.delete(id4);
+    else next.add(id4);
+  }
+  return next;
+}
+function trace(from, to, edge) {
+  return `M${vector(from)} ${edge.type === "curve" ? "C" : "L"}${[...edge.points || [], to].map(vector).join(" ")}`;
+}
+function nudge(event, p, commit) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const direction = { ArrowLeft: "w", ArrowUp: "n", ArrowRight: "e", ArrowDown: "s" }[event.key];
+  if (direction) {
+    event.preventDefault();
+    event.stopPropagation();
+    commit(offset(p, direction, event.shiftKey ? 10 : 1));
+  }
+}
+function Pin({ context, graph, node: node2, info, index, active: active2, single, editable: editable2, hovered, engage, activate, edit, move, branch, linking }) {
+  const { t, isSelected } = context;
+  const { label: label2, date, records } = info, item = records[0];
+  const name2 = label2 || `${t("节点")} ${index + 1}`;
+  const picked = records.some((r) => isSelected(r, node2));
+  const title = node2.labelPosition || graph.labelPosition || "bottom";
+  const when = node2.datePosition || graph.datePosition || "top";
+  const sides = [.../* @__PURE__ */ new Set([title, ...date ? [when] : []])].filter((side) => side !== "hidden");
+  const handles3 = active2 && single && editable2 && !linking;
+  const handlers = {
+    onClick: (event) => activate(node2, event),
+    onPointerDown(event) {
+      if (editable2 && !linking && !modifying2(event)) engage(event, { node: node2, kind: "move" });
+    },
+    onDoubleClick(event) {
+      event.stopPropagation();
+      if (editable2 && !linking && !modifying2(event)) edit(node2);
+    },
+    onKeyDown(event) {
+      if (!editable2 || linking || event.nativeEvent?.isComposing) return;
+      if (event.key === "F2") {
+        event.preventDefault();
+        event.stopPropagation();
+        edit(node2);
+        return;
+      }
+      nudge(event, node2, (p) => move(node2, p));
+    }
+  };
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: `op-anchor${active2 ? " op-active" : ""}${picked ? " op-picked" : ""}${handles3 ? " op-handles" : ""}${hovered ? " op-hover" : ""}`,
+      "data-path-target": node2.id,
+      style: { left: node2.x, top: node2.y }
+    },
+    /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "op-pin",
+        "data-path-node": node2.id,
+        title: name2,
+        "aria-label": label2 ? `${t("节点")} ${index + 1} · ${label2}` : name2,
+        "aria-pressed": active2,
+        ...handlers
+      },
+      index + 1,
+      records.length > 1 && /* @__PURE__ */ React.createElement("span", { className: "op-count" }, "+", records.length - 1)
+    ),
+    sides.map((side) => /* @__PURE__ */ React.createElement("div", { className: `op-caption op-${side}`, key: side }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "op-label", "aria-pressed": active2, title: [name2, date].filter(Boolean).join(" · "), ...handlers }, when === side && date && /* @__PURE__ */ React.createElement("time", { dateTime: date }, date), title === side && /* @__PURE__ */ React.createElement("span", null, item?.unread && /* @__PURE__ */ React.createElement("span", { className: "op-unread", title: t("未读") }), name2)), item && sides[0] === side && /* @__PURE__ */ React.createElement(RecordChoice, { ...context, ...{ item, node: node2 } }))),
+    handles3 && Object.entries(directions).map(([key, [, , arrow]]) => {
+      const p = offset({ x: 0, y: 0 }, key, 38);
+      return /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          type: "button",
+          key,
+          className: "op-extend",
+          style: { left: p.x, top: p.y },
+          title: `${t("延伸或分叉")} ${arrow}`,
+          "aria-label": `${t("延伸或分叉")} ${arrow}`,
+          onPointerDown: (e) => engage(e, { kind: "extend", node: node2, direction: key }),
+          onClick: (e) => {
+            if (e.detail === 0) branch(node2, offset(node2, key, graph.step));
+          }
+        },
+        arrow
+      );
+    })
+  );
+}
+function controls(edge, from, to) {
+  return edge.points?.length ? edge.points : [{ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }];
+}
+function bend(graph, edge, points, index, point2) {
+  return editEdge(graph, edge.id, {
+    type: edge.type === "curve" ? "curve" : "polyline",
+    points: points.map((p, i) => i === index ? point2 : p)
+  });
+}
+function PathDiagram({
+  t,
+  widget,
+  project,
+  records,
+  graphRecords = records,
+  readOnly,
+  onChange,
+  selected = [],
+  toggle,
+  selectMany,
+  open,
+  scale = 1,
+  side = false,
+  designing = false
+}) {
+  const { useState: useState2, useRef: useRef2, useMemo } = React;
+  const editable2 = !readOnly && !widget.locked && !!onChange;
+  const graph = useMemo(() => projectPath(widget, graphRecords), [widget, graphRecords]);
+  const frame = useMemo(() => pathFrame(graph), [graph]);
+  const byId = useMemo(() => new Map(records.map((item) => [item.id, item])), [records]);
+  const info = useMemo(() => new Map(graph.nodes.map((node3, i) => [node3.id, { ...nodeInfo(node3, byId), number: i + 1 }])), [graph, byId]);
+  const pending = useMemo(() => unplaced(graph, records), [graph, records]);
+  const [focus, setFocus] = useState2({}), [control, setControl] = useState2(0);
+  const [editing, setEditing] = useState2(false), [linking, setLinking] = useState2(false);
+  const [settings2, setSettings] = useState2(false), [error, setError] = useState2("");
+  const [saving, setSaving] = useState2(false), [preview, setPreview] = useState2(null);
+  const [over, setOver] = useState2(null), [fit, setFit] = useState2(false), [fitZoom, setFitZoom] = useState2(1);
+  const zoom = fit ? fitZoom : 1;
+  const scene = useRef2(), viewport = useRef2(), gesture = useRef2(), lock = useRef2(false), previousFrame = useRef2();
+  const follow = useRef2(), anchor = useRef2(), lastLine = useRef2(), dragged = useRef2(false);
+  const beforeFit = useRef2(), tray = useRef2();
+  const current = preview?.graph && preview.graph.nodes.every((n) => info.has(n.id)) ? preview.graph : graph;
+  const nodes = useMemo(() => new Map(current.nodes.map((n) => [n.id, n])), [current]);
+  const chosen = useMemo(() => new Set((focus.ids || []).filter((id4) => info.has(id4))), [focus, info]);
+  const active2 = preview?.ids || chosen;
+  const node2 = chosen.size === 1 ? nodes.get(chosen.values().next().value) : void 0;
+  const selectedNodes = useMemo(() => [...chosen].map((id4) => nodes.get(id4)).filter(Boolean), [chosen, nodes]);
+  const adjacent = useMemo(() => editable2 && selectedNodes.length > 0 && selectedNodes.length <= 2 ? connectedIds(graph, selectedNodes[0]) : null, [graph, editable2, selectedNodes]);
+  const editingNode = !!(node2 && editable2 && editing);
+  const connecting = !!(node2 && editable2 && linking);
+  const edge = current.edges.find((e) => e.id === focus.edge);
+  const from = nodes.get(edge?.from), to = nodes.get(edge?.to), points = edge && controls(edge, from, to);
+  const all = project.records || records;
+  const showHandles = editable2 && edge;
+  React.useLayoutEffect(() => {
+    if (!editable2) cancel();
+  }, [editable2]);
+  React.useLayoutEffect(() => {
+    const view = viewport.current;
+    if (!fit) return;
+    const measure = () => setFitZoom(Math.min(1, view.clientWidth / frame.width || 1, view.clientHeight / frame.height || 1));
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(view);
+    return () => observer.disconnect();
+  }, [frame, fit]);
+  React.useLayoutEffect(() => {
+    if (tray.current) tray.current.scrollTop = 0;
+  }, [focus, editingNode, connecting, settings2, error]);
+  React.useLayoutEffect(() => {
+    const view = viewport.current, old = previousFrame.current;
+    previousFrame.current = { frame, fit, widgetId: widget.id, side };
+    if (fit || !old || old.fit || old.widgetId !== widget.id || old.side !== side) return;
+    if (old.frame.left !== frame.left) view.scrollLeft += (old.frame.left - frame.left) * zoom;
+    if (old.frame.top !== frame.top) view.scrollTop += (old.frame.top - frame.top) * zoom;
+  }, [frame, fit, zoom, widget.id, side]);
+  React.useLayoutEffect(() => {
+    const request = follow.current;
+    if (!request) return;
+    follow.current = null;
+    const view = viewport.current;
+    if (request.targets) {
+      Object.assign(view, pathScroll(frame, view, request.targets, beforeFit.current));
+      beforeFit.current = null;
+      return;
+    }
+    const target = graph.nodes.find((n) => n.id === request.id);
+    if (!target) return;
+    const x = (target.x - frame.left) * zoom, y = (target.y - frame.top) * zoom;
+    const mx = request.drag ? 0 : 70, my = request.drag ? 0 : 60;
+    if (x - view.scrollLeft < mx || x - view.scrollLeft > view.clientWidth - mx) view.scrollLeft = x - view.clientWidth / 2;
+    if (y - view.scrollTop < my || y - view.scrollTop > view.clientHeight - my) view.scrollTop = y - view.clientHeight / 2;
+  }, [graph, frame, zoom, focus, fit]);
+  function local(event) {
+    const box = scene.current.getBoundingClientRect();
+    const ratio = scene.current.offsetWidth && box.width / scene.current.offsetWidth;
+    return pathPoint(frame, box, ratio || scale * zoom, event);
+  }
+  function select(next = {}, edit = false) {
+    if (lock.current || editingNode) return;
+    setError("");
+    setFocus(next);
+    setEditing(edit);
+    setLinking(false);
+    setControl(0);
+    setSettings(false);
+  }
+  const close = () => select();
+  const single = (n, edit = false) => select({ ids: [n.id] }, edit);
+  function locate(n, center = false) {
+    if (lock.current || editingNode) return;
+    follow.current = fit || center ? { targets: [n] } : { id: n.id };
+    setFit(false);
+    single(n);
+  }
+  function returnToSelection() {
+    const targets = edge ? [from, to] : selectedNodes;
+    if (fit) {
+      follow.current = { targets };
+      setFit(false);
+    } else Object.assign(viewport.current, pathScroll(frame, viewport.current, targets));
+    viewport.current.focus({ preventScroll: true });
+  }
+  function toggleFit() {
+    if (fit) return returnToSelection();
+    const { scrollLeft, scrollTop } = viewport.current;
+    beforeFit.current = { scrollLeft, scrollTop };
+    setFit(true);
+  }
+  function jump(id4) {
+    if (editingNode || lock.current || gesture.current) return;
+    if (!id4) return returnToSelection();
+    const target = nodes.get(id4);
+    if (!target) return;
+    if (connecting) return merge(node2, target);
+    locate(target, true);
+    viewport.current.focus({ preventScroll: true });
+  }
+  const moving = (n) => chosen.has(n.id) ? chosen : /* @__PURE__ */ new Set([n.id]);
+  async function save(next, extra = [], form) {
+    if (!editable2 || lock.current || gesture.current || editingNode && !form) return false;
+    lock.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const ids = extra.filter((id4) => !byId.has(id4));
+      const path = cleanPath(next), bound = ids.length ? ids : void 0;
+      const ok = await (form ? onChange(path, bound, form) : onChange(path, bound));
+      if (ok === false) throw new Error("路径图未保存，请重试");
+      return true;
+    } catch (err) {
+      setError(t(err.message || "路径图未保存，请重试"));
+      return false;
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  }
+  async function add(ids = [], position2, source = node2 || graph.nodes.at(-1)) {
+    const next = ids.length ? appendRecords(graph, ids, source, position2) : extend(graph, source, position2);
+    if (await save(next, ids)) locate(next.nodes.at(-1));
+  }
+  async function insert(line, position2, ids = []) {
+    const next = insertNode(graph, line, position2, ids);
+    if (await save(next, ids)) locate(next.nodes[next.nodes.findIndex((n) => n.id === line.to) - 1]);
+  }
+  async function attach(target, ids) {
+    const recordIds2 = [.../* @__PURE__ */ new Set([...target.recordIds || [], ...ids])];
+    if (await save(editNode(graph, target.id, { recordIds: recordIds2 }), ids)) locate(target);
+  }
+  async function merge(source, target) {
+    const next = connect(graph, source, target);
+    if (source.id === target.id) return setError(t("请选择两个不同的路径节点"));
+    if (next === graph) return setError(t("两个节点已连接"));
+    if (await save(next)) locate(target);
+  }
+  function activate(target, event) {
+    if (editingNode || lock.current) return;
+    if (connecting) return merge(node2, target);
+    if (modifying2(event)) return select({ ids: [...toggleNodes(chosen, [target])] });
+    if (node2?.id !== target.id) {
+      if (!fit) follow.current = { id: target.id, drag: true };
+      single(target);
+    }
+  }
+  const refs = (n, items) => references(widget.id, n, items).map((ref) => side ? { ...ref, side: true } : ref);
+  const refsFor = (n) => refs(n, info.get(n.id).records);
+  const linked = useMemo(() => graph.nodes.filter((n) => chosen.has(n.id)).flatMap(refsFor), [graph, chosen, info, widget.id, side]);
+  const pickRecords = !designing && selectMany && linked.length > 0 && /* @__PURE__ */ React.createElement(
+    Button,
+    {
+      icon: "check",
+      label: t("选中关联资料"),
+      title: t("将所选节点的可见资料加入当前选择。"),
+      onClick: () => selectMany(linked, true)
+    },
+    t("选中关联资料"),
+    " · ",
+    linked.length
+  );
+  const picked = useMemo(() => {
+    const result = /* @__PURE__ */ new Map();
+    for (const ref of selected) {
+      if (ref.widgetId !== widget.id || ref.field || !!ref.side !== side) continue;
+      if (!result.has(ref.nodeId)) result.set(ref.nodeId, /* @__PURE__ */ new Set());
+      result.get(ref.nodeId).add(ref.recordId);
+    }
+    return result;
+  }, [selected, widget.id, side]);
+  const isSelected = (record, n) => !!picked.get(n?.id)?.has(record.id);
+  function choose(item, n, event) {
+    const [ref] = refs(n, [item]);
+    if (event.shiftKey && anchor.current && selectMany) {
+      const order = [...graph.nodes.flatMap(refsFor), ...refs(null, pending)];
+      const index = (at) => order.findIndex((s) => s.nodeId === at.nodeId && s.recordId === at.recordId);
+      const start = index(anchor.current), end = index(ref);
+      if (start >= 0 && end >= 0) return selectMany(order.slice(Math.min(start, end), Math.max(start, end) + 1), true);
+    }
+    anchor.current = ref;
+    toggle?.(ref, event);
+  }
+  const context = { t, choose, isSelected, selected, show: (item, n) => open?.("detail", item, refs(n, [item])[0]) };
+  function engage(event, data) {
+    if (event.button !== 0 || gesture.current || lock.current || editingNode) return;
+    event.stopPropagation();
+    const start = local(event);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = {
+      ...data,
+      start,
+      graph,
+      client: clientPoint(event),
+      pointer: event.pointerId,
+      capture: event.currentTarget,
+      ids: data.kind === "move" ? moving(data.node) : chosen,
+      toggle: modifying2(event),
+      widgetId: widget.id,
+      side
+    };
+    if (data.kind === "control") setControl(data.index);
+  }
+  function dragState(g, event) {
+    if (!g.moved && distance(clientPoint(event), g.client) < 3) return null;
+    g.moved = true;
+    const p = local(event);
+    if (g.kind === "box") {
+      const hits = withinBox(g.graph.nodes, g.start, p);
+      const ids = g.toggle || modifying2(event) ? toggleNodes(g.ids, hits) : new Set(hits.map((n) => n.id));
+      return { box: [g.start, p], ids };
+    }
+    if (g.kind === "extend") {
+      const target = g.graph.nodes.find((n) => n !== g.node && distance(n, p) < 18);
+      return { source: g.node, end: target || (event.shiftKey ? snapDirection(g.node, p) : p), target };
+    }
+    const dx = p.x - g.start.x, dy = p.y - g.start.y;
+    if (g.kind === "move") return { graph: moveNodes(g.graph, g.ids, dx, dy), ids: g.ids };
+    const origin = g.points[g.index];
+    return { graph: bend(g.graph, g.edge, g.points, g.index, { x: origin.x + dx, y: origin.y + dy }) };
+  }
+  function cancel(event, finished = false) {
+    const g = gesture.current;
+    if (!g || event && event.pointerId !== g.pointer) return;
+    gesture.current = null;
+    dragged.current = !finished || !!g.moved;
+    setPreview(null);
+    if (g.capture.hasPointerCapture(g.pointer)) g.capture.releasePointerCapture(g.pointer);
+  }
+  async function finish(event) {
+    const g = gesture.current;
+    if (g?.pointer !== event.pointerId) return;
+    const result = dragState(g, event);
+    cancel(event, true);
+    if (g.kind !== "box" && !editable2) return;
+    if (g.widgetId !== widget.id || g.side !== side || g.graph !== graph && JSON.stringify(g.graph) !== JSON.stringify(graph)) {
+      setError(t("路径图已变化，请重新拖动"));
+      return;
+    }
+    if (g.kind === "box") {
+      if (!result) {
+        if (!g.toggle) close();
+        return;
+      }
+      select({ ids: [...result.ids] });
+    } else if (g.kind === "extend") {
+      if (result?.target) merge(g.node, result.target);
+      else add([], result?.end || offset(g.node, g.direction, graph.step), g.node);
+    } else if (result) {
+      if (g.kind !== "move") return save(result.graph);
+      if (result.graph === g.graph) return;
+      setPreview(result);
+      const saved = await save(result.graph);
+      setPreview(null);
+      if (saved) {
+        follow.current = { id: g.node.id, drag: true };
+        select({ ids: [...g.ids] });
+      }
+    } else if (g.kind === "control" && lastLine.current?.id === g.edge.id) {
+      const last2 = lastLine.current;
+      lastLine.current = null;
+      if (event.timeStamp - last2.time < 500 && distance(last2.client, g.client) < 5) insert(g.edge, last2.point);
+    }
+  }
+  function drop(event) {
+    if (!event.dataTransfer.types.includes(recordMime2)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const allowed = editable2 && !designing && !lock.current && !gesture.current && !editingNode && !connecting;
+    event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+    if (!allowed) return;
+    const target = nodes.get(event.target.closest("[data-path-target]")?.dataset.pathTarget);
+    const lineId = event.target.closest("[data-path-edge]")?.dataset.pathEdge;
+    if (event.type === "dragover") return setOver(target?.id || lineId || "stage");
+    setOver(null);
+    const ids = readDrop(event.dataTransfer.getData(recordMime2), all);
+    if (!ids.length) return;
+    if (target) return attach(target, ids);
+    const line = graph.edges.find((e) => e.id === lineId);
+    if (line) return insert(line, local(event), ids);
+    if (scene.current.contains(event.target)) return add(ids, local(event));
+    save(graph, ids);
+  }
+  const pickerLabel = t(connecting ? "选择终点" : "定位节点");
+  const canConnect = adjacent && adjacent.size < graph.nodes.length;
+  const canJoinPair = selectedNodes.length === 2 && editable2 && !adjacent.has(selectedNodes[1].id);
+  const first = graph.nodes[0], last = graph.nodes.at(-1);
+  const excluded = connecting ? adjacent : null;
+  const choices = useMemo(() => graph.nodes.map((n, i) => {
+    if (excluded?.has(n.id)) return null;
+    const { label: label2, date } = info.get(n.id);
+    return /* @__PURE__ */ React.createElement("option", { value: n.id, key: n.id }, [i + 1, label2, date].filter(Boolean).join(" · "));
+  }), [graph, info, excluded]);
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "op-path",
+      role: "group",
+      "aria-label": t("路径图"),
+      "data-readonly": !editable2,
+      "data-editing": editingNode || settings2,
+      "aria-busy": saving,
+      onDrop: drop,
+      onDragOver: drop,
+      onDragLeave: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOver(null);
+      },
+      onKeyDown: (event) => {
+        if (event.nativeEvent?.isComposing || event.defaultPrevented || editingNode) return;
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          if (gesture.current) cancel();
+          else if (connecting) setLinking(false);
+          else close();
+          setError("");
+        }
+      }
+    },
+    /* @__PURE__ */ React.createElement("style", null, path_default),
+    /* @__PURE__ */ React.createElement("div", { className: "op-row op-toolbar" }, editingNode && /* @__PURE__ */ React.createElement("strong", null, t("正在编辑节点"), " · ", info.get(node2.id).number), editable2 && !editingNode && !connecting && /* @__PURE__ */ React.createElement(React.Fragment, null, !!first && /* @__PURE__ */ React.createElement(Button, { icon: "plus", className: "op-main", disabled: saving, label: t("添加节点"), onClick: () => add() }, /* @__PURE__ */ React.createElement("span", null, t("添加节点"))), /* @__PURE__ */ React.createElement(Button, { icon: "settings", label: t("排列节点"), disabled: saving, "aria-expanded": settings2, onClick: () => {
+      close();
+      setSettings(!settings2);
+    } }, /* @__PURE__ */ React.createElement("span", null, t("排列节点"))), /* @__PURE__ */ React.createElement(LineStyle, { ...{ t, graph, edge, from, to, save, saving } })), !!first && !editingNode && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      "select",
+      {
+        className: "ob-field op-jump",
+        value: "",
+        "aria-label": pickerLabel,
+        disabled: saving,
+        title: connecting ? t("点选图中的节点，或在上方选择终点。") : t("选择编号或标题可定位节点。"),
+        onChange: (e) => jump(e.target.value === "*" ? null : e.target.value)
+      },
+      /* @__PURE__ */ React.createElement("option", { disabled: true, value: "" }, pickerLabel, " · ", graph.nodes.length),
+      !connecting && chosen.size > 0 && /* @__PURE__ */ React.createElement("option", { value: "*" }, t("回到选中节点")),
+      choices
+    ), /* @__PURE__ */ React.createElement(
+      Button,
+      {
+        className: "op-end",
+        icon: "expand",
+        label: t(fit ? "还原比例" : "查看全图"),
+        "aria-pressed": fit,
+        onClick: toggleFit
+      },
+      /* @__PURE__ */ React.createElement("span", null, t(fit ? "还原比例" : "查看全图"))
+    ))),
+    /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        ref: viewport,
+        className: `op-viewport${over ? " op-over" : ""}`,
+        role: "region",
+        tabIndex: 0,
+        "aria-label": t("路径图"),
+        inert: editingNode,
+        "aria-keyshortcuts": first ? "Home End Control+a Meta+a" : editable2 ? "Enter" : void 0,
+        title: editable2 ? t(first ? "按 Home 或 End 跳到首尾节点，按 F2 编辑选中的节点。" : "按回车添加起点") : void 0,
+        onKeyDown: (e) => {
+          if (e.defaultPrevented || e.nativeEvent?.isComposing || editingNode || connecting || lock.current || gesture.current || e.altKey) return;
+          if (first && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "a") {
+            e.preventDefault();
+            e.stopPropagation();
+            select({ ids: graph.nodes.map((n) => n.id) });
+            return;
+          }
+          if (e.target === e.currentTarget && editable2 && selectedNodes.length && !e.ctrlKey && !e.metaKey) {
+            const start = selectedNodes.at(-1);
+            nudge(e, start, (end) => save(moveNodes(graph, chosen, end.x - start.x, end.y - start.y)));
+          }
+          if (modifying2(e)) return;
+          if (first && (e.key === "Home" || e.key === "End")) {
+            e.preventDefault();
+            e.stopPropagation();
+            jump(e.key === "Home" ? first.id : last.id);
+          } else if (e.target === e.currentTarget && editable2) {
+            if (e.key === "F2" && node2) {
+              e.preventDefault();
+              e.stopPropagation();
+              single(node2, true);
+            } else if (e.key === "Enter" && !first) {
+              e.preventDefault();
+              e.stopPropagation();
+              add();
+            }
+          }
+        }
+      },
+      /* @__PURE__ */ React.createElement("div", { className: "op-sheet", style: first ? { width: frame.width * zoom, height: frame.height * zoom } : {} }, /* @__PURE__ */ React.createElement(
+        "div",
+        {
+          className: "op-scene",
+          ref: scene,
+          style: { width: `${100 / zoom}%`, height: `${100 / zoom}%`, transform: `scale(${zoom})` },
+          onPointerDownCapture: () => {
+            dragged.current = false;
+          },
+          onClickCapture: (e) => {
+            if (dragged.current && e.detail !== 0) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          },
+          onDoubleClickCapture: (e) => {
+            if (dragged.current) e.stopPropagation();
+          },
+          onPointerDown: (e) => {
+            if (!connecting && e.button === 0 && e.target === e.currentTarget && e.pointerType !== "touch") {
+              viewport.current.focus({ preventScroll: true });
+              engage(e, { kind: "box" });
+            }
+          },
+          onPointerMove: (e) => {
+            if (gesture.current?.pointer === e.pointerId) setPreview(dragState(gesture.current, e));
+          },
+          onPointerUp: finish,
+          onPointerCancel: cancel,
+          onLostPointerCapture: cancel,
+          onDoubleClick: (e) => {
+            if (editable2 && !editingNode && !connecting && e.target === e.currentTarget) add([], local(e));
+          }
+        },
+        /* @__PURE__ */ React.createElement("svg", { width: "100%", height: "100%", className: "op-routes" }, /* @__PURE__ */ React.createElement("g", { transform: `translate(${-frame.left},${-frame.top})` }, current.edges.map((line) => {
+          const d = trace(nodes.get(line.from), nodes.get(line.to), line);
+          const label2 = `${t("编辑连线")} · ${info.get(line.from).number} → ${info.get(line.to).number}`;
+          return /* @__PURE__ */ React.createElement("g", { key: line.id, className: edge === line || over === line.id ? "op-line-active" : "" }, /* @__PURE__ */ React.createElement("path", { className: "op-stroke", d }), editable2 && !connecting && /* @__PURE__ */ React.createElement(
+            "path",
+            {
+              className: "op-hit",
+              d,
+              "data-path-edge": line.id,
+              role: "button",
+              tabIndex: 0,
+              "aria-label": label2,
+              "aria-pressed": edge === line,
+              onClick: (event) => {
+                lastLine.current = { id: line.id, point: local(event), client: clientPoint(event), time: event.timeStamp };
+                select({ edge: line.id });
+              },
+              onKeyDown: (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  select({ edge: line.id });
+                }
+              },
+              onDoubleClick: (e) => insert(line, local(e))
+            },
+            /* @__PURE__ */ React.createElement("title", null, label2)
+          ));
+        }), showHandles && edge.type === "curve" && /* @__PURE__ */ React.createElement(
+          "path",
+          {
+            className: "op-guide",
+            d: `M${vector(from)} L${vector(points[0])} M${vector(to)} L${vector(points[1])}`
+          }
+        ), preview?.end && /* @__PURE__ */ React.createElement("path", { className: "op-guide", d: trace(preview.source, preview.end, route(preview.source, preview.end, graph.lineType)) }), preview?.box && /* @__PURE__ */ React.createElement(
+          "rect",
+          {
+            className: "op-box",
+            x: Math.min(...preview.box.map((p) => p.x)),
+            y: Math.min(...preview.box.map((p) => p.y)),
+            width: Math.abs(preview.box[0].x - preview.box[1].x),
+            height: Math.abs(preview.box[0].y - preview.box[1].y)
+          }
+        ))),
+        /* @__PURE__ */ React.createElement("div", { className: "op-origin", style: { left: -frame.left, top: -frame.top } }, current.nodes.map((n, i) => /* @__PURE__ */ React.createElement(
+          Pin,
+          {
+            key: n.id,
+            ...{ graph, context, editable: editable2, activate, engage, linking: connecting },
+            node: n,
+            info: info.get(n.id),
+            index: i,
+            active: active2.has(n.id),
+            single: active2.size === 1,
+            hovered: over === n.id || preview?.target?.id === n.id,
+            edit: (target) => single(target, true),
+            move: (target, p) => save(moveNodes(graph, moving(target), p.x - target.x, p.y - target.y)),
+            branch: (target, p) => add([], p, target)
+          }
+        )), showHandles && points.map((p, i) => /* @__PURE__ */ React.createElement(
+          "button",
+          {
+            key: i,
+            type: "button",
+            className: "op-control",
+            style: { left: p.x, top: p.y },
+            title: `${t("控制点")} ${i + 1}`,
+            "aria-label": `${t("控制点")} ${i + 1}`,
+            "aria-pressed": control === i,
+            onFocus: () => setControl(i),
+            onPointerDown: (e) => engage(e, { kind: "control", edge, index: i, points }),
+            onKeyDown: (e) => nudge(e, p, (point2) => save(bend(graph, edge, points, i, point2))),
+            onDoubleClick: () => {
+              if (edge.type !== "curve") insert(edge, p);
+            }
+          }
+        ))),
+        !graph.nodes.length && /* @__PURE__ */ React.createElement("div", { className: "op-empty" }, /* @__PURE__ */ React.createElement("p", null, t(editable2 ? designing ? "双击空白处添加节点。" : "拖入资料，或双击空白处添加节点。" : "尚无节点")), editable2 && /* @__PURE__ */ React.createElement("div", { className: "op-row" }, /* @__PURE__ */ React.createElement(Button, { icon: "plus", label: t("添加起点"), onClick: () => add() }, t("添加起点")), !!pending.length && /* @__PURE__ */ React.createElement(
+          Button,
+          {
+            icon: "clock",
+            label: t("时间线预设"),
+            onClick: () => save(arrange(graph, graphRecords, {}, true))
+          },
+          t("时间线预设")
+        )))
+      ))
+    ),
+    /* @__PURE__ */ React.createElement("div", { className: "op-tray", ref: tray, role: "group", "aria-label": t("节点工具和资料") }, error && /* @__PURE__ */ React.createElement("div", { className: "op-row op-danger", role: "alert" }, error, /* @__PURE__ */ React.createElement(Button, { icon: "close", label: t("关闭"), onClick: () => setError("") })), editable2 && settings2 && /* @__PURE__ */ React.createElement(LayoutOptions, { ...{ t, graph, records: graphRecords, save, close } }), node2 && /* @__PURE__ */ React.createElement(
+      NodeTools,
+      {
+        key: node2.id,
+        widgetId: widget.id,
+        info: info.get(node2.id),
+        ...{ graph, node: node2, side, designing, editable: editable2, all, save, context, attach, editing: editingNode, saving, canConnect, linking: connecting, pickRecords, close },
+        setEditing: (v) => {
+          setEditing(v);
+          setError("");
+        },
+        setLinking: (v) => {
+          setLinking(v);
+          setError("");
+        }
+      }
+    ), showHandles && /* @__PURE__ */ React.createElement(EdgeTools, { ...{ t, graph, edge, from, to, save, insert, close, control } }), chosen.size > 1 && /* @__PURE__ */ React.createElement("div", { className: "op-row op-panel" }, /* @__PURE__ */ React.createElement("strong", { role: "status" }, t("已选节点"), " · ", chosen.size), canJoinPair && /* @__PURE__ */ React.createElement(
+      Button,
+      {
+        icon: "arrow",
+        label: t("连接这两个节点"),
+        disabled: saving,
+        onClick: () => merge(...selectedNodes)
+      },
+      t("连接这两个节点")
+    ), editable2 && /* @__PURE__ */ React.createElement("span", null, t("拖动任一选中节点即可一起移动。")), pickRecords, /* @__PURE__ */ React.createElement(Button, { icon: "close", className: "op-end", label: t("取消选择节点"), onClick: close })), (editable2 || selectMany) && first && !edge && !settings2 && !editingNode && !connecting && /* @__PURE__ */ React.createElement("p", { className: "ob-meta op-help" }, t("从空白处拖动可框选节点。按住 Shift、Ctrl 或 ⌘ 点选可增减节点。"), editable2 && !chosen.size && !!graph.edges.length && /* @__PURE__ */ React.createElement(React.Fragment, null, " ", t("点选连线可改样式，双击可插入节点。")), !!pickRecords && /* @__PURE__ */ React.createElement(React.Fragment, null, " ", t("勾选资料时，按住 Shift 可连选。"))), !!pending.length && !editingNode && !connecting && !settings2 && /* @__PURE__ */ React.createElement("div", { className: "op-waiting" }, /* @__PURE__ */ React.createElement("div", { className: "op-row" }, /* @__PURE__ */ React.createElement("strong", null, t("待安排"), " · ", pending.length), editable2 && /* @__PURE__ */ React.createElement(
+      Button,
+      {
+        icon: "plus",
+        className: "op-end",
+        label: t("全部排入"),
+        onClick: () => add(pending.map((r) => r.id))
+      },
+      t("全部排入")
+    )), pending.map((item) => /* @__PURE__ */ React.createElement(RecordRow, { key: item.id, ...{ item, editable: editable2, context }, action: () => add([item.id]) }))))
+  );
+}
+
+// server/note.js
+var noteColors = ["neutral", "gold", "mint", "accent", "rose"];
+var noteLimit = 2e4;
+var referenceLimit = 256;
+var object2 = (value) => value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+var id3 = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value) && value !== "prototype" && !Object.hasOwn(Object.prototype, value);
+function cleanNoteReference(value) {
+  const invalid = () => {
+    throw new Error("便签引用无效，请重新选择资料或节点");
+  };
+  if (!object2(value) || !id3(value.widgetId)) invalid();
+  const { widgetId, recordId, nodeId, side, version, field, start, end } = value;
+  if (nodeId != null && !id3(nodeId)) invalid();
+  if (side != null && typeof side !== "boolean") invalid();
+  const ref = { widgetId };
+  if (nodeId) {
+    ref.nodeId = nodeId;
+    if (side) ref.side = true;
+  }
+  if (recordId == null) {
+    if (!nodeId || [version, field, start, end].some((x) => x != null)) invalid();
+    return ref;
+  }
+  if (!id3(recordId)) invalid();
+  ref.recordId = recordId;
+  if (version != null) {
+    if (!Number.isSafeInteger(version) || version < 1) invalid();
+    ref.version = version;
+  }
+  if (field != null) {
+    if (typeof field !== "string" || !/^(?:title|text|image|url|date|author|channel|tags|file|table|data|values\.[A-Za-z0-9_-]{1,128})$/.test(field)) invalid();
+    ref.field = field;
+  }
+  if (start != null || end != null) {
+    if (!["title", "text"].includes(field) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) invalid();
+    ref.start = start;
+    ref.end = end;
+  }
+  return ref;
+}
+function cleanNoteStyle(value, template = false) {
+  if (value == null) return void 0;
+  if (!object2(value)) throw new Error("便签样式无效");
+  const style2 = {};
+  if (value.color != null) {
+    if (!noteColors.includes(value.color)) throw new Error("请选择便签颜色");
+    style2.color = value.color;
+  }
+  if (value.opacity != null) {
+    if (!Number.isInteger(value.opacity) || value.opacity < 0 || value.opacity > 100) throw new Error("背景不透明度应在 0 到 100 之间");
+    style2.opacity = value.opacity;
+  }
+  if (!template && value.references != null) {
+    if (!Array.isArray(value.references) || value.references.length > referenceLimit) throw new Error("每张便签最多添加 256 个引用");
+    const refs = /* @__PURE__ */ new Map();
+    for (const item of value.references) {
+      const ref = cleanNoteReference(item);
+      refs.set(JSON.stringify(ref), ref);
+    }
+    style2.references = [...refs.values()];
+  }
+  return Object.keys(style2).length ? style2 : void 0;
+}
+
+// ui/note-markdown.js
+function noteUrl(value) {
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\s\u0000-\u001f\u007f<>\\]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password) return url;
+  } catch {
+  }
+  return null;
+}
+function noteInline(text, depth = 0) {
+  if (depth >= 4) return [text];
+  const pattern = /\\([\\`*=!\[\]|])|`([^`\n]+)`|(!?)\[([^\[\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(\*\*|==)(.+?)\6/g;
+  const parts = [];
+  let offset2 = 0;
+  for (const match of text.matchAll(pattern)) {
+    const [raw, escaped, code, image, label2, href, marker, body] = match;
+    if (offset2 < match.index) parts.push(text.slice(offset2, match.index));
+    offset2 = match.index + raw.length;
+    if (escaped) parts.push(escaped);
+    else if (code) parts.push({ type: "code", text: code });
+    else if (marker) parts.push({ type: marker === "**" ? "strong" : "mark", children: noteInline(body, depth + 1) });
+    else {
+      const url = noteUrl(href);
+      parts.push(url ? { type: image ? "image" : "link", text: label2, href: url.href, host: url.host } : raw);
+    }
+  }
+  if (offset2 < text.length) parts.push(text.slice(offset2));
+  return parts;
+}
+function listItem(line) {
+  const [, indent, bullet, task, tick, text] = /^([ \t]*)(?:(\d{1,9}[.)]|[-+*])[ \t]+)?(\[([ xX])\](?:[ \t]+|$))?(.*)$/s.exec(line);
+  if (!bullet && !task) return null;
+  return {
+    indent,
+    bullet,
+    text,
+    number: bullet?.length > 1 ? parseInt(bullet, 10) : void 0,
+    checked: task ? tick !== " " : void 0
+  };
+}
+function toggleTask(source, line) {
+  const rows = source.split(/(\r\n?|\n)/);
+  const row = rows[line * 2];
+  const item = row && listItem(row);
+  if (item?.checked == null) return source;
+  rows[line * 2] = row.replace(/\[[ xX]\]/, item.checked ? "[ ]" : "[x]");
+  return rows.join("");
+}
+function cells(row) {
+  return row.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((x) => x.trim());
+}
+function noteBlocks(source) {
+  const rows = source.split(/\r\n?|\n/);
+  const blocks = [];
+  let i = 0;
+  while (i < rows.length) {
+    const line = i, row = rows[i++];
+    if (!row.trim()) continue;
+    const previous = blocks.at(-1);
+    if (/^\s*```[^`]*$/.test(row)) {
+      const start = i;
+      while (i < rows.length && !/^\s*```\s*$/.test(rows[i])) i++;
+      blocks.push({ type: "code", text: rows.slice(start, i++).join("\n") });
+      continue;
+    }
+    const heading = /^\s*(#{1,6})\s+(.+)$/.exec(row);
+    if (heading) {
+      blocks.push({ type: "heading", level: heading[1].length, text: heading[2] });
+      continue;
+    }
+    if (row.includes("|") && rows[i]?.includes("|")) {
+      const divider = cells(rows[i]), head = cells(row);
+      if (head.length >= 2 && head.length === divider.length && divider.every((x) => /^:?-{3,}:?$/.test(x))) {
+        const table = { type: "table", head, body: [] };
+        i++;
+        while (rows[i]?.includes("|")) {
+          const values = cells(rows[i]);
+          if (values.length !== head.length) break;
+          table.body.push(values);
+          i++;
+        }
+        blocks.push(table);
+        continue;
+      }
+    }
+    const item = listItem(row);
+    if (item) {
+      const type2 = item.number == null ? "ul" : "ol";
+      if (previous?.type === type2 && previous.items.at(-1).line === line - 1) previous.items.push({ ...item, line });
+      else blocks.push({ type: type2, items: [{ ...item, line }] });
+      continue;
+    }
+    const quote = /^\s*> ?/.exec(row);
+    const type = quote ? "quote" : "paragraph", text = quote ? row.slice(quote[0].length) : row;
+    if (previous?.type === type && rows[line - 1].trim()) previous.text += "\n" + text;
+    else blocks.push({ type, text });
+  }
+  return blocks;
+}
+function replace(source, start, end, text, cursor = text.length, length = 0) {
+  return { value: source.slice(0, start) + text + source.slice(end), start: start + cursor, end: start + cursor + length };
+}
+function continueList(source, cursor) {
+  const lines2 = source.slice(0, cursor).split(/\r\n?|\n/);
+  const row = lines2.pop(), item = listItem(row);
+  if (!item || lines2.filter((s) => /^\s*```[^`]*$/.test(s)).length % 2) return null;
+  if (!item.text.trim() && (cursor === source.length || /[\r\n]/.test(source[cursor]))) {
+    return replace(source, cursor - row.length, cursor, "");
+  }
+  const bullet = item.number == null ? item.bullet : `${item.number + 1}${item.bullet.at(-1)}`;
+  return replace(source, cursor, cursor, `
+${item.indent}${bullet ? bullet + " " : ""}${item.checked == null ? "" : "[ ] "}`);
+}
+var prefixes = { heading: "# ", quote: "> ", bullet: "- ", ordered: "1. ", task: "- [ ] " };
+var wrappers = { bold: "**", mark: "==", code: "`" };
+function lineParts(row) {
+  const indent = row.match(/^[ \t]*/)[0], body = row.slice(indent.length);
+  const match = /^(#{1,6}[ \t]+|>[ \t]?)/.exec(body);
+  if (match) return { indent, kind: body[0] === "#" ? "heading" : "quote", prefix: match[0], text: body.slice(match[0].length) };
+  const item = listItem(row);
+  if (!item) return { indent, prefix: "", text: body };
+  const listKind = !item.bullet ? "" : item.number != null ? "ordered" : "bullet";
+  const kind = item.checked != null ? "task" : listKind;
+  return { indent, kind, listKind, prefix: body.slice(0, body.length - item.text.length), text: item.text };
+}
+function formatRows(source, start, end, action3) {
+  const from = source.slice(0, start).lastIndexOf("\n") + 1;
+  const to = source.indexOf("\n", Math.max(start, end - 1));
+  const stop2 = to < 0 ? source.length : to;
+  const parts = source.slice(from, stop2).split(/(\r?\n)/);
+  const rows = parts.map((s, i) => i % 2 || parts.length > 1 && !s.trim() ? null : lineParts(s));
+  const remove = rows.every((row) => !row || row.kind === action3 || row.listKind === action3);
+  let index = 0, caret = start - from;
+  const result = rows.map((row, i) => {
+    if (!row) return parts[i];
+    const { indent, prefix, kind, text } = row;
+    let next = "";
+    if (!remove) {
+      if (action3 === "ordered") next = `${++index}. `;
+      else next = kind === action3 ? prefix : prefixes[action3];
+    }
+    if (kind === "task" && action3 !== "task") next += prefix.slice(prefix.indexOf("["));
+    if (!i) caret = indent.length + next.length + Math.max(0, caret - indent.length - prefix.length);
+    return indent + next + text;
+  }).join("");
+  return start === end ? replace(source, from, stop2, result, caret) : replace(source, from, stop2, result, 0, result.length);
+}
+function formatInline(source, start, end, mark) {
+  const selected = source.slice(start, end);
+  const parts = selected.split(/(\r?\n)/);
+  const rows = parts.map((s, i) => {
+    if (i % 2 || parts.length > 1 && !s.trim()) return null;
+    const text = (i || !start || source[start - 1] === "\n") && s ? lineParts(s).text : s;
+    const prefix = s.slice(0, s.length - text.length);
+    const wrapped = text.length >= mark.length * 2 && text.startsWith(mark) && text.indexOf(mark, mark.length) === text.length - mark.length;
+    return { text, prefix, wrapped };
+  });
+  const remove = rows.every((row) => !row || row.wrapped || !row.text);
+  if (parts.length === 1) {
+    const { prefix, text, wrapped } = rows[0];
+    const inner = start + prefix.length;
+    if (wrapped) {
+      const content = text.slice(mark.length, -mark.length);
+      return replace(source, inner, end, content, 0, content.length);
+    }
+    if (source.slice(0, inner).endsWith(mark) && source.slice(end).startsWith(mark))
+      return replace(source, inner - mark.length, end + mark.length, text, 0, text.length);
+    return replace(source, inner, end, mark + text + mark, mark.length, text.length);
+  }
+  const result = rows.map((row, i) => {
+    if (!row?.text || !remove && row.wrapped) return parts[i];
+    const { prefix, text } = row;
+    return prefix + (remove ? text.slice(mark.length, -mark.length) : mark + text + mark);
+  }).join("");
+  return replace(source, start, end, result, 0, result.length);
+}
+function formatNote(source, start, end, action3, t = (text) => text) {
+  const selected = source.slice(start, end);
+  if (Object.hasOwn(prefixes, action3)) return formatRows(source, start, end, action3);
+  if (action3 === "table" || action3 === "fence" || action3 === "code" && selected.includes("\n")) {
+    const before = start && source[start - 1] !== "\n" ? "\n" : "";
+    const after = end < source.length && source[end] !== "\n" ? "\n" : "";
+    const table = action3 === "table";
+    const rows = table ? selected.split("\n").map((s) => s.replace(/(?<!\\)\|/g, "\\|")) : [];
+    const a = before + (table ? "| " : "```\n"), text = table ? rows.shift() || t("项目") : selected || t("代码");
+    const body = rows.length ? rows.map((s) => `| ${s} |   |`).join("\n") : "|   |   |";
+    const b = (table ? ` | ${t("说明")} |
+| --- | --- |
+${body}` : "\n```") + after;
+    return replace(source, start, end, a + text + b, a.length, text.length);
+  }
+  if (action3 === "link" || action3 === "image") {
+    const image = action3 === "image", url = noteUrl(selected);
+    const label2 = !url && selected || t(image ? "图片说明" : "链接文字");
+    const prefix = image ? "![" : "[", href = url?.href || "https://";
+    const link = `${prefix}${label2}](${href})`;
+    return url ? replace(source, start, end, link, prefix.length, label2.length) : replace(source, start, end, link, link.length - href.length - 1, href.length);
+  }
+  return Object.hasOwn(wrappers, action3) ? formatInline(source, start, end, wrappers[action3]) : null;
+}
+
+// ui/note-preview.jsx
+function Image({ item, t }) {
+  const [state, setState] = React.useState("closed");
+  const label2 = item.text || t("图片");
+  if (state !== "open") return /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      className: "ob-btn on-image-link",
+      onClick: () => setState("open"),
+      title: item.href
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: "image", size: 14 }),
+    /* @__PURE__ */ React.createElement("span", null, t(state === "failed" ? "图片加载失败，重试" : "显示图片"), " · ", label2, " · ", item.host)
+  );
+  return /* @__PURE__ */ React.createElement("span", { className: "on-image" }, /* @__PURE__ */ React.createElement("a", { href: item.href, target: "_blank", rel: "noopener noreferrer", title: t("打开大图") }, /* @__PURE__ */ React.createElement("img", { alt: label2, src: item.href, referrerPolicy: "no-referrer", onError: () => setState("failed") })), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", "aria-label": t("收起图片"), title: t("收起图片"), onClick: () => setState("closed") }, /* @__PURE__ */ React.createElement(Icon, { name: "close", size: 14 })));
+}
+function inline(items, t) {
+  return items.map((item, i) => {
+    if (typeof item === "string") return item;
+    if (item.type === "code") return /* @__PURE__ */ React.createElement("code", { key: i }, item.text);
+    if (item.type === "link") return /* @__PURE__ */ React.createElement("a", { key: i, href: item.href, target: "_blank", rel: "noopener noreferrer", title: item.href }, item.text || item.host);
+    if (item.type === "image") return /* @__PURE__ */ React.createElement(Image, { key: `${i}-${item.href}`, item, t });
+    const Tag = item.type === "strong" ? "strong" : "mark";
+    return /* @__PURE__ */ React.createElement(Tag, { key: i }, inline(item.children, t));
+  });
+}
+function NotePreview({ text, t, toggle }) {
+  const blocks = React.useMemo(() => noteBlocks(text), [text]);
+  const render = (value) => inline(noteInline(value), t);
+  return /* @__PURE__ */ React.createElement("div", { className: "on-prose" }, blocks.map((block, index) => {
+    if (block.type === "code") return /* @__PURE__ */ React.createElement("pre", { key: index }, /* @__PURE__ */ React.createElement("code", null, block.text));
+    if (block.type === "table") return /* @__PURE__ */ React.createElement("div", { key: index, className: "on-table", tabIndex: 0, role: "region", "aria-label": t("表格") }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, block.head.map((cell, i) => /* @__PURE__ */ React.createElement("th", { key: i, scope: "col" }, render(cell))))), /* @__PURE__ */ React.createElement("tbody", null, block.body.map((row, j) => /* @__PURE__ */ React.createElement("tr", { key: j }, row.map((cell, i) => /* @__PURE__ */ React.createElement("td", { key: i }, render(cell))))))));
+    if (block.items) {
+      const List = block.type === "ol" ? "ol" : "ul";
+      return /* @__PURE__ */ React.createElement(List, { key: index }, block.items.map((item) => /* @__PURE__ */ React.createElement(
+        "li",
+        {
+          key: item.line,
+          value: item.number,
+          className: item.checked == null ? void 0 : "on-task",
+          "data-done": item.checked || void 0
+        },
+        item.checked != null && /* @__PURE__ */ React.createElement(
+          "input",
+          {
+            type: "checkbox",
+            disabled: !toggle,
+            checked: item.checked,
+            "aria-label": `${t("待办")} · ${item.text || item.line + 1}`,
+            onChange: () => toggle(item.line)
+          }
+        ),
+        render(item.text)
+      )));
+    }
+    const Tag = block.type === "heading" ? `h${block.level}` : block.type === "quote" ? "blockquote" : "p";
+    return /* @__PURE__ */ React.createElement(Tag, { key: index }, render(block.text));
+  }));
+}
+
+// ui/material-model.js
+var materialNames = { text: "文本", link: "链接", image: "图片", document: "本地文档", table: "表格", data: "结构化数据" };
+var fieldNames = { text: "文本", number: "数字", boolean: "是或否", date: "日期", url: "链接" };
+var keys = {
+  title: "标题",
+  text: "正文",
+  url: "原件链接",
+  image: "图片",
+  channel: "来源",
+  author: "作者",
+  date: "发布日期",
+  tags: "标签",
+  file: "本地文档",
+  table: "表格",
+  data: "结构化数据"
+};
+var recordMime3 = "application/x-observatory-records";
+var materialType = (r) => r.type || (r.file ? "document" : r.table ? "table" : r.data ? "data" : r.url ? "link" : r.image ? "image" : "text");
+var splitTags = (text) => [...new Set(text.split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean))];
+var isInline = (url) => /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/.test(url);
+var fieldValue = (r, key) => key.startsWith("values.") ? r.values?.[key.slice(7)] : r[key];
+var patchField = (id4, key, value) => key.startsWith("values.") ? { id: id4, values: { [key.slice(7)]: value === "" ? null : value } } : { id: id4, [key]: key === "tags" ? splitTags(value) : value };
+function beginQuickEdit(record, key) {
+  const base = fieldValue(record, key);
+  const initial = Array.isArray(base) ? base.join(", ") : String(base ?? "");
+  return { id: record.id, key, title: record.title, base, initial, value: initial };
+}
+function draftStatus(edit, record) {
+  const missing = !record || record.id !== edit.id || record.deletedAt != null;
+  const latest = missing ? void 0 : fieldValue(record, edit.key);
+  return { missing, latest, dirty: edit.value !== edit.initial, changed: !missing && JSON.stringify(edit.base) !== JSON.stringify(latest) };
+}
+function materialPrompt(edit, { next, deleting, hidden = 0 } = {}) {
+  const dirty = edit && edit.initial !== edit.value;
+  if (deleting) return { kind: "delete", ids: [...deleting], discard: !!dirty && deleting.includes(edit.id), ...hidden ? { hidden } : {} };
+  if (edit && next?.id === edit.id && next.key === edit.key) return { kind: "keep" };
+  return dirty ? { kind: "discard" } : null;
+}
+function materialSelection(project, records, refs, matches, limit, trashIds = null) {
+  const active2 = trashIds ? [] : refs.filter((ref) => (!ref.project || ref.project === project.id) && records.has(ref.recordId));
+  const ids = trashIds ? [...new Set(trashIds.filter((id4) => records.has(id4)))] : recordIds(active2);
+  const selected = new Set(ids);
+  const whole = trashIds ? selected : new Set(active2.filter((ref) => ref.widgetId === "library" && !ref.field).map((ref) => ref.recordId));
+  const matching = /* @__PURE__ */ new Set();
+  let collapsed = 0;
+  if (ids.length) matches.forEach(({ id: id4 }, i) => {
+    if (!selected.has(id4)) return;
+    matching.add(id4);
+    if (i >= limit) collapsed++;
+  });
+  return { active: active2, ids, selected, whole, matching, collapsed, outside: ids.length - matching.size };
+}
+function chooseMaterials(project, active2, items, append) {
+  const requested = new Set(items.map((r) => r.id));
+  const refs = active2.filter((ref) => append || requested.has(ref.recordId));
+  const seen = new Set(refs.map((ref) => ref.recordId));
+  for (const item of items) {
+    if (!seen.has(item.id)) refs.push(materialRef(project, item));
+    seen.add(item.id);
+  }
+  return refs;
+}
+function materialList(trash, previous) {
+  return {
+    filter: previous?.filter ?? {},
+    sort: previous?.sort ?? { by: trash ? "deletedAt" : "updated", desc: true },
+    limit: previous?.limit ?? 40
+  };
+}
+function fieldDraft(field) {
+  return { id: field?.id ?? "", name: field?.name ?? "", type: field?.type ?? "text" };
+}
+function fieldChanged(draft, field) {
+  const initial = fieldDraft(field);
+  return draft.name !== initial.name || draft.type !== initial.type;
+}
+function materialDay(r) {
+  const publication = dateOf(r);
+  if (publication || !Number.isFinite(r.created)) return publication;
+  const day = new Date(r.created);
+  return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, "0"), String(day.getDate()).padStart(2, "0")].join("-");
+}
+function matchesQuery(r, query) {
+  const contains = (value) => String(value ?? "").toLowerCase().includes(query);
+  return [r.title, r.channel, r.author, r.date, r.url, r.file?.name, r.text].some(contains) || r.tags?.some(contains) || Object.values(r.values ?? {}).some(contains) || r.table?.some((row) => row.some(contains)) || r.data && contains(JSON.stringify(r.data));
+}
+function filterMaterials(records, filter = {}, { by = "updated", desc = true } = {}) {
+  const { channel, type, from, to, tag, unread, star } = filter;
+  const query = filter.query?.trim().toLowerCase();
+  const matches = records.filter((r) => (!channel || r.channel === channel) && (!type || materialType(r) === type) && (!star || r.star) && (!unread || r.unread) && (!tag || r.tags?.includes(tag)) && (!from || materialDay(r) >= from) && (!to || materialDay(r) && materialDay(r) <= to) && (!query || matchesQuery(r, query)));
+  const collator = new Intl.Collator(void 0, { numeric: true, sensitivity: "base" });
+  const sortKey = (r) => by === "date" ? materialDay(r) : by === "type" ? materialType(r) : fieldValue(r, by);
+  return matches.sort((a, b) => {
+    const x = sortKey(a), y = sortKey(b);
+    if (x == null || x === "") return y == null || y === "" ? 0 : 1;
+    if (y == null || y === "") return -1;
+    const order = typeof x === "number" && typeof y === "number" ? x - y : collator.compare(x, y);
+    return (desc ? -order : order) || b.created - a.created;
+  });
+}
+function materialRef(project, r, field, range) {
+  return {
+    project: project.id,
+    widgetId: "library",
+    recordId: r.id,
+    version: r.version ?? 1,
+    ...field && { field },
+    ...range && { start: range.start, end: range.end }
+  };
+}
+function detailRef(project, r, source) {
+  const base = materialRef(project, r);
+  if (source?.widgetId && source.recordId === r.id && (!source.project || source.project === project.id)) {
+    base.widgetId = source.widgetId;
+    if (source.nodeId) base.nodeId = source.nodeId;
+    if (source.side) base.side = true;
+  }
+  return base;
+}
+function materialTarget(r, citation) {
+  if (!citation) return r;
+  if (citation.recordId !== r.id) return null;
+  if (citation.version == null || citation.version === (r.version ?? 1)) return r;
+  return r.history?.find((version) => version.version === citation.version) ?? null;
+}
+function materialFragment(root, selection) {
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+  const before = range.cloneRange();
+  before.selectNodeContents(root);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = before.toString().length, text = range.toString();
+  return text ? { start, end: start + text.length } : null;
+}
+function materialRange(matches, anchor, current) {
+  const start = matches.findIndex((r) => r.id === anchor), end = matches.findIndex((r) => r.id === current);
+  if (end < 0) return [];
+  return start < 0 ? [matches[end]] : matches.slice(Math.min(start, end), Math.max(start, end) + 1);
+}
+function boxHits(elements, area) {
+  const ids = [];
+  for (const el of elements) {
+    const rect = el.getBoundingClientRect();
+    if (rect.left < area.right && rect.top < area.bottom && rect.right > area.left && rect.bottom > area.top) ids.push(el.dataset.materialId);
+  }
+  return ids;
+}
+function parseTable(value) {
+  const text = value.replace(/^\uFEFF/, "");
+  const delimiter = text.split(/\r?\n/, 1)[0].replace(/"(?:[^"]|"")*"/g, "").includes("	") ? "	" : ",";
+  const rows = [];
+  let row = [], cell = "", quoted = false, closed = false, count = 0;
+  function push() {
+    if (++count > 5e4 || row.length >= 256 || cell.length > 12e3) throw new Error("表格超过容量限制");
+    row.push(cell);
+    cell = "";
+    closed = false;
+  }
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else {
+        quoted = false;
+        closed = true;
+      }
+    } else if (c === delimiter) push();
+    else if (c === "\n" || c === "\r") {
+      push();
+      rows.push(row);
+      row = [];
+      if (c === "\r" && text[i + 1] === "\n") i++;
+    } else if (closed) throw new Error("请检查表格中的引号");
+    else if (c === '"' && !cell) quoted = true;
+    else cell += c;
+  }
+  if (quoted) throw new Error("请检查表格中的引号");
+  if (cell || row.length || closed) {
+    push();
+    rows.push(row);
+  }
+  if (rows.length > 1e4) throw new Error("表格超过容量限制");
+  if (!rows.some((row2) => row2.some((cell2) => cell2.trim()))) throw new Error("请填写表格内容");
+  return rows;
+}
+function tableText(table) {
+  return table.map((row) => row.map((cell) => !cell || /[",\r\n\t]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell).join(",")).join("\n");
+}
+function parseData(value) {
+  let data;
+  try {
+    data = JSON.parse(value);
+  } catch {
+  }
+  if (data == null || typeof data !== "object") throw new Error("请填写 JSON 对象或数组");
+  return data;
+}
+var imageTypes = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif" };
+var documentTypes = {
+  txt: "text/plain",
+  md: "text/markdown",
+  csv: "text/csv",
+  json: "application/json",
+  pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  odt: "application/vnd.oasis.opendocument.text",
+  rtf: "application/rtf"
+};
+var accepts = {
+  image: Object.values(imageTypes).join(","),
+  document: Object.keys(documentTypes).map((x) => "." + x).join(","),
+  table: ".csv,.tsv,.txt",
+  data: ".json",
+  text: ".txt,.md"
+};
+async function prepareMaterialFile(file, type) {
+  if (!file.size || file.size > 15e5) throw new Error("文件不能为空或超过 1.5 MB");
+  const source = { name: file.name, bytes: file.size };
+  if (["table", "data", "text"].includes(type)) {
+    const value2 = await file.text();
+    if (type === "table") {
+      const table = parseTable(value2);
+      source.rows = table.length;
+      source.columns = table.reduce((n, row) => Math.max(n, row.length), 0);
+    }
+    if (type === "data") parseData(value2);
+    if (type === "text" && value2.length > 256e3) throw new Error("正文过长，可作为本地文档导入");
+    return { value: value2, source };
+  }
+  const ext = file.name.split(".").pop().toLowerCase();
+  const formats = type === "image" ? imageTypes : documentTypes;
+  const mime = Object.hasOwn(formats, ext) ? formats[ext] : "";
+  if (!mime) throw new Error("不支持的文件格式");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  const data = btoa(binary);
+  const value = type === "image" ? `data:${mime};base64,${data}` : { name: file.name, mime, data };
+  return { value, source };
+}
+function importWouldReplace(current, next) {
+  if (!current || current === next) return false;
+  if (typeof current === "string") return true;
+  return current.name !== next.name || current.mime !== next.mime || current.data !== next.data;
+}
+function excludedContent(type, { file, table, data }) {
+  return [
+    file && type !== "document" && "document",
+    table && type !== "table" && "table",
+    data && type !== "data" && "data"
+  ].filter(Boolean);
+}
+function checkPayload(item) {
+  if (new TextEncoder().encode(JSON.stringify(item)).length > 2 * 1024 * 1024 - 1024) throw new Error("内容超过单次 2 MB 上限，请缩减后再保存");
+}
+
+// ui/note-state.js
+var defaults2 = { color: "gold", opacity: 90, references: [] };
+var same2 = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+function styleOf(value, fallback) {
+  if (!value) return fallback;
+  try {
+    return { ...fallback, ...cleanNoteStyle(value) };
+  } catch {
+    return fallback;
+  }
+}
+function noteState(widget, draft, revision = 1) {
+  const content = widget?.content ?? "", style2 = styleOf(widget?.noteStyle, defaults2);
+  const before = styleOf(draft?.baseStyle, style2), local = styleOf(draft?.noteStyle, before);
+  const next = { revision, baseStyle: {}, noteStyle: {} };
+  const conflicts = [];
+  let dirty = false;
+  function merge(key, base2, value2, current) {
+    const changed = !same2(base2, value2) && !same2(value2, current);
+    const stale = changed && !same2(base2, current);
+    dirty ||= changed;
+    if (stale) conflicts.push(key);
+    return [stale ? base2 : current, changed ? value2 : current];
+  }
+  const [base, value] = merge("content", draft?.base ?? content, draft?.value ?? content, content);
+  for (const key of Object.keys(defaults2)) {
+    const [origin, result] = merge(key, before[key], local[key], style2[key]);
+    next.baseStyle[key] = origin;
+    next.noteStyle[key] = result;
+  }
+  return { draft: { ...next, base, value }, dirty, conflict: !!conflicts.length, conflicts, content, style: style2 };
+}
+function resolveNoteConflict({ draft, content, style: style2, conflicts }, useLatest) {
+  const next = { ...draft, base: content, baseStyle: style2 };
+  if (!useLatest) return next;
+  next.noteStyle = { ...draft.noteStyle };
+  for (const key of conflicts) {
+    if (key === "content") next.value = content;
+    else next.noteStyle[key] = style2[key];
+  }
+  return next;
+}
+function noteDirty(widget, draft) {
+  return !!draft && (!widget || noteState(widget, draft).dirty);
+}
+var nodeKey = (ref) => `${ref.side ? "side:" : ""}${ref.widgetId}:${ref.nodeId}`;
+var libraryRef = (record) => ({ widgetId: "library", recordId: record.id, version: record.version || 1 });
+function noteTargets(project) {
+  const records = new Map(project.records.map((item) => [item.id, item]));
+  const nodes = /* @__PURE__ */ new Map(), widgets = /* @__PURE__ */ new Map();
+  for (const widget of project.layout.widgets) {
+    let addNodes = function(graph, side) {
+      graph.nodes.forEach((node2, index) => {
+        const ref = { widgetId: widget.id, nodeId: node2.id, ...side && { side } };
+        nodes.set(nodeKey(ref), { ref, widget, index, label: nodeInfo(node2, records).label });
+      });
+    };
+    widgets.set(widget.id, widget);
+    if (!widget.path && !["path", "timeline"].includes(widget.component?.kind || widget.type)) continue;
+    const main = widget.path || projectPath(widget, widgetRecords(widget, project.records));
+    addNodes(main);
+    if (project.layout.sideIndependent) addNodes(widget.side?.path ?? main, true);
+  }
+  return { records, nodes, widgets, fields: project.fields ?? [], projectId: project.id };
+}
+function addReferences(existing, selection, targets) {
+  const refs = new Map(existing.map((ref) => [JSON.stringify(ref), ref]));
+  let valid = false;
+  for (const item of selection) {
+    if (!item || item.projectId && item.projectId !== targets.projectId || item.project && item.project !== targets.projectId) continue;
+    const record = item.recordId && targets.records.get(item.recordId);
+    if (item.recordId != null && !record) continue;
+    if (item.nodeId != null && !targets.nodes.has(nodeKey(item))) continue;
+    const ref = cleanNoteReference(record ? { ...libraryRef(record), ...item } : item);
+    valid = true;
+    refs.set(JSON.stringify(ref), ref);
+    if (refs.size > referenceLimit) throw new Error("每张便签最多添加 256 个引用");
+  }
+  if (!valid) throw new Error("便签引用无效，请重新选择资料或节点");
+  return [...refs.values()];
+}
+var nodeMime = "application/x-observatory-node";
+function droppedReferences(transfer) {
+  const raw = transfer.getData(nodeMime) || transfer.getData(recordMime3);
+  if (!raw || raw.length > 1e6) return [];
+  try {
+    const data = JSON.parse(raw);
+    if (transfer.types.includes(nodeMime)) return data?.nodeId ? [{ widgetId: data.widgetId, nodeId: data.nodeId, side: data.side }] : [];
+    return Array.isArray(data) ? data.filter((id4) => typeof id4 === "string").map((recordId) => ({ recordId })) : [];
+  } catch {
+    return [];
+  }
+}
+
+// ui/note-references.jsx
+var recordName = (record, t) => record.title || record.text?.slice(0, 80) || record.url || t("未命名资料");
+var nodeName = (node2, t) => [node2.ref.side && t("侧栏"), node2.widget.title || t("路径图"), node2.label || `${t("节点")} ${node2.index + 1}`].filter(Boolean).join(" · ");
+function ReferencePicker({ targets, selected, add, t, busy, side }) {
+  const { records, nodes } = targets;
+  const visible = Array.from(nodes).filter(([, node2]) => !!node2.ref.side === !!side);
+  return /* @__PURE__ */ React.createElement("div", { className: "on-options", role: "group", "aria-label": t("资料与节点") }, !!selected.length && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: busy, onClick: () => add(selected) }, /* @__PURE__ */ React.createElement(Icon, { name: "plus", size: 14 }), t("引用选中项"), " (", selected.length, ")"), /* @__PURE__ */ React.createElement(
+    "select",
+    {
+      className: "ob-field",
+      value: "",
+      "aria-label": t("引用资料"),
+      disabled: !records.size || busy,
+      onChange: (e) => add([libraryRef(records.get(e.target.value))])
+    },
+    /* @__PURE__ */ React.createElement("option", { value: "", disabled: true }, t(records.size ? "引用资料" : "暂无资料")),
+    Array.from(records.values(), (record) => /* @__PURE__ */ React.createElement("option", { value: record.id, key: record.id }, recordName(record, t)))
+  ), /* @__PURE__ */ React.createElement(
+    "select",
+    {
+      className: "ob-field",
+      value: "",
+      "aria-label": t("连接路径节点"),
+      disabled: !visible.length || busy,
+      onChange: (e) => add([nodes.get(e.target.value).ref])
+    },
+    /* @__PURE__ */ React.createElement("option", { value: "", disabled: true }, t(visible.length ? "连接路径节点" : "暂无路径节点")),
+    visible.map(([key, node2]) => /* @__PURE__ */ React.createElement("option", { value: key, key }, nodeName(node2, t)))
+  ), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("也可以将资料或节点拖入便签。")));
+}
+function RecordLink({ item, targets, open, t }) {
+  const current = targets.records.get(item.recordId);
+  if (!current) return /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("资料已移除"));
+  const record = materialTarget(current, item);
+  const field = targets.fields.find((f) => `values.${f.id}` === item.field)?.name || item.field && t(keys[item.field] || "字段");
+  const range = item.start != null && record?.[item.field]?.slice(item.start, item.end);
+  const source = !item.nodeId && targets.widgets.get(item.widgetId)?.title;
+  const label2 = [
+    source,
+    recordName(record || current, t),
+    field,
+    range && `“${range.slice(0, 80)}”`,
+    item.version && `v${item.version}`,
+    !record && t("旧版本已过期")
+  ].filter(Boolean).join(" · ");
+  return /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", title: label2, onClick: () => open("detail", current, item) }, /* @__PURE__ */ React.createElement(Icon, { name: "book", size: 13 }), /* @__PURE__ */ React.createElement("span", null, label2));
+}
+function NoteReferences({ t, references: references2, targets, open, remove, side }) {
+  if (!references2.length) return null;
+  return /* @__PURE__ */ React.createElement("ul", { className: "on-references", "aria-label": t("资料与节点") }, references2.map((ref, index) => {
+    const node2 = ref.nodeId && targets.nodes.get(nodeKey(ref));
+    return /* @__PURE__ */ React.createElement("li", { key: JSON.stringify(ref) }, ref.nodeId && (node2 ? /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "ob-btn ob-quiet",
+        title: nodeName(node2, t),
+        onClick: () => open("jump", side && !ref.side ? { ...node2.ref, side: false } : node2.ref)
+      },
+      /* @__PURE__ */ React.createElement(Icon, { name: "link", size: 13 }),
+      /* @__PURE__ */ React.createElement("span", null, nodeName(node2, t))
+    ) : /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("节点已移除"))), ref.recordId && /* @__PURE__ */ React.createElement(RecordLink, { item: ref, ...{ targets, t, open } }), remove && /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "ob-btn ob-quiet on-remove",
+        title: t("移除引用"),
+        "aria-label": `${t("移除引用")} ${index + 1}`,
+        onClick: () => remove(index)
+      },
+      /* @__PURE__ */ React.createElement(Icon, { name: "close", size: 13 })
+    ));
+  }));
+}
+
+// ui/note.css
+var note_default = ".obv :is(.on-note,.on-swatch)[data-color=neutral] { --on-tone:var(--ob-muted) }\n.obv :is(.on-note,.on-swatch)[data-color=accent] { --on-tone:var(--ob-brand) }\n.obv :is(.on-note,.on-swatch)[data-color=gold] { --on-tone:var(--dsw-alias-state-warning-primary,oklch(from var(--ob-brand) l c 87)) }\n.obv :is(.on-note,.on-swatch)[data-color=mint] { --on-tone:var(--dsw-alias-state-success-primary,oklch(from var(--ob-brand) l c 156)) }\n.obv :is(.on-note,.on-swatch)[data-color=rose] { --on-tone:var(--ob-bad) }\n.obv .on-note {\n  --on-paper:color-mix(in srgb,var(--on-tone) 14%,var(--ob-card));\n  --on-edge:color-mix(in srgb,var(--on-tone) 52%,var(--ob-border));\n  min-width:0;min-height:100%;padding:9px 12px;container:on-note / inline-size;\n  color:var(--ob-ink);background:color-mix(in srgb,var(--on-paper) var(--on-opacity),transparent);\n  border-inline-start:3px solid color-mix(in srgb,var(--on-edge) var(--on-opacity),transparent);\n  font-size:14px;line-height:1.65;overflow-wrap:anywhere;\n}\n.obv .on-note[data-drop=true] { outline:2px dashed var(--ob-brand);outline-offset:-3px }\n.obv .on-note .ob-btn { min-height:26px;font-size:12px;padding:4px 7px;border-radius:7px;gap:4px }\n.obv .on-note .ob-quiet { color:var(--ob-ink) }\n.obv .on-note .ob-btn.ob-quiet:hover:not(:disabled),.obv .on-note .ob-btn[aria-expanded=true] { background:var(--ob-card);color:var(--ob-accent) }\n.obv .on-controls,.obv .on-options,.obv .on-tools,.obv .on-feedback,.obv .on-choice,.obv .on-swatches {\n  display:flex;align-items:center;flex-wrap:wrap;gap:3px;min-width:0;\n}\n.obv .on-controls,.obv .on-tools { margin-inline:-4px;margin-block-end:5px }\n.obv .on-controls .ob-quiet:has(>svg:only-child),.obv .on-tools .ob-btn.ob-quiet { width:26px;height:26px;padding:3px }\n.obv .on-note .on-tools { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26px),1fr));gap:1px;max-width:390px }\n.obv .on-controls { position:sticky;top:0;z-index:1;background:var(--on-paper);border-radius:6px }\n.obv .on-tools .ob-btn:nth-child(-n+3) { font-weight:700 }\n.obv .on-tools .ob-btn:nth-child(3) { text-decoration:underline;text-decoration-color:var(--on-tone);text-decoration-thickness:2px }\n.obv .on-dot,.obv .on-swatch { display:grid;place-items:center;border-radius:50%;border:1px solid var(--ob-border);background:color-mix(in srgb,var(--on-tone) 49%,var(--ob-card)) }\n.obv .on-dot { width:14px;height:14px }\n.obv .on-swatch { width:23px;height:23px;padding:0 }\n.obv .on-swatch[aria-pressed=true] { border-color:var(--ob-ink) }\n.obv .on-swatches { gap:7px }\n.obv .on-options,.obv .on-feedback { gap:7px;padding:8px;background:color-mix(in srgb,var(--ob-card) 74%,transparent);margin-block:6px;border-radius:8px }\n.obv .on-options .ob-field { flex:1 1 135px;min-width:0;max-width:100%;padding:5px;font-size:12px }\n.obv .on-options label { display:flex;align-items:center;gap:7px;flex:1 1 210px;min-width:0 }\n.obv .on-options input[type=range] { min-width:38px;flex:1 1 65px;accent-color:var(--ob-brand) }\n.obv .on-options label span { min-width:34px;text-align:end;font-variant-numeric:tabular-nums }\n.obv .on-feedback { font-size:13px;border:1px solid var(--on-edge) }\n.obv .on-feedback details { flex-basis:100%;min-width:0 }\n.obv .on-feedback pre { white-space:pre-wrap;font:inherit;max-height:155px;overflow:auto }\n.obv .on-note .on-editor {\n  display:block;resize:vertical;min-height:96px;max-height:65vh;field-sizing:content;\n  font-size:14px;line-height:1.65;tab-size:2;box-shadow:none;outline:none;border-color:var(--ob-line);\n  background:color-mix(in srgb,var(--ob-bg) 58%,transparent);padding:7px 9px;\n}\n.obv .on-note .on-editor:focus { border-color:var(--on-edge);background:color-mix(in srgb,var(--ob-bg) 80%,transparent) }\n.obv .on-note .on-editor[hidden] { display:none }\n.obv .on-status { display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;font-variant-numeric:tabular-nums;font-size:11px;gap:8px;padding-block-start:3px }\n.obv .on-status span { margin-inline-end:auto }\n.obv .on-note .on-edit { margin-inline-start:-6px;color:var(--ob-muted) }\n.obv .on-note .on-edit:has(>svg:only-child) { float:inline-end;margin:-3px -5px 3px 5px;padding:5px }\n.obv .on-view:not(:empty) { margin:3px 0 7px }\n.obv .on-prose { user-select:text;min-width:0 }\n.obv .on-prose > :is(h1,h2,h3,h4,h5,h6,p,blockquote,ul,ol,pre,.on-table) { margin:0 0 .65em;white-space:pre-wrap }\n.obv .on-prose > :last-child { margin-block-end:0 }\n.obv .on-prose :is(h1,h2,h3,h4,h5,h6) { font-weight:650;line-height:1.4 }\n.obv .on-prose h1 { font-size:1.45em }\n.obv .on-prose h2 { font-size:1.24em }\n.obv .on-prose h3 { font-size:1.12em }\n.obv .on-prose :is(h4,h5,h6) { font-size:1em }\n.obv .on-prose mark { background:color-mix(in srgb,var(--on-tone) 32%,var(--ob-card));color:inherit;border-radius:3px;padding-inline:2px }\n.obv .on-prose a { color:var(--ob-accent);text-decoration:underline;text-underline-offset:2px }\n.obv .on-prose :is(ul,ol) { padding-inline-start:1.45em }\n.obv .on-prose ul { list-style:disc }\n.obv .on-prose ol { list-style:decimal }\n.obv .on-prose .on-task { list-style:none;position:relative }\n.obv .on-task input { position:absolute;inset-inline-start:-1.4em;top:.31em;width:1em;height:1em;accent-color:var(--ob-brand) }\n.obv .on-task[data-done=true] { color:var(--ob-muted);text-decoration:line-through }\n.obv .on-prose blockquote { border-inline-start:3px solid var(--on-edge);padding-inline-start:10px;color:var(--ob-muted) }\n.obv .on-prose code { font: .91em/1.55 ui-monospace,monospace;background:var(--ob-subtle);border-radius:4px;padding:1px 4px }\n.obv .on-prose pre { border-radius:7px;background:var(--ob-subtle);padding:8px 10px;tab-size:2 }\n.obv .on-prose pre code { padding:0;background:none }\n.obv .on-prose .on-image-link { max-width:100%;vertical-align:middle;text-align:start }\n.obv .on-image-link span,.obv .on-references .ob-btn span { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }\n.obv .on-image { display:block;position:relative;margin-block:6px }\n.obv .on-image img { display:block;max-width:100%;max-height:330px;object-fit:contain;border-radius:6px }\n.obv .on-image .ob-btn { position:absolute;inset-block-start:4px;inset-inline-end:4px;padding:3px }\n.obv .on-prose .on-table { overflow:auto }\n.obv .on-table table { width:100%;border-collapse:collapse;font-size:13px }\n.obv .on-table :is(th,td) { text-align:start;border:1px solid var(--on-edge);padding:5px 7px;min-width:5em }\n.obv .on-table th { background:color-mix(in srgb,var(--ob-card) 50%,transparent);font-weight:600 }\n.obv .on-references { list-style:none;padding:0;margin:7px 0 0;display:flex;flex-direction:column;gap:4px }\n.obv .on-references li { min-width:0;display:flex;gap:1px;align-items:center;border-radius:7px;overflow:hidden;background:color-mix(in srgb,var(--ob-card) 70%,transparent) }\n.obv .on-references .ob-btn { justify-content:flex-start;flex:1 1 auto;text-align:start }\n.obv .on-references .ob-meta { padding-inline:6px }\n.obv .on-references .ob-btn:focus-visible { outline-offset:-2px }\n.obv .on-references .ob-btn.on-remove { flex:none;padding:4px;margin-inline-start:auto }\n@container on-note (max-width: 315px) {\n  .obv .on-controls .ob-btn { padding:4px }\n  .obv .on-controls .ob-grow { display:none }\n  .obv .on-controls .ob-primary { margin-inline-start:auto }\n  .obv .on-note .on-tools { grid-template-columns:repeat(6,minmax(0,1fr)) }\n  .obv .on-tools .ob-btn.ob-quiet { width:100%;height:24px;min-height:24px }\n}\n@container on-note (max-width: 155px) {\n  .obv .on-note .on-tools { grid-template-columns:repeat(auto-fit,minmax(min(100%,25px),1fr)) }\n  .obv .on-options label { flex-wrap:wrap }\n  .obv .on-options input[type=range] { min-width:0;max-width:100% }\n  .obv .on-note .on-controls { position:static }\n}\n";
+
+// ui/note.jsx
+var noteEnglish = {
+  "便签": "Note",
+  "写便签": "Write a note",
+  "编辑便签": "Edit note",
+  "空白便签": "Empty note",
+  "编辑": "Edit",
+  "预览": "Preview",
+  "保存便签": "Save note",
+  "保存中": "Saving",
+  "保存": "Save",
+  "取消": "Cancel",
+  "未保存": "Unsaved",
+  "放弃草稿": "Discard draft",
+  "保留草稿": "Keep draft",
+  "放弃当前草稿？": "Discard this draft?",
+  "写下想法，支持 Markdown…": "Write a thought in Markdown…",
+  "便签格式": "Note formatting",
+  "便签请控制在 20000 字以内": "Keep your note within 20,000 characters.",
+  "粘贴后会超过 20000 字，原文已保留。请分段粘贴或先删减内容。": "This paste would exceed 20,000 characters. The note is unchanged. Paste a smaller selection or shorten the note first.",
+  "保存失败，草稿已保留": "Could not save. Your draft has been kept.",
+  "便签在其他窗口有更新，请先核对新版。": "This note changed in another window. Check the latest version first.",
+  "最新版本": "Latest version",
+  "使用新版": "Use latest",
+  "继续编辑草稿": "Keep editing draft",
+  "两边都修改了": "Edited in both versions",
+  "只处理这些冲突，其他修改会保留。": "Only the conflicting fields will change. Other edits will be kept.",
+  "用新版正文替换草稿正文？": "Replace the text of this draft with the latest text?",
+  "确认替换": "Replace text",
+  "标题": "Title",
+  "加粗": "Bold",
+  "高亮": "Highlight",
+  "无序列表": "Bulleted list",
+  "有序列表": "Numbered list",
+  "待办": "Task",
+  "引用段落": "Block quote",
+  "代码": "Code",
+  "代码块": "Code block",
+  "链接": "Link",
+  "图片": "Image",
+  "表格": "Table",
+  "项目": "Item",
+  "说明": "Description",
+  "图片说明": "Image description",
+  "链接文字": "Link text",
+  "显示图片": "Show image",
+  "收起图片": "Hide image",
+  "图片加载失败，重试": "Image unavailable. Retry",
+  "打开大图": "Open full image",
+  "便签颜色": "Note color",
+  "背景不透明度": "Background opacity",
+  "素色": "Neutral",
+  "柔黄": "Gold",
+  "薄荷": "Mint",
+  "主题色": "Accent",
+  "玫瑰": "Rose",
+  "资料与节点": "Records and nodes",
+  "引用选中项": "Reference selection",
+  "引用资料": "Reference a record",
+  "连接路径节点": "Link a path node",
+  "暂无资料": "No records",
+  "暂无路径节点": "No path nodes",
+  "也可以将资料或节点拖入便签。": "You can also drag records or nodes into this note.",
+  "移除引用": "Remove reference",
+  "资料已移除": "Record removed",
+  "节点已移除": "Node removed",
+  "旧版本已过期": "Version unavailable",
+  "未命名资料": "Untitled record",
+  "节点": "Node",
+  "路径图": "Path",
+  "侧栏": "Side panel",
+  "正文": "Text",
+  "作者": "Author",
+  "字段": "Field",
+  "便签引用无效，请重新选择资料或节点": "Select a record or node from this project.",
+  "每张便签最多添加 256 个引用": "Each note can hold up to 256 references.",
+  "已添加此引用": "Reference already added",
+  "便签样式无效": "Invalid note style",
+  "请选择便签颜色": "Choose a note color",
+  "背景不透明度应在 0 到 100 之间": "Background opacity must be between 0 and 100."
+};
+var colors = { neutral: "素色", gold: "柔黄", mint: "薄荷", accent: "主题色", rose: "玫瑰" };
+var conflictLabels = { content: "正文", color: "便签颜色", opacity: "背景不透明度", references: "资料与节点" };
+var tools = [
+  ["heading", "标题", "H"],
+  ["bold", "加粗", "B", "Ctrl+B"],
+  ["mark", "高亮", "==", "Ctrl+Shift+H"],
+  ["bullet", "无序列表", "list"],
+  ["ordered", "有序列表", "1."],
+  ["task", "待办", "check"],
+  ["quote", "引用段落", "❞"],
+  ["code", "代码", "<>"],
+  ["fence", "代码块", "```"],
+  ["link", "链接", "link", "Ctrl+K"],
+  ["image", "图片", "image"],
+  ["table", "表格", "table"]
+];
+function FormatBar({ t, format: format2, busy }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "on-tools", role: "group", "aria-label": t("便签格式") }, tools.map(([id4, name2, glyph, shortcut]) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: id4,
+      className: "ob-btn ob-quiet",
+      type: "button",
+      disabled: busy,
+      "aria-label": t(name2),
+      title: [t(name2), shortcut].filter(Boolean).join(" · "),
+      onMouseDown: (e) => e.preventDefault(),
+      onClick: () => format2(id4)
+    },
+    glyph.length > 3 ? /* @__PURE__ */ React.createElement(Icon, { name: glyph, size: 15 }) : glyph
+  )));
+}
+function NoteStyle({ t, style: style2, update, busy }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "on-options", role: "group", "aria-label": t("便签颜色") }, /* @__PURE__ */ React.createElement("div", { className: "on-swatches" }, noteColors.map((color) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      key: color,
+      className: "on-swatch",
+      "data-color": color,
+      title: t(colors[color]),
+      "aria-label": t(colors[color]),
+      "aria-pressed": style2.color === color,
+      disabled: busy,
+      onClick: () => update({ color })
+    },
+    style2.color === color && /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 14 })
+  ))), /* @__PURE__ */ React.createElement("label", { className: "ob-meta" }, t("背景不透明度"), /* @__PURE__ */ React.createElement("input", { type: "range", min: "0", max: "100", value: style2.opacity, disabled: busy, onChange: (e) => update({ opacity: +e.target.value }) }), /* @__PURE__ */ React.createElement("span", null, style2.opacity, "%")));
+}
+function StickyNote({ t, widget, project, readOnly, drafts = {}, setDraftFor, onChange, open, selected = [], side }) {
+  const allowed = !readOnly && !widget.locked && !project.archived;
+  const savedDraft = allowed ? drafts[widget.id] : void 0;
+  const state = noteState(widget, savedDraft, project.revision);
+  const { content, style: style2, draft, dirty, conflict, conflicts } = state;
+  const { value, noteStyle } = draft;
+  const [preview, setPreview] = React.useState(false);
+  const [panel, setPanel] = React.useState("");
+  const [message, setMessage] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [discard, setDiscard] = React.useState(false);
+  const [confirmLatest, setConfirmLatest] = React.useState(null);
+  const [hover, setHover] = React.useState(false);
+  const pending = React.useRef(false), editor = React.useRef(null), selection = React.useRef(null);
+  const active2 = React.useRef(savedDraft), composing2 = React.useRef(false);
+  React.useLayoutEffect(() => {
+    active2.current = savedDraft;
+    return () => {
+      active2.current = null;
+    };
+  }, [savedDraft]);
+  const editing = !!savedDraft, writing = editing && !preview;
+  const wantsTargets = !!(panel === "refs" || noteStyle.references.length || conflict && style2.references.length);
+  const targets = React.useMemo(
+    () => wantsTargets ? noteTargets(project) : null,
+    [wantsTargets, project.id, project.layout, project.records, project.fields]
+  );
+  const setDraft = (next) => setDraftFor(widget.id, next);
+  const update = (patch) => {
+    setMessage("");
+    setDiscard(false);
+    setConfirmLatest(null);
+    setDraft({ ...draft, ...patch });
+  };
+  const updateStyle = (patch) => update({ noteStyle: { ...noteStyle, ...patch } });
+  const clear = () => {
+    setDraft(null);
+    setMessage("");
+    setPanel("");
+    setPreview(false);
+    setDiscard(false);
+    setConfirmLatest(null);
+  };
+  const edit = () => {
+    if (!allowed || busy) return;
+    setPreview(false);
+    if (!editing) update({});
+    selection.current = { start: value.length, end: value.length };
+  };
+  const switchPreview = () => {
+    if (!preview && editor.current) {
+      selection.current = { start: editor.current.selectionStart, end: editor.current.selectionEnd };
+    }
+    setPreview(!preview);
+  };
+  React.useLayoutEffect(() => {
+    if (!writing) composing2.current = false;
+    if (!writing || !selection.current || !editor.current) return;
+    const { start, end } = selection.current;
+    editor.current.focus({ preventScroll: true });
+    editor.current.setSelectionRange(start, end);
+    selection.current = null;
+  }, [writing, value]);
+  async function save() {
+    if (!allowed || !dirty || conflict || pending.current || composing2.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      const result = await onChange({ content: value, noteStyle });
+      if (active2.current !== savedDraft) return;
+      if (result === false) setMessage("保存失败，草稿已保留");
+      else clear();
+    } catch {
+      if (active2.current === savedDraft) setMessage("保存失败，草稿已保留");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  function replace3(next) {
+    if (!next || !allowed || pending.current || composing2.current) return;
+    if (next.value.length > noteLimit) {
+      setMessage("便签请控制在 20000 字以内");
+      return;
+    }
+    selection.current = next;
+    update({ value: next.value });
+  }
+  function format2(action3) {
+    const area = editor.current;
+    if (writing && area && !composing2.current) replace3(formatNote(area.value, area.selectionStart, area.selectionEnd, action3, t));
+  }
+  function paste(e) {
+    const area = e.currentTarget;
+    const room = noteLimit - area.value.length + area.selectionEnd - area.selectionStart;
+    const text = e.clipboardData.getData("text/plain");
+    if (text.length > room && text.replace(/\r\n/g, "\n").length > room) {
+      e.preventDefault();
+      setMessage("粘贴后会超过 20000 字，原文已保留。请分段粘贴或先删减内容。");
+    }
+  }
+  function keydown(e) {
+    if (composing2.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.keyCode === 229 || busy) return;
+    const area = e.currentTarget;
+    if (e.ctrlKey || e.metaKey) {
+      const key = e.key.toLowerCase();
+      const action3 = e.shiftKey ? key === "h" && "mark" : { b: "bold", k: "link" }[key];
+      if (action3 || key === "enter" || key === "s") {
+        e.preventDefault();
+        if (action3) format2(action3);
+        else void save();
+      }
+    } else if (e.key === "Enter" && !e.shiftKey && !e.altKey && area.selectionStart === area.selectionEnd) {
+      const next = continueList(area.value, area.selectionStart);
+      if (next) {
+        e.preventDefault();
+        replace3(next);
+      }
+    }
+  }
+  function add(items) {
+    if (!allowed || busy) return;
+    try {
+      const references2 = addReferences(noteStyle.references, items, targets || noteTargets(project));
+      if (references2.length === noteStyle.references.length) {
+        setMessage("已添加此引用");
+        return;
+      }
+      if (!editing) setPreview(true);
+      setPanel("");
+      updateStyle({ references: references2 });
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+  function handleDrop(event) {
+    if (![nodeMime, recordMime3].some((type) => event.dataTransfer.types.includes(type))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!allowed || busy) {
+      event.dataTransfer.dropEffect = "none";
+      return;
+    }
+    if (event.type === "dragover") {
+      event.dataTransfer.dropEffect = "copy";
+      setHover(true);
+      return;
+    }
+    setHover(false);
+    add(droppedReferences(event.dataTransfer));
+  }
+  const toggle = (line) => {
+    if (!editing) setPreview(true);
+    update({ value: toggleTask(value, line) });
+  };
+  const remove = (index) => updateStyle({ references: noteStyle.references.filter((_, i) => i !== index) });
+  const editLabel = t(content ? "编辑便签" : "写便签");
+  const options = (id4, label2, icon) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "ob-btn ob-quiet",
+      type: "button",
+      "aria-label": t(label2),
+      title: t(label2),
+      "aria-expanded": panel === id4,
+      disabled: busy,
+      onClick: () => setPanel(panel === id4 ? "" : id4)
+    },
+    icon ? /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }) : /* @__PURE__ */ React.createElement("span", { className: "on-dot" })
+  );
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "on-note",
+      "data-color": noteStyle.color,
+      "data-drop": hover || void 0,
+      style: { "--on-opacity": `${noteStyle.opacity}%` },
+      onDragOver: handleDrop,
+      onDrop: handleDrop,
+      onDragLeave: (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setHover(false);
+      }
+    },
+    allowed && !editing && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet on-edit", "aria-label": editLabel, title: editLabel, onClick: edit }, /* @__PURE__ */ React.createElement(Icon, { name: "edit", size: 14 }), !content && editLabel),
+    editing && /* @__PURE__ */ React.createElement("div", { className: "on-controls" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", type: "button", disabled: busy, onClick: switchPreview }, /* @__PURE__ */ React.createElement(Icon, { name: preview ? "edit" : "eye", size: 14 }), t(preview ? "编辑" : "预览")), options("style", "便签颜色"), options("refs", "资料与节点", "link"), /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: () => {
+      setConfirmLatest(null);
+      dirty ? setDiscard(true) : clear();
+    } }, t("取消")), /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "ob-btn ob-primary",
+        "aria-label": t("保存便签"),
+        title: `${t("保存便签")} · Ctrl+Enter`,
+        disabled: !dirty || conflict || busy,
+        onClick: save
+      },
+      t(busy ? "保存中" : "保存")
+    )),
+    discard && editing && /* @__PURE__ */ React.createElement("div", { className: "on-feedback", role: "alert" }, t("放弃当前草稿？"), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: () => setDiscard(false) }, t("保留草稿")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: clear }, t("放弃草稿"))),
+    message && /* @__PURE__ */ React.createElement("div", { className: "on-feedback", role: "status" }, t(message)),
+    conflict && /* @__PURE__ */ React.createElement("div", { className: "on-feedback", role: "alert" }, t("便签在其他窗口有更新，请先核对新版。"), /* @__PURE__ */ React.createElement("div", null, t("两边都修改了"), " · ", conflicts.map((key) => t(conflictLabels[key])).join(" / "), "　", t("只处理这些冲突，其他修改会保留。")), /* @__PURE__ */ React.createElement("details", { open: true }, /* @__PURE__ */ React.createElement("summary", null, t("最新版本"), " · ", t(colors[style2.color]), " · ", style2.opacity, "%"), /* @__PURE__ */ React.createElement("pre", null, content || t("空白便签")), /* @__PURE__ */ React.createElement(NoteReferences, { ...{ t, targets, open, side }, references: style2.references })), conflicts.includes("content") && confirmLatest?.draft === savedDraft && confirmLatest?.revision === project.revision ? /* @__PURE__ */ React.createElement("div", { className: "on-choice" }, /* @__PURE__ */ React.createElement("span", null, t("用新版正文替换草稿正文？")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: () => update(resolveNoteConflict(state, true)) }, t("确认替换")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: () => setConfirmLatest(null) }, t("保留草稿"))) : /* @__PURE__ */ React.createElement("div", { className: "on-choice" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: () => {
+      if (conflicts.includes("content")) {
+        setDiscard(false);
+        setConfirmLatest({ draft: savedDraft, revision: project.revision });
+      } else update(resolveNoteConflict(state, true));
+    } }, t("使用新版")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: () => update(resolveNoteConflict(state, false)) }, t("继续编辑草稿")))),
+    editing && panel === "style" && /* @__PURE__ */ React.createElement(NoteStyle, { ...{ t, busy }, style: noteStyle, update: updateStyle }),
+    editing && panel === "refs" && /* @__PURE__ */ React.createElement(ReferencePicker, { ...{ t, busy, targets, add, side }, selected: Array.isArray(selected) ? selected : [] }),
+    writing && /* @__PURE__ */ React.createElement(FormatBar, { ...{ t, busy, format: format2 } }),
+    editing && /* @__PURE__ */ React.createElement(
+      "textarea",
+      {
+        className: "ob-field on-editor",
+        hidden: !writing,
+        "aria-label": t("便签"),
+        ref: editor,
+        disabled: busy,
+        value,
+        rows: 5,
+        maxLength: noteLimit,
+        placeholder: t("写下想法，支持 Markdown…"),
+        onCompositionStart: () => {
+          composing2.current = true;
+        },
+        onCompositionEnd: () => {
+          composing2.current = false;
+        },
+        onBlur: () => {
+          composing2.current = false;
+        },
+        onPaste: paste,
+        onKeyDown: keydown,
+        onChange: (e) => e.target.value.length > noteLimit ? setMessage("便签请控制在 20000 字以内") : update({ value: e.target.value })
+      }
+    ),
+    !writing && /* @__PURE__ */ React.createElement("div", { className: "on-view", onDoubleClick: (e) => {
+      if (!e.target.closest("input,button,a")) edit();
+    } }, value.trim() ? /* @__PURE__ */ React.createElement(NotePreview, { text: value, t, toggle: allowed && !busy ? toggle : null }) : (!allowed || editing) && !noteStyle.references.length && /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("空白便签"))),
+    /* @__PURE__ */ React.createElement(NoteReferences, { ...{ t, targets, open, side }, references: noteStyle.references, remove: editing && !busy ? remove : null }),
+    editing && /* @__PURE__ */ React.createElement("div", { className: "on-status ob-meta" }, dirty && /* @__PURE__ */ React.createElement("span", null, t("未保存")), value.length, " / ", noteLimit)
+  );
+}
+
+// server/design.js
+var designLimits = { nodes: 64, depth: 5, actions: 6, tests: 6, width: [120, 1600], height: [80, 1600] };
+var designFields = ["title", "text", "channel", "author", "date", "url", "image"];
+var conditionFields = ["unread", "star", "checked"];
+var backgrounds = ["none", "card", "soft", "tint", "accent", "ink", "line", "muted", "base"];
+var colors2 = ["ink", "muted", "accent", "base"];
+var operators = ["eq", "ne", "contains", "gt", "gte", "lt", "lte", "empty", "filled"];
+var nodeSizes = {
+  container: [224, 128],
+  text: [156, 32],
+  image: [100, 86],
+  shape: [76, 64],
+  line: [160, 8],
+  field: [188, 32],
+  switch: [108, 34],
+  button: [100, 34]
+};
+function check2(valid, message = "组件设计格式无效") {
+  if (!valid) throw new Error(message);
+}
+function object3(value, keys2) {
+  check2(value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value)));
+  for (const key of Reflect.ownKeys(value)) {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    check2(keys2.includes(key) && property.enumerable && "value" in property, "组件设计含有不支持的属性");
+  }
+}
+function list(items, max, parse) {
+  check2(
+    Array.isArray(items) && Object.getPrototypeOf(items) === Array.prototype && items.length <= max && Reflect.ownKeys(items).length === items.length + 1,
+    "请检查组件元素、条件或动作的数量"
+  );
+  return Array.from({ length: items.length }, (_, i) => {
+    const item = Object.getOwnPropertyDescriptor(items, i);
+    check2(item?.enumerable && Object.hasOwn(item, "value"));
+    return parse(item.value);
+  });
+}
+function integer(n, min, max) {
+  check2(Number.isInteger(n) && n >= min && n <= max, "组件尺寸或位置超出范围");
+  return n;
+}
+function one(value, choices) {
+  check2(choices.includes(value), "组件设计选项无效");
+  return value;
+}
+function label(value, max) {
+  check2(
+    typeof value === "string" && value.length <= max && value.isWellFormed() && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\p{Bidi_Control}]/u.test(value),
+    "请检查组件文字长度和内容"
+  );
+  return value;
+}
+function identifier(id4) {
+  check2(
+    typeof id4 === "string" && /^[\w-]{1,32}$/.test(id4) && !Object.hasOwn(Object.prototype, id4) && id4 !== "prototype",
+    "请使用 1 到 32 位字母、数字、下划线或连字符作为元素编号"
+  );
+  return id4;
+}
+function validDesignField(key) {
+  if (designFields.includes(key)) return true;
+  if (typeof key !== "string" || !/^values\.[\w-]{1,64}$/.test(key)) return false;
+  const id4 = key.slice(7);
+  return id4 !== "prototype" && !Object.hasOwn(Object.prototype, id4);
+}
+function test(value) {
+  object3(value, ["field", "op", "value"]);
+  const { field, op } = value;
+  check2(validDesignField(field) || conditionFields.includes(field), "请选择有效的条件字段");
+  one(op, operators);
+  if (op === "empty" || op === "filled") {
+    check2(value.value === void 0 || value.value === "");
+    return { field, op };
+  }
+  return { field, op, value: label(value.value, 120) };
+}
+function action(value) {
+  if (["read", "star", "detail"].includes(value)) return value;
+  check2(typeof value === "string" && /^(?:toggle|show|hide):[\w-]{1,32}$/.test(value), "不支持该组件动作");
+  return value;
+}
+function interaction(value, type) {
+  const fallback = type === "switch" ? "star" : "read";
+  if (value === void 0) value = { then: [fallback] };
+  object3(value, ["match", "when", "then", "else"]);
+  const { match = "all", when = [], then, else: otherwise = [] } = value;
+  return {
+    match: one(match, ["all", "any"]),
+    when: list(when, designLimits.tests, test),
+    then: list(then, designLimits.actions, action),
+    else: list(otherwise, designLimits.actions, action)
+  };
+}
+var surface = ["background", "radius"];
+var flow = ["layout", "gap", "padding"];
+var lettering = ["color", "size", "bold", "align"];
+var properties = {
+  container: flow,
+  text: ["text", ...lettering],
+  field: ["field", ...lettering],
+  image: ["fit"],
+  shape: ["shape"],
+  line: ["direction", "thickness", "color"],
+  switch: ["text", "interaction", ...lettering],
+  button: ["text", "interaction", ...lettering]
+};
+function style(input, background, radius) {
+  const { background: bg = background, radius: r = radius } = input;
+  return { background: one(bg, backgrounds), radius: integer(r, 0, 120) };
+}
+function layout({ layout: layout2 = "free", gap = 8, padding = 0 }) {
+  return { layout: one(layout2, ["free", "row", "column"]), gap: integer(gap, 0, 80), padding: integer(padding, 0, 80) };
+}
+function node(input) {
+  const type = Object.getOwnPropertyDescriptor(input ?? {}, "type")?.value;
+  check2(typeof type === "string" && Object.hasOwn(properties, type), "组件元素类型无效");
+  object3(input, ["id", "parent", "type", "x", "y", "w", "h", "hidden", ...surface, ...properties[type]]);
+  const { id: id4, parent, x = 0, y = 0, w = nodeSizes[type][0], h = nodeSizes[type][1], hidden = false } = input;
+  const bg = { container: "soft", shape: "tint", image: "soft", button: "accent" }[type] || "none";
+  const out = {
+    id: identifier(id4),
+    type,
+    x: integer(x, 0, 1600),
+    y: integer(y, 0, 1600),
+    w: integer(w, 2, 1600),
+    h: integer(h, 2, 1600),
+    ...style(input, bg, bg === "none" ? 0 : 8)
+  };
+  if (parent !== void 0) out.parent = identifier(parent);
+  if (one(hidden, [true, false])) out.hidden = true;
+  if (type === "container") Object.assign(out, layout(input));
+  if (properties[type].includes("text")) out.text = label(input.text === void 0 ? "" : input.text, 500);
+  if (properties[type].includes("align")) {
+    const { size: size2 = 14, bold = false, color = type === "button" ? "base" : "ink", align = type === "button" ? "center" : "left" } = input;
+    Object.assign(out, {
+      color: one(color, colors2),
+      size: integer(size2, 8, 96),
+      bold: one(bold, [true, false]),
+      align: one(align, ["left", "center", "right"])
+    });
+  }
+  if (type === "field") {
+    const { field = "title" } = input;
+    check2(validDesignField(field), "请绑定资料字段或填写 values. 后的自定义字段编号");
+    out.field = field;
+  }
+  if (type === "image") out.fit = one(input.fit === void 0 ? "cover" : input.fit, ["cover", "contain"]);
+  if (type === "shape") out.shape = one(input.shape === void 0 ? "rect" : input.shape, ["rect", "ellipse", "diamond"]);
+  if (type === "line") {
+    const { direction = "horizontal", thickness = 2, color = "accent" } = input;
+    out.direction = one(direction, ["horizontal", "vertical", "rising", "falling"]);
+    out.thickness = integer(thickness, 1, 24);
+    out.color = one(color, colors2);
+  }
+  if (type === "switch" || type === "button") out.interaction = interaction(input.interaction, type);
+  return out;
+}
+function cleanDesign(value) {
+  if (value === void 0) return void 0;
+  object3(value, ["width", "height", "nodes", ...surface, ...flow]);
+  const { width = 360, height = 220 } = value;
+  const nodes = list(value.nodes, designLimits.nodes, node);
+  const index = new Map(nodes.map((n) => [n.id, n]));
+  check2(index.size === nodes.length, "组件元素编号不能重复");
+  for (const n of nodes) {
+    let depth = 1, p = n;
+    while (p.parent) {
+      p = index.get(p.parent);
+      check2(p?.type === "container" && ++depth <= designLimits.depth, "请检查父容器，嵌套最多 5 层且不能循环");
+    }
+    if (n.interaction) {
+      for (const command of [...n.interaction.then, ...n.interaction.else]) {
+        const target = command.split(":")[1];
+        check2(!target || index.has(target), "组件动作目标不存在");
+      }
+    }
+  }
+  return {
+    width: integer(width, ...designLimits.width),
+    height: integer(height, ...designLimits.height),
+    ...layout(value),
+    ...style(value, "card", 12),
+    nodes
+  };
+}
+
+// ui/design-interaction.js
+function fieldValue2(record, key) {
+  if (!validDesignField(key) && !conditionFields.includes(key)) return "";
+  const custom = key.startsWith("values.");
+  if (custom && (!record || !Object.hasOwn(record, "values"))) return "";
+  const data = custom ? record?.values : record, name2 = custom ? key.slice(7) : key;
+  if (!data || !Object.hasOwn(data, name2)) return "";
+  const value = data[name2];
+  return ["string", "boolean", "number"].includes(typeof value) ? String(value) : "";
+}
+function canInteract(record, readOnly, disabled, sample2) {
+  return !readOnly && !disabled && (sample2 === true || typeof record?.id === "string" && !!record.id.trim());
+}
+function editValue(type, value) {
+  if (type && value === "") return null;
+  if (type === "number") {
+    const number = Number(value);
+    if (!Number.isFinite(number) || !value.trim()) throw new Error("字段值无效");
+    return number;
+  }
+  if (type === "boolean") {
+    if (!["true", "false"].includes(value)) throw new Error("字段值无效");
+    return value === "true";
+  }
+  return value;
+}
+function operands(rule, record, checked) {
+  return [rule.match, rule.when.map(({ op, field, value = "" }) => {
+    let actual = field === "checked" ? String(!!checked) : fieldValue2(record, field);
+    if (op === "empty" || op === "filled") actual = actual ? "1" : "";
+    if (actual.length > 12e3) throw new Error("条件值过长");
+    return [op, actual, value];
+  })];
+}
+function decide(packet) {
+  if (!Array.isArray(packet) || packet.length !== 2) return null;
+  const [match, tests] = packet;
+  if (!["all", "any"].includes(match) || !Array.isArray(tests) || tests.length > 6) return null;
+  let passed = 0;
+  for (const tuple of tests) {
+    if (!Array.isArray(tuple) || tuple.length !== 3) return null;
+    const [op, a, b] = tuple;
+    if (typeof a !== "string" || a.length > 12e3 || typeof b !== "string" || b.length > 120) return null;
+    let yes;
+    switch (op) {
+      case "empty":
+        yes = a === "";
+        break;
+      case "filled":
+        yes = a !== "";
+        break;
+      case "eq":
+        yes = a === b;
+        break;
+      case "ne":
+        yes = a !== b;
+        break;
+      case "contains":
+        yes = a.includes(b);
+        break;
+      case "gt":
+      case "gte":
+      case "lt":
+      case "lte": {
+        const left = Number(a), right = Number(b);
+        yes = !!a.trim() && !!b.trim() && Number.isFinite(left) && Number.isFinite(right) && (op === "gt" ? left > right : op === "gte" ? left >= right : op === "lt" ? left < right : left <= right);
+        break;
+      }
+      default:
+        return null;
+    }
+    if (yes) passed++;
+  }
+  return !tests.length || (match === "all" ? passed === tests.length : passed > 0);
+}
+var conditionWorkerSource = `self.onmessage = ({data}) => self.postMessage((${decide.toString()})(data))`;
+var active = 0;
+function chooseActions(rule, record, checked, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted || active >= 4) return reject(new Error("交互不可用"));
+    const packet = operands(rule, record, checked);
+    const url = URL.createObjectURL(new Blob([conditionWorkerSource], { type: "text/javascript" }));
+    let worker, timer, done = false;
+    active++;
+    function finish(result) {
+      if (done) return;
+      done = true;
+      active--;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      worker?.terminate();
+      URL.revokeObjectURL(url);
+      if (typeof result === "boolean" && !signal.aborted) resolve(result ? rule.then : rule.else);
+      else reject(new Error("交互不可用"));
+    }
+    const cancel = () => finish(null);
+    try {
+      worker = new Worker(url);
+      signal.addEventListener("abort", cancel, { once: true });
+      timer = setTimeout(cancel, 1200);
+      worker.onmessage = (event) => finish(event.data);
+      worker.onerror = worker.onmessageerror = cancel;
+      worker.postMessage(packet);
+    } catch {
+      cancel();
+    }
+  });
+}
+async function performActions(actions, { signal, onAction, detail, visibility }) {
+  for (const command of actions) {
+    if (signal.aborted) return false;
+    if (command === "read" || command === "star") {
+      if (await onAction(command) === false) return false;
+    } else if (command === "detail") detail();
+    else if (/^(?:show|hide|toggle):[\w-]{1,32}$/.test(command)) {
+      const [operation, id4] = command.split(":");
+      visibility(operation, id4);
+    }
+  }
+  return true;
+}
+
+// ui/design-model.js
+var typeLabels = { container: "容器", text: "文本", image: "图片", shape: "形状", line: "线条", field: "字段槽", switch: "开关", button: "按钮" };
+var fieldLabels = {
+  title: "标题",
+  text: "摘要",
+  date: "日期",
+  channel: "渠道",
+  author: "作者",
+  image: "图片",
+  url: "原件链接",
+  unread: "未读",
+  star: "星标",
+  checked: "开关切换后"
+};
+var actionLabels = { read: "标为已读", star: "切换星标", detail: "资料详情", toggle: "切换显示", show: "显示", hide: "隐藏" };
+var clamp2 = (n, min, max) => Math.max(min, Math.min(Math.round(n), max));
+var findNode = (design, id4) => design.nodes.find((n) => n.id === id4);
+var nodeName2 = (n, t) => [n.text?.trim().slice(0, 18) || t(fieldLabels[n.field] || typeLabels[n.type]), n.id].join(" · ");
+function designHistory() {
+  const before = [], after = [];
+  function push(stack, current) {
+    stack.push(current ?? null);
+    if (stack.length > 40) stack.shift();
+  }
+  function restore(from, to, current) {
+    if (!from.length) return;
+    push(to, current);
+    return from.pop();
+  }
+  return {
+    get canUndo() {
+      return !!before.length;
+    },
+    get canRedo() {
+      return !!after.length;
+    },
+    record(current, next) {
+      if (JSON.stringify(current ?? null) === JSON.stringify(next ?? null)) return false;
+      push(before, current);
+      after.length = 0;
+      return true;
+    },
+    undo: (current) => restore(before, after, current),
+    redo: (current) => restore(after, before, current)
+  };
+}
+function componentChanged(start, draft) {
+  const key = (component) => JSON.stringify({ ...component, limit: Number(component.limit), design: component.design ?? null });
+  return key(start) !== key(draft);
+}
+function historyShortcut(event) {
+  if (event.nativeEvent?.isComposing || event.altKey || !(event.ctrlKey || event.metaKey) || event.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+  const key = event.key.toLowerCase();
+  if (key === "z") return event.shiftKey ? "redo" : "undo";
+  if (key === "y") return "redo";
+}
+function sampleDesign(t) {
+  return cleanDesign({ nodes: [
+    { id: "photo", type: "image", x: 14, y: 14, w: 94, h: 94 },
+    { id: "heading", type: "field", field: "title", x: 122, y: 12, w: 222, h: 52, size: 18, bold: true },
+    { id: "source", type: "field", field: "channel", x: 122, y: 72, w: 220, h: 24, color: "accent", size: 12 },
+    { id: "summary", type: "field", field: "text", x: 14, y: 116, w: 332, h: 42, color: "muted" },
+    { id: "favorite", type: "switch", x: 14, y: 172, w: 120, text: t("星标") },
+    { id: "read", type: "button", x: 238, y: 172, w: 108, text: t("标为已读") }
+  ] });
+}
+function contents(parent) {
+  return { w: Math.max(2, (parent.w ?? parent.width) - 2 * parent.padding), h: Math.max(2, (parent.h ?? parent.height) - 2 * parent.padding) };
+}
+function placeNode(design, type, parent, x, y, text = "") {
+  if (!Object.hasOwn(nodeSizes, type) || design.nodes.length >= designLimits.nodes) return null;
+  const box = contents(findNode(design, parent) || design);
+  let number = 1;
+  while (findNode(design, `n${number}`)) number++;
+  const w = Math.min(box.w, nodeSizes[type][0]), h = Math.min(box.h, nodeSizes[type][1]);
+  const offset2 = 12 + design.nodes.filter((n2) => n2.parent === parent).length % 7 * 16;
+  const n = { type, id: `n${number}`, w, h, x: clamp2(x ?? offset2, 0, box.w - w), y: clamp2(y ?? offset2, 0, box.h - h) };
+  if (parent) n.parent = parent;
+  if (type === "text") n.text = text;
+  return cleanDesign({ ...design, nodes: [...design.nodes, n] });
+}
+function transformNode(node2, parent, edge, dx, dy, grid = 1) {
+  const box = contents(parent);
+  const snap = (n) => Math.round(n / grid) * grid;
+  const w = Math.min(box.w, node2.w), h = Math.min(box.h, node2.h);
+  const x = Math.min(node2.x, box.w - w), y = Math.min(node2.y, box.h - h);
+  if (!edge) return { ...node2, w, h, x: clamp2(snap(x + dx), 0, box.w - w), y: clamp2(snap(y + dy), 0, box.h - h) };
+  const right = edge.includes("e") ? clamp2(snap(x + w + dx), x + 2, box.w) : x + w;
+  const bottom = edge.includes("s") ? clamp2(snap(y + h + dy), y + 2, box.h) : y + h;
+  const left = edge.includes("w") ? clamp2(snap(x + dx), 0, right - 2) : x;
+  const top = edge.includes("n") ? clamp2(snap(y + dy), 0, bottom - 2) : y;
+  return { ...node2, x: left, y: top, w: right - left, h: bottom - top };
+}
+function reorder(design, node2, offset2) {
+  const nodes = design.nodes.slice(), siblings = nodes.filter((n) => n.parent === node2.parent);
+  const target = siblings[siblings.indexOf(node2) + offset2];
+  if (!target) return design;
+  const at = nodes.indexOf(target);
+  nodes.splice(nodes.indexOf(node2), 1);
+  nodes.splice(at, 0, node2);
+  return { ...design, nodes };
+}
+function removeNode2(design, id4) {
+  const removed = /* @__PURE__ */ new Set([id4]);
+  for (let depth = 1; depth < designLimits.depth; depth++) {
+    for (const node2 of design.nodes) if (removed.has(node2.parent)) removed.add(node2.id);
+  }
+  const keep = (command) => !removed.has(command.split(":")[1]);
+  const nodes = design.nodes.filter((n) => !removed.has(n.id)).map((n) => {
+    const rule = n.interaction;
+    if (!rule) return n;
+    return { ...n, interaction: { ...rule, then: rule.then.filter(keep), else: rule.else.filter(keep) } };
+  });
+  return { ...design, nodes };
+}
+function parentOptions(design, node2) {
+  const byId = new Map(design.nodes.map((item) => [item.id, item]));
+  const depth = (item) => item?.parent ? 1 + depth(byId.get(item.parent)) : 1;
+  const height = (item) => 1 + Math.max(0, ...design.nodes.filter((child) => child.parent === item.id).map(height));
+  const needed = node2 ? height(node2) : 1;
+  return design.nodes.filter((parent) => {
+    if (parent.type !== "container" || depth(parent) + needed > designLimits.depth) return false;
+    for (let p = parent; p; p = byId.get(p.parent)) if (p === node2) return false;
+    return true;
+  });
+}
+
+// ui/design-card.jsx
+var stop = (event) => event.stopPropagation();
+var paint = (name2) => name2 === "none" ? "transparent" : `var(--ob-${name2 === "base" ? "bg" : name2})`;
+var directions2 = { horizontal: [0, 50, 100, 50], vertical: [50, 0, 50, 100], rising: [0, 100, 100, 0], falling: [0, 0, 100, 100] };
+var handles2 = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+var fieldName = (t, fields3, key) => fields3?.find((f) => `values.${f.id}` === key)?.name || (fieldLabels[key] ? t(fieldLabels[key]) : key.slice(7));
+function Picture2({ t, src, fit, sample: sample2 }) {
+  const [state, setState] = React.useState("closed");
+  const embedded = typeof src === "string" && /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/i.test(src);
+  let url;
+  if (!embedded && src && src.length <= 8192) {
+    try {
+      const parsed = new URL(src);
+      if (["https:", "http:"].includes(parsed.protocol) && !parsed.username && !parsed.password) url = parsed;
+    } catch {
+    }
+  }
+  if (sample2 === "preview") return /* @__PURE__ */ React.createElement(
+    "svg",
+    {
+      viewBox: "0 0 100 100",
+      "aria-label": t("示例资料"),
+      role: "img",
+      preserveAspectRatio: fit === "contain" ? "xMidYMid meet" : "xMidYMid slice",
+      className: "od-sketch"
+    },
+    /* @__PURE__ */ React.createElement(
+      "path",
+      {
+        d: "M0 10H100M0 30H100M0 50H100M0 70H100M0 90H100M10 0V100M30 0V100M50 0V100M70 0V100M90 0V100",
+        fill: "none",
+        stroke: "currentColor",
+        opacity: ".14"
+      }
+    ),
+    /* @__PURE__ */ React.createElement("path", { d: "M15 15H85V85H15Z", fill: "var(--ob-card)", stroke: "currentColor", strokeWidth: "2" }),
+    /* @__PURE__ */ React.createElement("path", { d: "M15 35 65 15 85 65 35 85Z", fill: "var(--ob-tint)", stroke: "currentColor", strokeWidth: "2" }),
+    /* @__PURE__ */ React.createElement("path", { d: "M15 22H22V15M78 15V22H85M85 78H78V85M22 85V78H15", fill: "none", stroke: "currentColor" })
+  );
+  if (sample2 || !url && !embedded || embedded && state === "failed") {
+    return /* @__PURE__ */ React.createElement("div", { className: "od-picture" }, /* @__PURE__ */ React.createElement(Icon, { name: "image", size: 24 }), /* @__PURE__ */ React.createElement("span", null, t("图片")));
+  }
+  if (url && state !== "open") return /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "ob-btn od-picture",
+      type: "button",
+      onPointerDown: stop,
+      title: `${t("显示图片")} · ${url.hostname}`,
+      onClick: (e) => {
+        stop(e);
+        setState("open");
+      }
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: "image" }),
+    /* @__PURE__ */ React.createElement("span", null, t(state === "failed" ? "图片加载失败，重试" : "显示图片"), " · ", url.hostname)
+  );
+  return /* @__PURE__ */ React.createElement(
+    "img",
+    {
+      draggable: false,
+      alt: t("图片"),
+      referrerPolicy: "no-referrer",
+      src: url?.href || src,
+      style: { objectFit: fit },
+      onError: () => setState("failed")
+    }
+  );
+}
+function FieldTools({ t, name: name2, field, quote, edit }) {
+  if (!edit && !quote) return null;
+  const tool = (label2, icon, doIt) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "ob-btn",
+      type: "button",
+      title: `${t(label2)} · ${name2}`,
+      "aria-label": `${t(label2)} · ${name2}`,
+      onPointerDown: stop,
+      onClick: (e) => {
+        stop(e);
+        doIt();
+      }
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 13 })
+  );
+  return /* @__PURE__ */ React.createElement("span", { className: "od-field-tools" }, edit && tool("编辑字段", "edit", () => edit(field)), quote && tool("选中字段", "check", () => quote({ field })));
+}
+function Slot({ t, node: node2, live, fields: fields3 }) {
+  const name2 = fieldName(t, fields3, node2.field);
+  if (!live) return /* @__PURE__ */ React.createElement("span", { className: "od-copy od-bound" }, /* @__PURE__ */ React.createElement(Icon, { name: "link", size: 13 }), name2);
+  const value = fieldValue2(live.record, node2.field);
+  const boolean = fields3?.some((f) => f.type === "boolean" && `values.${f.id}` === node2.field);
+  const display = node2.field === "image" && value.startsWith("data:") ? t("内嵌图片") : boolean && value ? t(value === "true" ? "是" : "否") : value.slice(0, 4096).replace(/[\uD800-\uDBFF]$/, "");
+  const edit = (event) => {
+    stop(event);
+    if (!event.target.closest("button")) live.edit(node2.field);
+  };
+  function selectText(e) {
+    if (!live.quote || node2.field !== "text" || !value || e.detail > 1) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (range.startContainer === range.endContainer && range.startContainer === e.currentTarget.firstChild) {
+      live.quote({ field: "text", start: range.startOffset, end: range.endOffset });
+    }
+  }
+  return /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "od-slot",
+      title: display.slice(0, 500),
+      "data-field": node2.field,
+      onDoubleClick: live.edit ? edit : void 0
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "od-copy", "data-empty": !display, onMouseUp: selectText }, display || name2),
+    /* @__PURE__ */ React.createElement(FieldTools, { ...{ t, name: name2 }, field: node2.field, edit: live.edit, quote: value && live.quote })
+  );
+}
+function Control({ node: node2, t, live }) {
+  const rule = node2.interaction;
+  const simple = !rule.when.length && rule.then.length === 1 ? rule.then[0] : "";
+  const toggle = node2.type === "switch";
+  const checked = live ? live.checked(node2) : false;
+  const read2 = simple === "read" && live?.record.unread === false;
+  const label2 = read2 ? t("已读") : node2.text || t(actionLabels[simple] || (toggle ? "开关" : "按钮"));
+  const contents2 = /* @__PURE__ */ React.createElement(React.Fragment, null, toggle && /* @__PURE__ */ React.createElement("i", { className: "od-switch", "data-on": checked }), /* @__PURE__ */ React.createElement("span", { className: "od-copy" }, label2));
+  if (!live) return /* @__PURE__ */ React.createElement("span", { className: "od-control" }, contents2);
+  const help = [...new Set([...rule.then, ...rule.else].map((a) => t(actionLabels[a.split(":")[0]])))].join(" · ");
+  return /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      className: "ob-btn od-control",
+      onPointerDown: stop,
+      role: toggle ? "switch" : void 0,
+      "aria-checked": toggle ? checked : void 0,
+      title: help,
+      disabled: live.locked || live.busy || read2 || !toggle && !help,
+      onClick: (e) => {
+        stop(e);
+        live.run(node2);
+      }
+    },
+    contents2
+  );
+}
+function Content({ node: node2, t, live, fields: fields3 }) {
+  switch (node2.type) {
+    case "field":
+      return /* @__PURE__ */ React.createElement(Slot, { ...{ node: node2, t, live, fields: fields3 } });
+    case "text":
+      return /* @__PURE__ */ React.createElement("span", { className: "od-copy" }, node2.text);
+    case "image":
+      return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+        Picture2,
+        {
+          key: live?.record.image?.startsWith("data:") ? "embedded" : live?.record.image,
+          src: live?.record.image,
+          t,
+          fit: node2.fit,
+          sample: live?.sample ? "preview" : !live
+        }
+      ), live?.record.image && /* @__PURE__ */ React.createElement(FieldTools, { t, name: t("图片"), field: "image", quote: live.quote }));
+    case "button":
+    case "switch":
+      return /* @__PURE__ */ React.createElement(Control, { ...{ node: node2, t, live } });
+    case "line": {
+      const [x1, y1, x2, y2] = directions2[node2.direction];
+      return /* @__PURE__ */ React.createElement("svg", { width: "100%", height: "100%", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement(
+        "line",
+        {
+          x1: `${x1}%`,
+          x2: `${x2}%`,
+          y1: `${y1}%`,
+          y2: `${y2}%`,
+          stroke: "currentColor",
+          strokeWidth: node2.thickness
+        }
+      ));
+    }
+    default:
+      return null;
+  }
+}
+function DesignSurface({ design, t, fields: fields3, edit, live }) {
+  const unit = (n) => `${n * 100 / design.width}cqw`;
+  const groups2 = /* @__PURE__ */ new Map();
+  for (const n of design.nodes) {
+    if (live?.hidden.has(n.id)) continue;
+    if (!groups2.has(n.parent)) groups2.set(n.parent, []);
+    groups2.get(n.parent).push(n);
+  }
+  function children(parent) {
+    return /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        className: "od-children",
+        "data-layout": parent.layout,
+        style: { inset: unit(parent.padding), gap: unit(parent.gap) },
+        onDragOver: edit?.dragOver,
+        onDrop: edit ? (e) => edit.drop(e, parent) : void 0
+      },
+      groups2.get(parent.id)?.map((n) => {
+        const selected = edit?.selected === n.id;
+        const inline2 = edit?.typing === n.id;
+        const free = parent.layout === "free";
+        const style2 = {
+          width: unit(n.w),
+          height: unit(n.h),
+          ...free && { position: "absolute", left: unit(n.x), top: unit(n.y) },
+          ...n.color && { color: paint(n.color) },
+          ...n.size && { fontSize: unit(n.size), fontWeight: n.bold ? 650 : 400, textAlign: n.align },
+          "--od-fill": paint(n.background),
+          "--od-round": unit(n.radius)
+        };
+        return /* @__PURE__ */ React.createElement(
+          "div",
+          {
+            key: n.id,
+            style: style2,
+            className: "od-node",
+            "data-node": n.id,
+            "data-selected": selected,
+            "data-hidden": edit && !!n.hidden,
+            "data-kind": n.type,
+            ...edit && {
+              role: "group",
+              tabIndex: 0,
+              "aria-label": nodeName2(n, t),
+              onFocus: (e) => {
+                if (e.target === e.currentTarget) edit.select(n.id);
+              },
+              onPointerDown: (e) => edit.start(e, n, parent),
+              onPointerMove: edit.move,
+              onPointerUp: edit.end,
+              onPointerCancel: edit.cancel,
+              onLostPointerCapture: edit.cancel,
+              onDoubleClick: (e) => {
+                stop(e);
+                edit.activate(n);
+              },
+              onKeyDown: (e) => edit.key(e, n, parent)
+            }
+          },
+          /* @__PURE__ */ React.createElement("div", { className: "od-face", "data-shape": n.shape }, n.type === "container" ? children(n) : /* @__PURE__ */ React.createElement(Content, { node: n, ...{ t, fields: fields3, live } })),
+          selected && !inline2 && handles2.map((edge) => /* @__PURE__ */ React.createElement(
+            "span",
+            {
+              key: edge,
+              className: "od-grip",
+              "data-edge": edge,
+              onPointerDown: (e) => edit.start(e, n, parent, edge)
+            }
+          )),
+          inline2 && /* @__PURE__ */ React.createElement(
+            "textarea",
+            {
+              className: "od-inline",
+              autoFocus: true,
+              "aria-label": t("编辑文字"),
+              maxLength: 500,
+              defaultValue: n.text,
+              onFocus: (e) => e.target.select(),
+              onPointerDown: stop,
+              onDoubleClick: stop,
+              onBlur: (e) => edit.finishText(n, e.target.value),
+              onKeyDown: (e) => {
+                stop(e);
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.target.value = n.text;
+                  e.target.blur();
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  e.target.blur();
+                }
+              }
+            }
+          )
+        );
+      })
+    );
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: "od-viewport", "data-editing": !!edit }, /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "od-plane",
+      "data-grid": !!edit?.grid,
+      tabIndex: edit ? -1 : void 0,
+      onPointerDown: edit ? () => edit.select("") : void 0,
+      style: {
+        aspectRatio: `${design.width}/${design.height}`,
+        backgroundColor: paint(design.background),
+        borderRadius: unit(design.radius),
+        "--od-grid": unit(8)
+      }
+    },
+    children(design),
+    edit && !design.nodes.length && /* @__PURE__ */ React.createElement("span", { className: "od-empty" }, t("点击或拖入上方元素"))
+  ));
+}
+function EditValue({ t, record, fields: fields3, field, onEdit, close, sample: sample2 }) {
+  const definition = fields3?.find((f) => `values.${f.id}` === field);
+  const type = definition?.type;
+  const [initial] = React.useState(() => fieldValue2(record, field));
+  const [value, setValue] = React.useState(initial);
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const changed = initial !== fieldValue2(record, field);
+  const multiline = field === "text" || type === "text";
+  const control = React.useRef(null);
+  const input = { ref: control, className: "ob-field", autoFocus: true, value, disabled: saving, onChange: (e) => setValue(e.target.value) };
+  async function save() {
+    if (saving || changed || !control.current.reportValidity()) return;
+    if (value === initial) return close();
+    try {
+      setSaving(true);
+      if (await onEdit(field, editValue(type, value)) !== false) close();
+      else setError(t("保存失败，请检查字段值。"));
+    } catch {
+      setError(t("保存失败，请检查字段值。"));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: "od-value", "data-modified": !sample2 && initial !== value, "aria-busy": saving, onPointerDown: stop, onClick: stop, onDoubleClick: stop, onKeyDown: (e) => {
+    stop(e);
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Escape" && !saving) {
+      e.preventDefault();
+      close();
+    }
+    if (e.key === "Enter" && (!multiline || e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      void save();
+    }
+  } }, /* @__PURE__ */ React.createElement("label", null, fieldName(t, fields3, field), type === "boolean" ? /* @__PURE__ */ React.createElement("select", { ...input }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("留空")), /* @__PURE__ */ React.createElement("option", { value: "true" }, t("是")), /* @__PURE__ */ React.createElement("option", { value: "false" }, t("否"))) : multiline ? /* @__PURE__ */ React.createElement("textarea", { rows: 3, ...input }) : /* @__PURE__ */ React.createElement("input", { ...input, type: ["number", "date", "url"].includes(type) ? type : "text", step: "any" })), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: saving || changed, onClick: save }, t("保存")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: saving, onClick: close }, t("取消")), (changed || error) && /* @__PURE__ */ React.createElement("span", { className: "od-warning", role: "alert" }, changed ? t("字段已更新，请重新打开编辑。") : error));
+}
+function Card({ t, design, record, fields: fields3, readOnly, disabled, onEdit, onAction, open, sample: sample2, quote, mayLeaveField }) {
+  const [hidden, setHidden] = React.useState(() => new Set(design.nodes.filter((n) => n.hidden).map((n) => n.id)));
+  const [switches, setSwitches] = React.useState({});
+  const [editing, setEditing] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const pending = React.useRef(null);
+  const locked = !canInteract(record, readOnly, disabled, sample2);
+  React.useLayoutEffect(() => () => pending.current?.abort(), [locked, record.version]);
+  function checked(node2) {
+    const rule = node2.interaction;
+    if (!rule.when.length && rule.then.length === 1) {
+      if (rule.then[0] === "star") return !!record.star;
+      if (rule.then[0] === "read") return record.unread === false;
+    }
+    return !!switches[node2.id];
+  }
+  async function run(node2) {
+    if (locked || pending.current || mayLeaveField && !mayLeaveField()) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const next = node2.type === "switch" && !checked(node2);
+      const actions = await chooseActions(node2.interaction, record, next, signal);
+      if (signal.aborted) return;
+      const done = await performActions(actions, { signal, onAction, detail: () => open?.("detail", record), visibility: (op, id4) => setHidden((old) => {
+        const updated = new Set(old);
+        if (op === "hide" || op === "toggle" && !old.has(id4)) updated.add(id4);
+        else updated.delete(id4);
+        return updated;
+      }) });
+      if (done && !signal.aborted && node2.type === "switch") setSwitches((prev) => ({ ...prev, [node2.id]: next }));
+    } catch {
+      if (!signal.aborted) setError(t("交互暂不可用，请检查条件或稍后重试。"));
+    } finally {
+      pending.current = null;
+      setBusy(false);
+    }
+  }
+  const edit = !locked && onEdit ? (field) => {
+    if (!mayLeaveField || mayLeaveField()) setEditing(field);
+  } : null;
+  const live = { record, hidden, checked, locked, busy, run, edit, sample: sample2, quote: !readOnly && quote };
+  return /* @__PURE__ */ React.createElement("div", { className: "od-card", "aria-busy": busy }, /* @__PURE__ */ React.createElement(DesignSurface, { ...{ design, t, fields: fields3, live } }), edit && editing && /* @__PURE__ */ React.createElement(EditValue, { key: editing, ...{ t, record, fields: fields3, onEdit, sample: sample2 }, field: editing, close: () => setEditing("") }), error && /* @__PURE__ */ React.createElement("span", { className: "od-warning", role: "alert" }, error));
+}
+function DesignedCard({ design, record, t, ...props }) {
+  const clean = React.useMemo(() => {
+    try {
+      return cleanDesign(design);
+    } catch {
+      return null;
+    }
+  }, [design]);
+  if (!clean || !record) return /* @__PURE__ */ React.createElement("span", { className: "od-warning" }, t("无法显示组件设计"));
+  return /* @__PURE__ */ React.createElement(Card, { key: JSON.stringify([record.id, clean, !!props.disabled, !!props.readOnly]), ...{ ...props, record, t }, design: clean });
+}
+
+// ui/design-inspector.jsx
+var labels4 = {
+  none: "透明",
+  card: "卡片底色",
+  soft: "浅色",
+  tint: "淡强调色",
+  accent: "强调色",
+  ink: "正文色",
+  line: "分隔色",
+  muted: "次要文字色",
+  base: "页面底色",
+  free: "自由布局",
+  row: "水平排列",
+  column: "垂直排列",
+  left: "左对齐",
+  center: "居中",
+  right: "右对齐",
+  cover: "铺满",
+  contain: "完整显示",
+  rect: "矩形",
+  ellipse: "椭圆",
+  diamond: "菱形",
+  horizontal: "水平",
+  vertical: "垂直",
+  rising: "右上",
+  falling: "右下",
+  all: "全部满足",
+  any: "任一满足",
+  eq: "等于",
+  ne: "不等于",
+  contains: "包含",
+  gt: "大于",
+  gte: "大于等于",
+  lt: "小于",
+  lte: "小于等于",
+  empty: "为空",
+  filled: "有值"
+};
+function NumberInput({ name: name2, value, min, max, change, disabled }) {
+  const [draft, setDraft] = React.useState(null);
+  function commit(e) {
+    const number = e.target.valueAsNumber;
+    if (Number.isFinite(number)) {
+      const next = clamp2(number, min, max);
+      if (next !== value) change(next);
+    }
+    setDraft(null);
+  }
+  return /* @__PURE__ */ React.createElement("label", { className: "od-input" }, name2, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      className: "ob-field",
+      type: "number",
+      value: draft ?? value,
+      min,
+      max,
+      disabled,
+      onChange: (e) => setDraft(e.target.value),
+      onBlur: commit,
+      onKeyDown: (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.target.blur();
+        }
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          e.preventDefault();
+          setDraft(null);
+        }
+      }
+    }
+  ));
+}
+function Choice2({ t, name: name2, options, value, change, focus }) {
+  return /* @__PURE__ */ React.createElement("label", { className: "od-input" }, t(name2), /* @__PURE__ */ React.createElement("select", { className: "ob-field", ref: focus, value, onChange: (e) => change(e.target.value) }, options.map((key) => /* @__PURE__ */ React.createElement("option", { value: key, key }, t(labels4[key])))));
+}
+function FieldChoice({ t, fields: fields3, condition, value, change, focus }) {
+  const options = condition ? [...conditionFields, ...designFields] : designFields;
+  const known = options.includes(value) || fields3.some((f) => "values." + f.id === value);
+  const [manual, setManual] = React.useState(!known);
+  const [key, setKey] = React.useState(() => known ? "" : value.slice(7));
+  const custom = manual || !known;
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { className: "od-input" }, t(condition ? "判断字段" : "绑定字段"), /* @__PURE__ */ React.createElement("select", { ref: focus, className: "ob-field", value: custom ? "custom" : value, onChange: (e) => {
+    const field = e.target.value;
+    setManual(field === "custom");
+    if (field !== "custom") change(field);
+    else if (validDesignField("values." + key)) change("values." + key);
+  } }, options.map((k) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, t(fieldLabels[k]))), fields3.map((f) => /* @__PURE__ */ React.createElement("option", { key: f.id, value: "values." + f.id }, f.name)), /* @__PURE__ */ React.createElement("option", { value: "custom" }, t("填写字段编号")))), custom && /* @__PURE__ */ React.createElement("label", { className: "od-input od-wide" }, t("字段编号"), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      className: "ob-field",
+      value: key,
+      "aria-invalid": !validDesignField("values." + key),
+      required: true,
+      maxLength: 71,
+      placeholder: t("输入自定义字段编号"),
+      ref: (element) => {
+        element?.setCustomValidity(validDesignField("values." + key) ? "" : t("请填写有效的字段编号"));
+      },
+      onChange: (e) => {
+        const next = e.target.value.replace(/^values\./, "");
+        setKey(next);
+        if (validDesignField("values." + next)) change("values." + next);
+      }
+    }
+  )));
+}
+function MiniButton({ label: label2, icon, onClick, disabled }) {
+  return /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      className: "ob-btn ob-quiet od-mini",
+      title: label2,
+      "aria-label": label2,
+      onClick,
+      disabled
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 14 })
+  );
+}
+function Actions({ t, nodes, actions, change, label: label2 }) {
+  function replace3(index, command) {
+    change(actions.map((value, i) => i === index ? command : value));
+  }
+  function up(i) {
+    const next = actions.slice();
+    next.splice(i - 1, 0, ...next.splice(i, 1));
+    change(next);
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: "od-rules" }, /* @__PURE__ */ React.createElement("div", { className: "od-row" }, /* @__PURE__ */ React.createElement("strong", null, label2), /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      className: "ob-btn ob-quiet",
+      disabled: actions.length >= designLimits.actions,
+      onClick: () => change([...actions, "detail"])
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: "plus", size: 13 }),
+    t("添加动作")
+  )), actions.map((entry, i) => {
+    const [op, id4] = entry.split(":");
+    return /* @__PURE__ */ React.createElement("div", { className: "od-row od-action", key: i }, /* @__PURE__ */ React.createElement("select", { className: "ob-field", "aria-label": `${label2} ${i + 1}`, value: op, onChange: (e) => {
+      const value = e.target.value;
+      replace3(i, ["show", "hide", "toggle"].includes(value) ? `${value}:${id4 || nodes[0].id}` : value);
+    } }, Object.keys(actionLabels).map((key) => /* @__PURE__ */ React.createElement("option", { value: key, key }, t(actionLabels[key])))), id4 && /* @__PURE__ */ React.createElement("select", { className: "ob-field", "aria-label": t("目标元素"), value: id4, onChange: (e) => replace3(i, `${op}:${e.target.value}`) }, nodes.map((n) => /* @__PURE__ */ React.createElement("option", { key: n.id, value: n.id }, nodeName2(n, t)))), actions.length > 1 && /* @__PURE__ */ React.createElement(MiniButton, { label: t("上移"), icon: "up", disabled: !i, onClick: () => up(i) }), /* @__PURE__ */ React.createElement(MiniButton, { label: t("移除动作"), icon: "close", onClick: () => change(actions.filter((_, at) => i !== at)) }));
+  }));
+}
+function Interaction({ t, fields: fields3, nodes, rule, change }) {
+  const { when, match } = rule;
+  function replace3(i, patch) {
+    const next = { ...when[i], ...patch };
+    if (["empty", "filled"].includes(next.op)) delete next.value;
+    else if (next.value === void 0) next.value = "";
+    change({ when: when.map((test2, index) => i === index ? next : test2) });
+  }
+  return /* @__PURE__ */ React.createElement("section", { className: "od-behavior" }, /* @__PURE__ */ React.createElement("div", { className: "od-row" }, /* @__PURE__ */ React.createElement("strong", null, t("点击交互")), /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      className: "ob-btn ob-quiet",
+      disabled: when.length >= designLimits.tests,
+      onClick: () => change({ when: [...when, { field: "unread", op: "eq", value: "true" }] })
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: "plus", size: 13 }),
+    t("添加条件")
+  )), when.length > 1 && /* @__PURE__ */ React.createElement(Choice2, { ...{ t }, name: "组合条件", options: ["all", "any"], value: match, change: (match2) => change({ match: match2 }) }), when.map(({ field, op, value }, i) => /* @__PURE__ */ React.createElement("div", { key: `${when.length}-${i}`, className: "od-conditions" }, /* @__PURE__ */ React.createElement(FieldChoice, { ...{ t, fields: fields3 }, condition: true, value: field, change: (field2) => replace3(i, { field: field2 }) }), /* @__PURE__ */ React.createElement(Choice2, { t, name: "比较", options: operators, value: op, change: (op2) => replace3(i, { op: op2 }) }), /* @__PURE__ */ React.createElement("div", { className: "od-row od-wide" }, value !== void 0 && /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "text",
+      className: "ob-field",
+      "aria-label": t("比较值"),
+      placeholder: t("比较值"),
+      maxLength: 120,
+      value,
+      onChange: (e) => replace3(i, { value: e.target.value })
+    }
+  ), /* @__PURE__ */ React.createElement(MiniButton, { label: t("移除条件"), icon: "close", onClick: () => change({ when: when.filter((_, at) => at !== i) }) })))), /* @__PURE__ */ React.createElement(Actions, { ...{ t, nodes }, label: t(when.length ? "条件成立" : "执行动作"), actions: rule.then, change: (then) => change({ then }) }), when.length > 0 && /* @__PURE__ */ React.createElement(Actions, { ...{ t, nodes }, label: t("否则"), actions: rule.else, change: (actions) => change({ else: actions }) }), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("只操作当前资料。开关和状态用 true 或 false，大小比较只接受数字。")));
+}
+function Inspector({ t, fields: fields3, design, node: node2, patch, focus }) {
+  const target = node2 || design;
+  const parent = findNode(design, node2?.parent) || design;
+  const free = parent.layout === "free";
+  const number = (key, name2, min, max, disabled = false) => /* @__PURE__ */ React.createElement(
+    NumberInput,
+    {
+      ...{ min, max, disabled },
+      value: target[key],
+      name: t(name2),
+      change: (v) => patch({ [key]: v })
+    }
+  );
+  const choice = (key, name2, options, first = false) => /* @__PURE__ */ React.createElement(
+    Choice2,
+    {
+      t,
+      focus: first ? focus : void 0,
+      options,
+      name: name2,
+      value: target[key],
+      change: (v) => patch({ [key]: v })
+    }
+  );
+  const checkbox = (key, label2) => /* @__PURE__ */ React.createElement("label", { className: "od-check" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "checkbox",
+      checked: !!target[key],
+      onChange: (e) => patch({ [key]: e.target.checked })
+    }
+  ), t(label2));
+  return /* @__PURE__ */ React.createElement("div", { className: "od-inspector" }, node2 && /* @__PURE__ */ React.createElement("label", { className: "od-input" }, t("父容器"), /* @__PURE__ */ React.createElement("select", { className: "ob-field", value: node2.parent || "", onChange: (e) => {
+    const parent2 = e.target.value || void 0;
+    patch({ ...transformNode(node2, findNode(design, parent2) || design, "", 0, 0), parent: parent2 });
+  } }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("卡片根容器")), parentOptions(design, node2).map((n) => /* @__PURE__ */ React.createElement("option", { value: n.id, key: n.id }, nodeName2(n, t))))), target.text !== void 0 && /* @__PURE__ */ React.createElement("label", { className: "od-input" }, t("文字"), /* @__PURE__ */ React.createElement(
+    "textarea",
+    {
+      ref: focus,
+      rows: target.type === "text" ? 2 : 1,
+      className: "ob-field",
+      value: target.text,
+      maxLength: 500,
+      onChange: (e) => patch({ text: e.target.value })
+    }
+  )), target.type === "field" && /* @__PURE__ */ React.createElement(FieldChoice, { ...{ t, fields: fields3, focus }, value: target.field, change: (field) => patch({ field }) }), target.type === "image" && /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("显示当前资料的图片，远程图片由读者点击加载。")), /* @__PURE__ */ React.createElement("div", { className: "od-geometry" }, node2 ? /* @__PURE__ */ React.createElement(React.Fragment, null, number("x", "X", 0, 1600, !free), number("y", "Y", 0, 1600, !free), number("w", "宽", 2, 1600), number("h", "高", 2, 1600)) : /* @__PURE__ */ React.createElement(React.Fragment, null, number("width", "默认宽度", ...designLimits.width), number("height", "默认高度", ...designLimits.height))), /* @__PURE__ */ React.createElement("div", { className: "od-pair" }, target.layout && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "od-wide" }, choice("layout", "布局", ["free", "row", "column"], true)), number("padding", "内边距", 0, 80), number("gap", "间距", 0, 80, target.layout === "free")), target.shape && choice("shape", "形状", ["rect", "ellipse", "diamond"], true), target.direction && /* @__PURE__ */ React.createElement(React.Fragment, null, choice("direction", "方向", ["horizontal", "vertical", "rising", "falling"], true), number("thickness", "线宽", 1, 24)), target.fit && choice("fit", "图片裁切", ["cover", "contain"], true), choice("background", "底色", backgrounds), number("radius", "圆角", 0, 120), target.color && choice("color", "颜色", colors2), target.size && /* @__PURE__ */ React.createElement(React.Fragment, null, number("size", "字号", 8, 96), choice("align", "对齐", ["left", "center", "right"]), checkbox("bold", "加粗")), node2 && checkbox("hidden", "初始隐藏")), node2?.interaction && /* @__PURE__ */ React.createElement(
+    Interaction,
+    {
+      ...{ t, fields: fields3 },
+      nodes: design.nodes,
+      rule: node2.interaction,
+      change: (values) => patch({ interaction: { ...node2.interaction, ...values } })
+    }
+  ));
+}
+
+// ui/design-english.js
+var designEnglish = {
+  "无法追加。选择「替换未锁定区域」后，可以先查看哪些组件会被移出。": "Append is unavailable. Select “Replace unlocked widgets” to preview which widgets would be removed.",
+  "应用后，这个工程的侧栏会单独排版。": "The sidebar will use a separate layout for this project.",
+  "应用后，这个工程的侧栏会沿用主区排版。": "The sidebar will use the main layout for this project.",
+  "可视化设计": "Visual editor",
+  "从示例开始": "Start with a sample",
+  "空白设计": "Blank design",
+  "自由放置字段、图片和控件，设计每条资料的外观与交互。": "Place fields, pictures and controls to design each record card.",
+  "卡片根容器": "Card container",
+  "默认宽度": "Default width",
+  "默认高度": "Default height",
+  "宽": "Width",
+  "高": "Height",
+  "容器": "Container",
+  "文本": "Text",
+  "形状": "Shape",
+  "线条": "Line",
+  "字段槽": "Field",
+  "开关": "Switch",
+  "按钮": "Button",
+  "添加元素": "Add element",
+  "选择元素": "Select element",
+  "点击或拖入上方元素": "Click or drag an element from above",
+  "拖动元素可移动，拖动边框可调整大小，按 Esc 取消拖动。双击可编辑，选中容器后可添加子元素。": "Drag to move or resize from the edges. Press Esc to cancel a drag. Double-click to edit, or select a container to add children.",
+  "撤销": "Undo",
+  "重做": "Redo",
+  "吸附到 8 像素网格": "Snap to an 8 px grid",
+  "实际尺寸": "Actual size",
+  "试用交互": "Test interactions",
+  "继续设计": "Back to editing",
+  "只使用示例资料，退出试用即清除改动。": "Changes to this sample disappear when you leave the preview.",
+  "设计随组件保存，资料值不会写入设计。": "The widget saves the design without record values.",
+  "恢复标准布局": "Use standard layout",
+  "恢复设计": "Restore design",
+  "选择父容器": "Select parent",
+  "前移一层": "Bring forward",
+  "后移一层": "Send backward",
+  "删除元素及子元素": "Remove element and children",
+  "父容器": "Parent container",
+  "文字": "Text",
+  "编辑文字": "Edit text",
+  "布局": "Layout",
+  "自由布局": "Free placement",
+  "水平排列": "Row",
+  "垂直排列": "Column",
+  "内边距": "Padding",
+  "间距": "Spacing",
+  "底色": "Background",
+  "圆角": "Corner radius",
+  "字号": "Font size",
+  "加粗": "Bold",
+  "左对齐": "Left",
+  "居中": "Center",
+  "右对齐": "Right",
+  "对齐": "Alignment",
+  "图片裁切": "Image fit",
+  "铺满": "Cover",
+  "完整显示": "Contain",
+  "矩形": "Rectangle",
+  "椭圆": "Ellipse",
+  "菱形": "Diamond",
+  "方向": "Direction",
+  "水平": "Horizontal",
+  "垂直": "Vertical",
+  "右上": "Up right",
+  "右下": "Down right",
+  "线宽": "Line width",
+  "初始隐藏": "Hidden initially",
+  "颜色": "Color",
+  "透明": "Transparent",
+  "卡片底色": "Card",
+  "浅色": "Soft",
+  "淡强调色": "Tint",
+  "强调色": "Accent",
+  "正文色": "Primary text",
+  "分隔色": "Divider",
+  "次要文字色": "Secondary text",
+  "页面底色": "Page",
+  "目标元素": "Target element",
+  "绑定字段": "Linked field",
+  "判断字段": "Field to test",
+  "填写字段编号": "Enter a field ID",
+  "字段编号": "Field ID",
+  "输入自定义字段编号": "Custom field ID",
+  "请填写有效的字段编号": "Enter a valid field ID.",
+  "开关切换后": "Switch after click",
+  "星标": "Star",
+  "已加星标": "Starred",
+  "未加星标": "Unstarred",
+  "已读": "Read",
+  "未读": "Unread",
+  "点击交互": "On click",
+  "执行动作": "Actions",
+  "添加动作": "Add action",
+  "移除动作": "Remove action",
+  "添加条件": "Add condition",
+  "移除条件": "Remove condition",
+  "组合条件": "Combine conditions",
+  "全部满足": "Match all",
+  "任一满足": "Match any",
+  "条件成立": "If matched",
+  "否则": "Otherwise",
+  "比较": "Comparison",
+  "比较值": "Value to compare",
+  "等于": "Equals",
+  "不等于": "Does not equal",
+  "包含": "Contains",
+  "大于": "Greater than",
+  "大于等于": "At least",
+  "小于": "Less than",
+  "小于等于": "At most",
+  "为空": "Is empty",
+  "有值": "Has a value",
+  "标为已读": "Mark as read",
+  "切换星标": "Toggle star",
+  "切换显示": "Toggle visibility",
+  "显示": "Show",
+  "隐藏": "Hide",
+  "只操作当前资料。开关和状态用 true 或 false，大小比较只接受数字。": "Actions apply to this record only. Use true or false for switches and status fields. Ordering compares numbers only.",
+  "显示当前资料的图片，远程图片由读者点击加载。": "Shows the record image. Click to load remote images.",
+  "内嵌图片": "Embedded image",
+  "留空": "Empty",
+  "是": "Yes",
+  "否": "No",
+  "保存": "Save",
+  "字段已更新，请重新打开编辑。": "This field changed. Reopen it to edit the latest value.",
+  "保存失败，请检查字段值。": "Could not save. Check the field value.",
+  "无法显示组件设计": "Cannot display this design.",
+  "交互暂不可用，请检查条件或稍后重试。": "Interaction unavailable. Check the conditions or try again later.",
+  "最多嵌套五层，请先选择上层容器。": "Select a parent higher up. Nesting is limited to five levels.",
+  "组件设计格式无效": "Invalid widget design.",
+  "组件设计含有不支持的属性": "Unsupported design property.",
+  "请检查组件元素、条件或动作的数量": "Check the number of elements, conditions or actions.",
+  "组件尺寸或位置超出范围": "Size or position is out of range.",
+  "组件设计选项无效": "Invalid widget design option.",
+  "请检查组件文字长度和内容": "Check the length and content of the widget text.",
+  "请使用 1 到 32 位字母、数字、下划线或连字符作为元素编号": "Use 1–32 letters, digits, underscores or hyphens for the element ID.",
+  "请选择有效的条件字段": "Select a valid field to test.",
+  "不支持该组件动作": "Unsupported widget action.",
+  "组件元素类型无效": "Invalid widget element type.",
+  "请绑定资料字段或填写 values. 后的自定义字段编号": "Bind a record field or use values. followed by a custom field ID.",
+  "组件元素编号不能重复": "Element IDs must be unique.",
+  "请检查父容器，嵌套最多 5 层且不能循环": "Check parent containers. Use up to five levels with no cycles.",
+  "组件动作目标不存在": "Action target does not exist."
+};
+
+// ui/design.jsx
+var palette = { container: "stack", text: "note", image: "image", shape: "grid", line: "arrow", field: "link", switch: "settings", button: "plus" };
+var elementMime = "application/x-observatory-design-element";
+var replace2 = (design, node2) => ({ ...design, nodes: design.nodes.map((n) => n.id === node2.id ? node2 : n) });
+function Tool2({ title, icon, children, ...props }) {
+  return /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet od-tool", title, "aria-label": title, ...props }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), children);
+}
+function TryDesign({ design, t, fields: fields3 }) {
+  const [record, setRecord] = React.useState(() => ({
+    title: t("正方形里的勾股定理"),
+    channel: t("数学手记"),
+    author: t("林溪"),
+    date: "2026-04-12",
+    text: t("用四个全等的直角三角形拼出正方形，比较剩余部分的面积。"),
+    unread: true,
+    star: false,
+    values: {}
+  }));
+  const [detail, setDetail] = React.useState(false);
+  return /* @__PURE__ */ React.createElement("div", { className: "od-trial" }, /* @__PURE__ */ React.createElement(
+    DesignedCard,
+    {
+      ...{ design, t, record, fields: fields3 },
+      sample: true,
+      open: () => setDetail(true),
+      onEdit: (field, value) => setRecord((r) => field.startsWith("values.") ? { ...r, values: { ...r.values, [field.slice(7)]: value } } : { ...r, [field]: value }),
+      onAction: (action3) => setRecord((r) => action3 === "read" ? { ...r, unread: false } : { ...r, star: !r.star })
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "ob-meta", role: "status" }, t("示例资料"), " · ", t(record.unread ? "未读" : "已读"), " · ", t(record.star ? "已加星标" : "未加星标")), detail && /* @__PURE__ */ React.createElement("div", { className: "od-row" }, /* @__PURE__ */ React.createElement("strong", null, t("资料详情")), /* @__PURE__ */ React.createElement(Tool2, { title: t("关闭"), icon: "close", onClick: () => setDetail(false) }), /* @__PURE__ */ React.createElement("p", null, record.title, " · ", record.text)));
+}
+function Start({ t, create, restore, redo, invalid, onKeyDown }) {
+  return /* @__PURE__ */ React.createElement("section", { className: "od-start", onKeyDown }, /* @__PURE__ */ React.createElement("div", { className: "ob-grow" }, /* @__PURE__ */ React.createElement("strong", null, t("可视化设计")), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t(invalid ? "无法显示组件设计" : "自由放置字段、图片和控件，设计每条资料的外观与交互。"))), /* @__PURE__ */ React.createElement("div", { className: "od-row" }, restore && /* @__PURE__ */ React.createElement(Tool2, { title: t("恢复设计"), icon: "undo", onClick: restore }, t("恢复设计")), redo && /* @__PURE__ */ React.createElement(Tool2, { title: t("重做"), className: "ob-btn ob-quiet od-tool od-redo", icon: "undo", onClick: redo }, t("重做")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => create(sampleDesign(t)) }, t("从示例开始")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => create({ nodes: [] }) }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("空白设计"))));
+}
+function ComponentDesigner({ t, value, onChange, fields: fields3 = [] }) {
+  const design = React.useMemo(() => {
+    try {
+      return cleanDesign(value ?? void 0);
+    } catch {
+      return null;
+    }
+  }, [value]);
+  const [selected, select] = React.useState("");
+  const [typing, setTyping] = React.useState("");
+  const [grid, setGrid] = React.useState(false);
+  const [trial, setTrial] = React.useState(false);
+  const [actual, setActual] = React.useState(false);
+  const [dragView, setDragView] = React.useState(null);
+  const [error, setError] = React.useState("");
+  const gesture = React.useRef(null), focus = React.useRef(null);
+  const [history] = React.useState(designHistory);
+  function commit(next) {
+    try {
+      const normalized = cleanDesign(next);
+      if (!history.record(design, normalized)) return;
+      setError("");
+      onChange(normalized ?? null);
+    } catch (e) {
+      setError(t(e.message));
+    }
+  }
+  function restore(action3) {
+    const next = history[action3](design);
+    if (next === void 0) return;
+    cancel();
+    setTyping("");
+    setError("");
+    if (!next || !findNode(next, selected)) select("");
+    onChange(next);
+  }
+  const undo = () => restore("undo"), redo = () => restore("redo");
+  function shortcut(e) {
+    if (trial) return;
+    const action3 = historyShortcut(e);
+    if (!action3) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (gesture.current) cancel();
+    else restore(action3);
+  }
+  if (!design) return /* @__PURE__ */ React.createElement(
+    Start,
+    {
+      t,
+      create: commit,
+      restore: history.canUndo ? undo : null,
+      redo: history.canRedo ? redo : null,
+      onKeyDown: shortcut,
+      invalid: design === null
+    }
+  );
+  const current = dragView || design;
+  const node2 = findNode(design, selected);
+  const siblings = node2 ? design.nodes.filter((n) => n.parent === node2.parent) : [];
+  const insertionParent = node2?.type === "container" ? node2.id : node2?.parent;
+  const canAdd = design.nodes.length < designLimits.nodes;
+  function patch(values) {
+    commit(node2 ? replace2(design, { ...node2, ...values }) : { ...design, ...values });
+  }
+  function insert(type, parent, x, y) {
+    if (!canAdd || !Object.hasOwn(nodeSizes, type)) return;
+    if (parent && !parentOptions(design).some((n) => n.id === parent)) {
+      setError(t("最多嵌套五层，请先选择上层容器。"));
+      return;
+    }
+    const next = placeNode(design, type, parent, x, y, t("文本"));
+    commit(next);
+    select(next.nodes.at(-1).id);
+  }
+  function remove(n) {
+    commit(removeNode2(design, n.id));
+    select(n.parent || "");
+  }
+  function activate(n) {
+    select(n.id);
+    if (n.text !== void 0) setTyping(n.id);
+    else focus.current?.focus();
+  }
+  function start(e, n, parent, edge = "") {
+    e.stopPropagation();
+    if (e.button !== 0 || gesture.current || !e.isPrimary) return;
+    const target = e.currentTarget.closest(".od-node");
+    target.focus({ preventScroll: true });
+    select(n.id);
+    if (typing) return;
+    target.setPointerCapture(e.pointerId);
+    const scale = design.width / target.closest(".od-plane").getBoundingClientRect().width;
+    const row = parent.layout === "row";
+    const centers = Array.from(target.parentElement.children, (child) => {
+      const rect = child.getBoundingClientRect();
+      return row ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
+    });
+    const index = Array.from(target.parentElement.children).indexOf(target);
+    gesture.current = { design, n, parent, edge, scale, centers, index, x: e.clientX, y: e.clientY, pointer: e.pointerId, target };
+  }
+  function move(e) {
+    const g = gesture.current;
+    if (!g || g.pointer !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (!g.next && Math.abs(dx) + Math.abs(dy) < 3) return;
+    if (g.edge || g.parent.layout === "free") {
+      const moved = transformNode(g.n, g.parent, g.edge, dx * g.scale, dy * g.scale, grid && !e.altKey ? 8 : 1);
+      g.next = replace2(g.design, moved);
+    } else {
+      const at = g.centers[g.index] + (g.parent.layout === "row" ? dx : dy);
+      const target = g.centers.reduce((best, p, i) => Math.abs(p - at) < Math.abs(g.centers[best] - at) ? i : best, g.index);
+      g.next = reorder(g.design, g.n, target - g.index);
+    }
+    setDragView(g.next);
+  }
+  function cancel(e) {
+    const g = gesture.current;
+    if (!g || e && g.pointer !== e.pointerId) return;
+    gesture.current = null;
+    setDragView(null);
+    if (g.target.hasPointerCapture(g.pointer)) g.target.releasePointerCapture(g.pointer);
+  }
+  function end(e) {
+    const g = gesture.current;
+    if (!g || g.pointer !== e.pointerId) return;
+    e.stopPropagation();
+    move(e);
+    cancel(e);
+    if (g.next && g.design === design) commit(g.next);
+  }
+  function key(e, n, parent) {
+    e.stopPropagation();
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (gesture.current) cancel();
+      else {
+        select(n.parent || "");
+        e.currentTarget.parentElement.closest(".od-node,.od-plane")?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (historyShortcut(e)) return shortcut(e);
+    if (gesture.current) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      remove(n);
+      return;
+    }
+    if (e.key === "Enter" || e.key === "F2") {
+      e.preventDefault();
+      activate(n);
+      return;
+    }
+    const step = e.shiftKey ? 10 : 1;
+    const dx = e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0;
+    const dy = e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0;
+    if (!dx && !dy) return;
+    e.preventDefault();
+    if (parent.layout !== "free" && !e.altKey) commit(reorder(design, n, Math.sign(dx || dy)));
+    else commit(replace2(design, transformNode(n, parent, e.altKey ? "se" : "", dx, dy)));
+  }
+  function dragOver(e) {
+    if (e.dataTransfer.types.includes(elementMime)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+    }
+  }
+  function drop(e, parent) {
+    const type = e.dataTransfer.getData(elementMime);
+    if (!Object.hasOwn(nodeSizes, type)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const scale = design.width / e.currentTarget.closest(".od-plane").getBoundingClientRect().width;
+    insert(type, parent.id, (e.clientX - rect.left) * scale - nodeSizes[type][0] / 2, (e.clientY - rect.top) * scale - nodeSizes[type][1] / 2);
+  }
+  const edit = {
+    selected,
+    select,
+    typing,
+    grid,
+    start,
+    move,
+    cancel,
+    end,
+    key,
+    activate,
+    dragOver,
+    drop,
+    finishText: (n, text) => {
+      setTyping("");
+      if (n.text !== text) commit(replace2(design, { ...n, text }));
+    }
+  };
+  return /* @__PURE__ */ React.createElement(
+    "section",
+    {
+      className: "od-designer",
+      "aria-label": t("可视化设计"),
+      onKeyDown: (e) => {
+        if (e.key === "Enter" && e.target.tagName === "INPUT" && !e.nativeEvent.isComposing) e.preventDefault();
+        else shortcut(e);
+      }
+    },
+    /* @__PURE__ */ React.createElement("div", { className: "od-row od-head" }, /* @__PURE__ */ React.createElement("strong", null, t("可视化设计")), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, design.width, " × ", design.height, " · ", design.nodes.length, "/", designLimits.nodes), /* @__PURE__ */ React.createElement("div", { className: "od-row" }, !trial && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool2, { title: t("撤销"), icon: "undo", disabled: !history.canUndo, onClick: undo }), /* @__PURE__ */ React.createElement(Tool2, { title: t("重做"), className: "ob-btn ob-quiet od-tool od-redo", icon: "undo", disabled: !history.canRedo, onClick: redo }), /* @__PURE__ */ React.createElement(Tool2, { title: t("吸附到 8 像素网格"), icon: "grid", "aria-pressed": grid, onClick: () => setGrid(!grid) })), /* @__PURE__ */ React.createElement(Tool2, { title: t("实际尺寸"), icon: "expand", "aria-pressed": actual, onClick: () => setActual(!actual) }), /* @__PURE__ */ React.createElement(Tool2, { title: t("试用交互"), icon: "eye", "aria-pressed": trial, onClick: () => setTrial(!trial) }, t(trial ? "继续设计" : "试用交互")))),
+    !trial && /* @__PURE__ */ React.createElement("div", { className: "od-palette", role: "group", "aria-label": t("添加元素") }, Object.entries(palette).map(([type, icon]) => /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: type,
+        type: "button",
+        className: "ob-btn",
+        disabled: !canAdd,
+        draggable: canAdd,
+        onDragStart: (e) => {
+          e.stopPropagation();
+          e.dataTransfer.effectAllowed = "copy";
+          e.dataTransfer.setData(elementMime, type);
+        },
+        onClick: () => insert(type, insertionParent)
+      },
+      /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 14 }),
+      t(typeLabels[type])
+    ))),
+    error && /* @__PURE__ */ React.createElement("p", { className: "od-warning", role: "alert" }, error),
+    /* @__PURE__ */ React.createElement("div", { className: "od-work", "data-trial": trial }, /* @__PURE__ */ React.createElement("div", { className: "od-main" }, /* @__PURE__ */ React.createElement("div", { className: "od-scroll" }, /* @__PURE__ */ React.createElement("div", { className: "od-stage", style: { width: actual ? design.width : "100%", maxWidth: actual ? "none" : design.width } }, trial ? /* @__PURE__ */ React.createElement(TryDesign, { ...{ design, t, fields: fields3 } }) : /* @__PURE__ */ React.createElement(DesignSurface, { design: current, ...{ edit, t, fields: fields3 } }))), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t(trial ? "只使用示例资料，退出试用即清除改动。" : "拖动元素可移动，拖动边框可调整大小，按 Esc 取消拖动。双击可编辑，选中容器后可添加子元素。")), !trial && /* @__PURE__ */ React.createElement("div", { className: "od-row od-layers" }, /* @__PURE__ */ React.createElement("select", { "aria-label": t("选择元素"), className: "ob-field", value: node2?.id || "", onChange: (e) => select(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("卡片根容器")), design.nodes.map((n) => /* @__PURE__ */ React.createElement("option", { value: n.id, key: n.id }, nodeName2(n, t), n.hidden ? ` · ${t("初始隐藏")}` : ""))), node2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool2, { title: t("选择父容器"), icon: "stack", onClick: () => select(node2.parent || "") }), /* @__PURE__ */ React.createElement(Tool2, { title: t("前移一层"), icon: "up", disabled: siblings.at(-1) === node2, onClick: () => commit(reorder(design, node2, 1)) }), /* @__PURE__ */ React.createElement(Tool2, { title: t("后移一层"), icon: "down", disabled: siblings[0] === node2, onClick: () => commit(reorder(design, node2, -1)) }), /* @__PURE__ */ React.createElement(Tool2, { title: t("删除元素及子元素"), icon: "trash", onClick: () => remove(node2) })))), !trial && /* @__PURE__ */ React.createElement(Inspector, { key: node2?.id || "", ...{ t, fields: fields3, focus, patch }, design: current, node: findNode(current, selected) })),
+    !trial && /* @__PURE__ */ React.createElement("div", { className: "od-row od-footer" }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("设计随组件保存，资料值不会写入设计。")), /* @__PURE__ */ React.createElement(Tool2, { title: t("恢复标准布局"), onClick: () => {
+      commit(void 0);
+      select("");
+    } }, t("恢复标准布局")))
+  );
+}
+
+// ui/material-messages.js
+var materialsEnglish = {
+  "匹配": "Matches",
+  "筛选范围外仍选中": "Selected outside filter",
+  "尚未展开": "Not yet shown",
+  "仅保留匹配项": "Keep matches only",
+  "其中有": "Includes",
+  "条资料未显示在当前列表中。": "records not shown in this list.",
+  "已在其他位置选中资料或片段。点击可取消这条资料的全部选择。": "A record or excerpt was selected elsewhere. Click to deselect all references to this record.",
+  "取消这条资料的全部选择": "Deselect all references to this record",
+  "字段已更新": "Field updated",
+  "字段已添加": "Field added",
+  "字段已更新，请复制草稿后重新选择字段。": "This field changed. Copy your draft, then select the field again.",
+  "已读取": "Loaded",
+  "当前文件": "Current file",
+  "行": "rows",
+  "列": "columns",
+  "文件读取失败，请重新选择。": "Unable to read this file. Choose a file again.",
+  "替换现有内容？": "Replace existing content?",
+  "替换内容": "Replace content",
+  "读取新文件将替换这里的内容。取消可保留原内容。": "Loading this file will replace the existing content. Cancel to keep it.",
+  "有些内容不会保存": "Some content will be omitted",
+  "仍要保存": "Save anyway",
+  "当前资料类型不会保存上面的内容。继续编辑可切回原类型。": "The selected record type does not include this content. Continue editing to switch back.",
+  "恢复这个版本？": "Restore this version?",
+  "这份内容将成为最新版本。当前内容会保留在版本历史中。": "This will become the latest version. Your current content will remain in the version history.",
+  "确认移到回收站": "Confirm move to trash",
+  "正在编辑筛选结果外的资料": "Editing a record outside the visible results",
+  "资料会从所有组件中移除，之后可以从回收站恢复。": "This removes the records from all widgets. You can restore them from trash.",
+  "未保存的快速编辑也会被放弃。": "Unsaved edits to this record will also be discarded.",
+  "资料已移除，可复制草稿后取消编辑。": "This record was removed. Copy your draft before cancelling.",
+  "资料库": "Library",
+  "返回资料库": "Back to library",
+  "资料视图": "Record view",
+  "回收站": "Trash",
+  "搜索回收站": "Search trash",
+  "资料类型": "Record type",
+  "文本": "Text",
+  "链接": "Link",
+  "图片": "Image",
+  "本地文档": "Local document",
+  "表格": "Table",
+  "结构化数据": "Structured data",
+  "来源": "Source",
+  "日期": "Date",
+  "类型": "Type",
+  "标签": "Tags",
+  "正文": "Text",
+  "数字": "Number",
+  "是或否": "Yes or no",
+  "是": "Yes",
+  "否": "No",
+  "保存": "Save",
+  "选中": "Select",
+  "快速编辑": "Quick edit",
+  "编辑字段": "Edit field",
+  "自定义字段": "Custom fields",
+  "新增字段": "New field",
+  "字段名称": "Field name",
+  "字段类型": "Field type",
+  "例如，价格或续航": "e.g. Price or battery life",
+  "添加字段": "Add field",
+  "所有来源": "All sources",
+  "所有类型": "All types",
+  "所有标签": "All tags",
+  "起始日期": "Start date",
+  "截止日期": "End date",
+  "按发布日期筛选，未填写时用收录日期。": "Uses the date added if no publication date is available.",
+  "批量操作": "Bulk actions",
+  "项引用": "references",
+  "恢复资料": "Restore",
+  "加入画板": "Add to board",
+  "标为已读": "Mark read",
+  "标为未读": "Mark unread",
+  "取消星标": "Unstar",
+  "星标": "Star",
+  "删除资料": "Delete record",
+  "移到回收站": "Move to trash",
+  "已移至回收站": "Moved to trash",
+  "部分引用版本已变化，请重新选择后再带入对话。": "Some records have changed. Select the current versions to quote them.",
+  "一次请选择 1 至 100 个引用": "Select 1 to 100 references at a time.",
+  "用逗号分隔多个标签": "Separate tags with commas",
+  "添加标签": "Add tags",
+  "移除标签": "Remove tags",
+  "已恢复": "Restored",
+  "已标为已读": "Marked read",
+  "已标为未读": "Marked unread",
+  "已加星标": "Starred",
+  "已取消星标": "Unstarred",
+  "已添加标签": "Tags added",
+  "已移除标签": "Tags removed",
+  "删除时间": "Time deleted",
+  "删除于": "Deleted",
+  "降序，切换为升序": "Descending, switch to ascending",
+  "升序，切换为降序": "Ascending, switch to descending",
+  "排序": "Sort",
+  "筛选": "Filter",
+  "框选": "Box select",
+  "全选匹配": "Select all matches",
+  "全部已读": "Mark all read",
+  "拖动框选资料，按住 Shift 增选。": "Drag to select records. Hold Shift to add to your selection.",
+  "回收站为空": "Trash is empty",
+  "还没有资料": "No records yet",
+  "删除的资料可在这里恢复。": "Restore deleted records here.",
+  "资料操作": "Record actions",
+  "添加文本、链接或图片，也可以导入本地文档和表格。": "Add text, links or images, or import local documents and tables.",
+  "选择本地图片": "Choose an image",
+  "选择本地文档": "Choose a document",
+  "从文件读取": "Import a file",
+  "已选择": "Selected",
+  "最多 1.5 MB": "Up to 1.5 MB",
+  "从文本文件导入": "Import text",
+  "保存文档原件。可在下方补充摘录，便于搜索与引用。": "The original file will be saved. Add an excerpt below for search and quotations.",
+  "表格内容": "Table contents",
+  "从电子表格粘贴，或用逗号分列": "Paste from a spreadsheet or separate columns with commas",
+  "JSON 对象或数组": "JSON object or array",
+  "本地图片": "Local image",
+  "移除图片": "Remove image",
+  "下载原件": "Download original",
+  "仅引用": "Quote only",
+  "选区": "Selection",
+  "选中片段": "Select excerpt",
+  "仅引用片段": "Quote excerpt only",
+  "早期版本": "Legacy version",
+  "返回当前版本": "Back to current version",
+  "历史版本": "Previous version",
+  "恢复为新版本": "Restore as new version",
+  "勾选多个字段，或选取一段文字单独引用。": "Choose fields or highlight text to quote a specific passage.",
+  "引用的版本已不在历史中。": "The referenced version is no longer in the record history.",
+  "选中整条": "Select record",
+  "引用整条": "Quote entire record",
+  "图片加载失败，重试": "Retry loading image",
+  "显示图片": "Show image",
+  "表格超过容量限制": "A table supports up to 10,000 rows, 256 columns and 50,000 cells.",
+  "请检查表格中的引号": "Check the quotation marks in the table.",
+  "请填写表格内容": "Enter table contents.",
+  "请填写 JSON 对象或数组": "Enter a valid JSON object or array.",
+  "文件不能为空或超过 1.5 MB": "Select a non-empty file up to 1.5 MB.",
+  "正文过长，可作为本地文档导入": "The text is too long. Import it as a local document.",
+  "不支持的文件格式": "Unsupported file type.",
+  "内容超过单次 2 MB 上限，请缩减后再保存": "The request exceeds 2 MB. Reduce the content before saving.",
+  "请选择支持的本地文档": "Select a supported local document.",
+  "请填写图片链接或选择本地图片": "Enter an image URL or select a local image.",
+  "资料内容和所选类型不一致": "The content does not match the selected record type.",
+  "请提供标签列表": "Enter a list of tags.",
+  "每条资料最多 64 个标签，请用逗号分隔": "Enter up to 64 comma-separated tags per record.",
+  "请填写字段定义": "Enter a field definition.",
+  "找不到要编辑的字段": "The field you were editing no longer exists.",
+  "请选择有效的字段类型": "Choose a valid field type.",
+  "字段名称重复": "This field name is taken.",
+  "该字段已有数据，请保留类型或新建字段": "This field has data. Keep its type or create another field.",
+  "自定义字段值无效": "Invalid custom field value.",
+  "找不到自定义字段": "Custom field not found.",
+  "文件编码无效": "Invalid file encoding.",
+  "请使用 PNG、JPEG、WebP、GIF 或 AVIF 图片": "Use a PNG, JPEG, WebP, GIF or AVIF image.",
+  "图片格式与文件内容不匹配": "The image contents do not match the file type.",
+  "文件名无效": "Invalid file name.",
+  "请提供 1 至 10000 行表格数据": "Enter 1 to 10,000 rows.",
+  "每行请填写 1 至 256 个单元格": "Enter 1 to 256 cells per row.",
+  "表格最多 50000 个单元格，每格最多 12000 个字符": "A table can contain up to 50,000 cells of 12,000 characters each.",
+  "JSON 嵌套层数过多": "The JSON is nested too deeply.",
+  "JSON 键名无效": "Invalid JSON key.",
+  "JSON 值无效": "Invalid JSON value.",
+  "请选择有效的资料类型": "Choose a valid record type.",
+  "请填写原件链接": "Enter the source link.",
+  "请选择资料": "Select a record.",
+  "资料已变更，请重新选择": "Records changed. Select them again.",
+  "资料编号已存在": "A record with this ID already exists.",
+  "原件网址重复，请先移走当前资料或分开恢复": "Duplicate source URL. Move the current record to trash or restore records individually.",
+  "请填写标签": "Enter a tag.",
+  "找不到要恢复的版本": "The requested version is no longer available.",
+  "字段名称请填写 1 至 48 个字符": "Enter a field name of 1 to 48 characters.",
+  "标签请填写 1 至 64 个字符": "Enter a tag of 1 to 64 characters.",
+  "摘要不能超过 256000 个字符": "The text cannot exceed 256,000 characters."
+};
+
+// ui/materials.jsx
+var icons3 = { text: "note", link: "link", image: "image", document: "book", table: "table", data: "stack" };
+var inputLimit = { title: 240, author: 240, channel: 256, url: 8192, image: 8192, date: 64, text: 256e3 };
+var stamp = (time) => Number.isFinite(time) ? new Date(time).toLocaleString() : "";
+var selections = (props) => Array.isArray(props.selected) ? props.selected : props.refs ?? [];
+var labelOf = (r, t) => !r.title || r.title === "我的笔记" ? t("我的笔记") : r.title;
+var format = (value, t) => typeof value === "boolean" ? t(value ? "是" : "否") : Array.isArray(value) ? value.join(", ") : value ?? "";
+var composing = (e) => e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+var preventIme = (e) => {
+  if (e.key === "Enter" && composing(e)) e.preventDefault();
+};
+function Tool3({ icon, label: label2, children, className = "", ...props }) {
+  return /* @__PURE__ */ React.createElement("button", { type: "button", className: `ob-btn ob-quiet ${className}`, title: label2, "aria-label": label2, ...props }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), children);
+}
+function Choices({ options, ...props }) {
+  return /* @__PURE__ */ React.createElement("select", { className: "ob-field", ...props }, options.map(([value, label2]) => /* @__PURE__ */ React.createElement("option", { key: value, value }, label2)));
+}
+function useSave(act) {
+  const pending = React.useRef(false);
+  const live = React.useRef(true);
+  React.useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const [busy, setBusy] = React.useState(false);
+  const [problem, setProblem] = React.useState("");
+  async function run(payload, success, form) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setProblem("");
+    try {
+      const saved = await act(payload, form);
+      if (live.current) success?.(saved);
+    } catch (e) {
+      setProblem(e.message);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return { busy, run, problem, setProblem };
+}
+function ErrorLine({ t, message }) {
+  return message ? /* @__PURE__ */ React.createElement("div", { role: "alert", className: "ob-meta om-error" }, t(message)) : null;
+}
+function ValueInput({ t, fieldKey, field, initial, ...props }) {
+  const common = { name: fieldKey, className: "ob-field", ...props };
+  if (common.value == null) common.defaultValue = initial ?? "";
+  if (field?.type === "boolean") return /* @__PURE__ */ React.createElement(Choices, { ...common, options: [["", t("留空")], ["true", t("是")], ["false", t("否")]] });
+  if (fieldKey === "text") return /* @__PURE__ */ React.createElement("textarea", { ...common, rows: 4, maxLength: inputLimit.text });
+  const type = field?.type ?? (["url", "image"].includes(fieldKey) ? "url" : "text");
+  return /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      ...common,
+      type,
+      step: type === "number" ? "any" : void 0,
+      maxLength: inputLimit[fieldKey] ?? (type === "url" ? 8192 : 12e3)
+    }
+  );
+}
+function MaterialPrompt({ t, prompt, cancel, confirm }) {
+  const dialog = React.useRef(null);
+  const heading = React.useId();
+  React.useLayoutEffect(() => {
+    const el = dialog.current;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const deleting = prompt.kind === "delete", discard = prompt.kind === "discard";
+  const [headingText, action3] = {
+    delete: ["移到回收站", "确认移到回收站"],
+    discard: ["还有内容未保存", "放弃草稿"],
+    replace: ["替换现有内容？", "替换内容"],
+    revert: ["恢复这个版本？", "恢复为新版本"],
+    omit: ["有些内容不会保存", "仍要保存"]
+  }[prompt.kind];
+  return /* @__PURE__ */ React.createElement("dialog", { ref: dialog, className: "ob-modal om-confirm", "aria-labelledby": heading, onCancel: (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cancel();
+  } }, /* @__PURE__ */ React.createElement("strong", { id: heading }, t(headingText)), /* @__PURE__ */ React.createElement("p", null, prompt.label), !!prompt.hidden && /* @__PURE__ */ React.createElement("p", { className: "om-error" }, t("其中有"), " ", prompt.hidden, " ", t("条资料未显示在当前列表中。")), prompt.message && /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t(prompt.message)), deleting && /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("资料会从所有组件中移除，之后可以从回收站恢复。")), prompt.discard && /* @__PURE__ */ React.createElement("p", { className: "om-error" }, t("未保存的快速编辑也会被放弃。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", autoFocus: true, onClick: cancel }, t(discard || prompt.kind === "omit" ? "继续编辑" : "取消")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn om-danger", type: "button", onClick: confirm }, t(action3))));
+}
+function useQuickEdit(t, act, project) {
+  const [edit, setEdit] = React.useState(null);
+  const [prompt, setPrompt] = React.useState(null);
+  const { busy, run, problem, setProblem } = useSave(act);
+  const form = React.useRef(null);
+  const focus = () => form.current?.querySelector(".ob-field")?.focus();
+  const done = () => {
+    setEdit(null);
+    setProblem("");
+  };
+  function leave(action3, next) {
+    if (busy) return;
+    const question = materialPrompt(edit, { next });
+    if (question?.kind === "keep") {
+      focus();
+      return;
+    }
+    const proceed = () => {
+      done();
+      action3?.();
+    };
+    if (question) setPrompt({ ...question, label: edit.title, proceed });
+    else proceed();
+  }
+  const begin = (record, key) => {
+    const next = beginQuickEdit(record, key);
+    leave(() => setEdit(next), next);
+  };
+  function remove(ids, action3, hidden = 0) {
+    if (busy || !ids.length) return;
+    const question = materialPrompt(edit, { deleting: ids, hidden });
+    const names3 = ids.slice(0, 3).map((id4) => project.records.find((r) => r.id === id4)).filter(Boolean).map((r) => labelOf(r, t));
+    const label2 = [ids.length > 1 && `${ids.length} ${t("条资料")}`, ...names3, ids.length > 3 && "…"].filter(Boolean).join(" · ");
+    setPrompt({ ...question, label: label2, proceed: () => action3(question.ids, () => {
+      if (edit && question.ids.includes(edit.id)) done();
+    }, question.discard ? form.current : void 0) });
+  }
+  function cancel() {
+    setPrompt(null);
+    if (prompt.kind === "discard") requestAnimationFrame(focus);
+  }
+  const dialog = prompt && /* @__PURE__ */ React.createElement(MaterialPrompt, { t, prompt, cancel, confirm: () => {
+    setPrompt(null);
+    prompt.proceed();
+  } });
+  return { edit, setEdit, begin, leave, remove, done, dialog, form, busy, run, problem };
+}
+function QuickEdit({ t, quick, project, record, saved, outside }) {
+  const { edit, setEdit, done, busy, run, problem } = quick;
+  const fieldKey = edit.key;
+  const { latest, changed, dirty, missing } = draftStatus(edit, record);
+  const field = project.fields?.find((f) => `values.${f.id}` === fieldKey);
+  const label2 = field?.name || t(keys[fieldKey]);
+  return /* @__PURE__ */ React.createElement(
+    "form",
+    {
+      ref: quick.form,
+      className: "om-quick",
+      "aria-busy": busy,
+      "data-modified": dirty,
+      onClick: (e) => e.stopPropagation(),
+      onReset: (e) => {
+        e.preventDefault();
+        if (!busy) quick.leave();
+      },
+      onKeyDown: (e) => {
+        if (composing(e)) return preventIme(e);
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          quick.leave();
+        }
+      },
+      onSubmit: (e) => {
+        e.preventDefault();
+        if (missing || changed || busy) return;
+        const item = patchField(edit.id, fieldKey, edit.value);
+        run({ action: "materials.save", item }, () => {
+          done();
+          saved?.();
+        }, e.currentTarget);
+      }
+    },
+    /* @__PURE__ */ React.createElement("label", null, label2, /* @__PURE__ */ React.createElement(
+      ValueInput,
+      {
+        t,
+        fieldKey,
+        field,
+        value: edit.value,
+        onChange: (e) => setEdit({ ...edit, value: e.target.value }),
+        autoFocus: !outside && !dirty,
+        disabled: busy
+      }
+    )),
+    missing && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "ob-meta" }, t("资料已移除，可复制草稿后取消编辑。")),
+    changed && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "ob-meta" }, t("其他窗口保存了以下内容"), /* @__PURE__ */ React.createElement("p", { className: "om-copy" }, latest == null || latest === "" ? t("留空") : format(latest, t)), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", onClick: () => setEdit({ ...edit, base: latest }) }, t("已对照新版，继续编辑我的草稿"))),
+    /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", disabled: busy || changed || missing }, t("保存")), /* @__PURE__ */ React.createElement("button", { type: "reset", className: "ob-btn ob-quiet", disabled: busy }, t("取消"))),
+    /* @__PURE__ */ React.createElement(ErrorLine, { t, message: problem })
+  );
+}
+function useFieldEditor(t, act, fields3) {
+  const [draft, setDraft] = React.useState(() => fieldDraft());
+  const [base, setBase] = React.useState(null);
+  const [prompt, setPrompt] = React.useState(null);
+  const { busy, run, problem, setProblem } = useSave(act);
+  const dirty = fieldChanged(draft, base);
+  function reset(field) {
+    setBase(field);
+    setDraft(fieldDraft(field));
+    setProblem("");
+  }
+  function leave(callback, next) {
+    if (busy) return;
+    const proceed = () => {
+      reset(next);
+      callback?.();
+    };
+    if (!dirty) return proceed();
+    setPrompt({ kind: "discard", label: draft.name || t("自定义字段"), proceed });
+  }
+  const dialog = prompt && /* @__PURE__ */ React.createElement(MaterialPrompt, { t, prompt, cancel: () => setPrompt(null), confirm: () => {
+    setPrompt(null);
+    prompt.proceed();
+  } });
+  const stale = !!base && fieldChanged(base, fields3.find((f) => f.id === base.id));
+  return { draft, setDraft, busy, dirty, leave, dialog, stale, problem, run, reset };
+}
+function FieldManager({ t, fields: fields3, editor, feedback }) {
+  const { draft, setDraft, busy, dirty, leave, stale, problem, run, reset } = editor;
+  const { id: id4, name: name2, type } = draft;
+  const selected = fields3.find((f) => f.id === id4);
+  return /* @__PURE__ */ React.createElement("form", { className: "om-panel om-field-editor", onKeyDown: preventIme, "aria-busy": busy, "data-modified": dirty, onSubmit: (e) => {
+    e.preventDefault();
+    if (busy || stale || !dirty || !name2.trim()) return;
+    run({ action: "materials.field", field: { id: id4 || void 0, name: name2, type } }, () => {
+      reset();
+      feedback(t(id4 ? "字段已更新" : "字段已添加"));
+    }, e.currentTarget);
+  } }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("label", null, t("自定义字段"), /* @__PURE__ */ React.createElement(
+    Choices,
+    {
+      value: id4,
+      disabled: busy,
+      onChange: (e) => leave(null, fields3.find((f) => f.id === e.target.value)),
+      options: [["", t("新增字段")], ...fields3.map((f) => [f.id, f.name])]
+    }
+  )), /* @__PURE__ */ React.createElement("label", null, t("字段名称"), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      name: "fieldName",
+      className: "ob-field",
+      required: true,
+      maxLength: 48,
+      disabled: busy,
+      value: name2,
+      onChange: (e) => setDraft({ ...draft, name: e.target.value }),
+      placeholder: t("例如，价格或续航")
+    }
+  )), /* @__PURE__ */ React.createElement("label", null, t("字段类型"), /* @__PURE__ */ React.createElement(
+    Choices,
+    {
+      name: "fieldType",
+      value: type,
+      disabled: busy,
+      onChange: (e) => setDraft({ ...draft, type: e.target.value }),
+      options: Object.entries(fieldNames).map(([value, label2]) => [value, t(label2)])
+    }
+  )), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: busy || stale || !dirty || !name2.trim() }, t(id4 ? "保存更改" : "添加字段")), (dirty || stale) && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: () => leave(null, selected) }, t("取消"))), /* @__PURE__ */ React.createElement(ErrorLine, { t, message: stale ? "字段已更新，请复制草稿后重新选择字段。" : problem }));
+}
+function Filters({ records, filter, set, t }) {
+  const options = (items, title, selected) => [["", t(title)], ...[...new Set([...items, selected].filter(Boolean))].sort().map((item) => [item, item])];
+  const input = (name2) => ({ value: filter[name2] ?? "", onChange: (e) => set(name2, e.target.value) });
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-panel" }, /* @__PURE__ */ React.createElement("label", null, t("来源"), /* @__PURE__ */ React.createElement(Choices, { ...input("channel"), options: options(records.map((r) => r.channel), "所有来源", filter.channel) })), /* @__PURE__ */ React.createElement("label", null, t("类型"), /* @__PURE__ */ React.createElement(
+    Choices,
+    {
+      ...input("type"),
+      options: [["", t("所有类型")], ...Object.entries(materialNames).map(([value, label2]) => [value, t(label2)])]
+    }
+  )), /* @__PURE__ */ React.createElement("label", null, t("标签"), /* @__PURE__ */ React.createElement(Choices, { ...input("tag"), options: options(records.flatMap((r) => r.tags ?? []), "所有标签", filter.tag) })), /* @__PURE__ */ React.createElement("label", null, t("起始日期"), /* @__PURE__ */ React.createElement("input", { className: "ob-field", type: "date", ...input("from"), max: filter.to })), /* @__PURE__ */ React.createElement("label", null, t("截止日期"), /* @__PURE__ */ React.createElement("input", { className: "ob-field", type: "date", ...input("to"), min: filter.from })), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("按发布日期筛选，未填写时用收录日期。")));
+}
+function SelectionBar({ t, selection, trash, busy, readOnly, clear, perform, remove, place, bring, records, narrow }) {
+  const { active: active2, ids, matching, outside, collapsed } = selection;
+  const [menu, setMenu] = React.useState("");
+  const [tagText, setTagText] = React.useState("");
+  const tags = splitTags(tagText);
+  const rows = ids.map((id4) => records.get(id4));
+  const unread = rows.some((r) => r.unread), starred = rows.every((r) => r.star);
+  const stale = active2.some((ref) => ref.version != null && ref.version !== (records.get(ref.recordId)?.version ?? 1));
+  const applyTags = (operation) => perform(operation, ids, { tags }, clear);
+  const toggleMenu = (name2) => setMenu(menu === name2 ? "" : name2);
+  return /* @__PURE__ */ React.createElement("section", { className: "om-selection", "aria-label": t("批量操作") }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("strong", { "aria-live": "polite" }, !trash && /* @__PURE__ */ React.createElement(React.Fragment, null, active2.length, " ", t("项引用"), " · "), ids.length, " ", t("条资料")), !readOnly && (trash ? /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy, onClick: () => perform("restore", ids, {}, clear) }, /* @__PURE__ */ React.createElement(Icon, { name: "undo" }), t("恢复资料")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy || stale || active2.length > 100, onClick: () => bring(active2) }, /* @__PURE__ */ React.createElement(Icon, { name: "chat" }), t("带入对话")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: busy, draggable: true, onDragStart: (e) => {
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData(recordMime3, JSON.stringify(ids));
+  }, onClick: () => place(ids) }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("加入画板")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: () => perform(unread ? "read" : "unread", ids) }, /* @__PURE__ */ React.createElement(Icon, { name: "check" }), t(unread ? "标为已读" : "标为未读")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: () => perform(starred ? "unstar" : "star", ids) }, /* @__PURE__ */ React.createElement(Icon, { name: "star" }), t(starred ? "取消星标" : "星标")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", "aria-expanded": menu === "tags", onClick: () => toggleMenu("tags") }, t("标签")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet om-danger", disabled: busy, onClick: () => remove(ids, outside + collapsed) }, /* @__PURE__ */ React.createElement(Icon, { name: "trash" }), t("移到回收站"), " · ", ids.length))), /* @__PURE__ */ React.createElement(Tool3, { icon: "close", label: t("取消选中"), disabled: busy, onClick: clear })), !!(outside || collapsed) && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-meta om-scope", role: "status" }, !!outside && /* @__PURE__ */ React.createElement("span", null, t("筛选范围外仍选中"), " ", outside, " ", t("条资料")), !!collapsed && /* @__PURE__ */ React.createElement("span", null, t("尚未展开"), " ", collapsed, " ", t("条资料")), !!outside && !!matching.size && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", disabled: busy, onClick: narrow }, t("仅保留匹配项"), " ", matching.size)), stale && /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("部分引用版本已变化，请重新选择后再带入对话。")), active2.length > 100 && /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("一次请选择 1 至 100 个引用")), menu === "tags" && !trash && !readOnly && /* @__PURE__ */ React.createElement("form", { className: "ob-flex om-tagging", onKeyDown: preventIme, onSubmit: (e) => {
+    e.preventDefault();
+    applyTags("tag");
+  } }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      className: "ob-field ob-grow",
+      autoFocus: true,
+      required: true,
+      "aria-label": t("标签"),
+      placeholder: t("用逗号分隔多个标签"),
+      value: tagText,
+      onChange: (e) => setTagText(e.target.value)
+    }
+  ), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: busy || !tags.length }, t("添加标签")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", type: "button", disabled: busy || !tags.length, onClick: () => applyTags("untag") }, t("移除标签"))));
+}
+function Picture3({ r, t, small }) {
+  const [remote, setRemote] = React.useState("");
+  if (React.isValidElement(r.illustration)) return r.illustration;
+  if (!r.image) return null;
+  if (isInline(r.image) || remote === r.image) return /* @__PURE__ */ React.createElement(
+    "img",
+    {
+      className: small ? "om-thumb" : "om-photo",
+      src: r.image,
+      referrerPolicy: "no-referrer",
+      loading: "lazy",
+      draggable: false,
+      alt: labelOf(r, t),
+      onError: () => setRemote("failed")
+    }
+  );
+  if (!/^https?:\/\//i.test(r.image)) return null;
+  const label2 = t(remote === "failed" ? "图片加载失败，重试" : "显示图片");
+  return /* @__PURE__ */ React.createElement(Tool3, { icon: "image", label: label2, onClick: () => setRemote(r.image), className: "om-show-image" }, label2);
+}
+function Thumbnail2({ r, t }) {
+  const type = materialType(r);
+  return /* @__PURE__ */ React.createElement("div", { className: "om-kind" }, r.image || r.illustration ? /* @__PURE__ */ React.createElement(Picture3, { r, t, small: true }) : /* @__PURE__ */ React.createElement(Icon, { name: icons3[type], size: 20 }), /* @__PURE__ */ React.createElement("span", null, t(materialNames[type])));
+}
+function Tags({ tags }) {
+  return tags?.map((tag) => /* @__PURE__ */ React.createElement("span", { key: tag, className: "ob-badge" }, tag));
+}
+function MaterialRow({ r, state }) {
+  const { t, project, readOnly, open, place, trash, view, selected, ids, busy, quick, perform, remove, pick, hits } = state;
+  const { edit } = quick;
+  const table = view === "table", title = labelOf(r, t), picked = selected.has(r.id), writable = !readOnly && !trash;
+  const editing = edit?.id === r.id && writable;
+  const start = (key) => state.begin(r, key);
+  const props = {
+    "data-material-id": r.id,
+    "data-picked": picked || hits.includes(r.id),
+    draggable: writable && !editing && !state.boxMode && !busy,
+    onDragStart: (e) => {
+      if (!writable || editing || state.boxMode || busy) {
+        e.preventDefault();
+        return;
+      }
+      e.dataTransfer.effectAllowed = "copy";
+      e.dataTransfer.setData(recordMime3, JSON.stringify(picked ? ids : [r.id]));
+    },
+    onClick: (e) => {
+      if (!e.target.closest("button, input, select, textarea, a, label, form")) pick(r, e);
+    }
+  };
+  const mixed = picked && !state.whole.has(r.id);
+  const mark = /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      className: "om-check",
+      type: "checkbox",
+      checked: picked && !mixed,
+      readOnly: true,
+      disabled: busy,
+      ref: (el) => {
+        if (el) el.indeterminate = mixed;
+      },
+      "aria-checked": mixed ? "mixed" : picked,
+      title: mixed ? t("已在其他位置选中资料或片段。点击可取消这条资料的全部选择。") : void 0,
+      "aria-label": `${t(picked ? "取消这条资料的全部选择" : "选中")} · ${title}`,
+      onClick: (e) => pick(r, e)
+    }
+  );
+  const heading = /* @__PURE__ */ React.createElement("button", { type: "button", className: "om-title", title, onClick: (e) => {
+    if (e.shiftKey || e.metaKey || e.ctrlKey) pick(r, e);
+    else open("detail", r);
+  } }, r.unread && /* @__PURE__ */ React.createElement("span", { className: "ob-dot ob-live", role: "img", "aria-label": t("未读") }), title);
+  const actions = /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-actions" }, trash ? !readOnly && /* @__PURE__ */ React.createElement(Tool3, { icon: "undo", label: t("恢复资料"), disabled: busy, onClick: () => perform("restore", [r.id]) }, t("恢复资料")) : writable ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool3, { icon: "star", className: "om-star", label: t(r.star ? "取消星标" : "星标"), disabled: busy, "aria-pressed": !!r.star, onClick: () => perform(r.star ? "unstar" : "star", [r.id]) }), /* @__PURE__ */ React.createElement(Tool3, { icon: "edit", label: t("快速编辑"), "aria-pressed": editing, disabled: busy, onClick: () => editing ? quick.leave() : start("title") }), /* @__PURE__ */ React.createElement(Tool3, { icon: "plus", label: t("加入画板"), onClick: () => place([r.id]) }), /* @__PURE__ */ React.createElement(Tool3, { icon: "trash", label: t("删除资料"), disabled: busy, className: "om-danger", onClick: () => remove([r.id]) })) : r.star && /* @__PURE__ */ React.createElement(Icon, { name: "star", size: 15 }));
+  const editor = editing && /* @__PURE__ */ React.createElement(QuickEdit, { key: edit.key, ...{ t, quick, project }, record: r });
+  const valueButton = (key, label2, value) => {
+    const summary = value === "" ? "—" : String(value).slice(0, 240);
+    return writable ? /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "om-value",
+        title: `${t("快速编辑")} · ${label2}`,
+        onClick: () => start(key)
+      },
+      summary
+    ) : /* @__PURE__ */ React.createElement("span", null, summary);
+  };
+  if (table) return /* @__PURE__ */ React.createElement("tr", { ...props }, /* @__PURE__ */ React.createElement("td", null, mark), /* @__PURE__ */ React.createElement("td", null, editing && edit.key === "title" ? editor : heading), /* @__PURE__ */ React.createElement("td", null, t(materialNames[materialType(r)])), state.columns.map(([key, label2]) => /* @__PURE__ */ React.createElement("td", { key }, editing && edit.key === key ? editor : valueButton(key, label2, format(fieldValue(r, key), t)))), /* @__PURE__ */ React.createElement("td", null, actions));
+  return /* @__PURE__ */ React.createElement("article", { ...props, className: "om-item" }, mark, /* @__PURE__ */ React.createElement(Thumbnail2, { r, t }), /* @__PURE__ */ React.createElement("div", { className: "om-content" }, heading, /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, [r.channel === "我的笔记" ? t("我的笔记") : r.channel, r.author, materialDay(r)].filter(Boolean).join(" · ")), r.text && /* @__PURE__ */ React.createElement("div", { className: "ob-snippet", onDoubleClick: () => writable && start("text") }, r.text.slice(0, 300)), trash && /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("删除于"), " ", stamp(r.deletedAt)), !!r.tags?.length && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(Tags, { tags: r.tags })), !!project.fields?.length && /* @__PURE__ */ React.createElement("div", { className: "om-values" }, project.fields.map((f) => /* @__PURE__ */ React.createElement("span", { key: f.id }, f.name, " ", valueButton("values." + f.id, f.name, format(r.values?.[f.id], t))))), editing && /* @__PURE__ */ React.createElement("div", { className: "om-inline" }, /* @__PURE__ */ React.createElement(
+    Choices,
+    {
+      "aria-label": t("编辑字段"),
+      value: edit.key,
+      onChange: (e) => start(e.target.value),
+      options: [["title", t("标题")], ["text", t("正文")], ...state.columns]
+    }
+  ), editor)), actions);
+}
+function useMarquee(boxMode, choose) {
+  const drag = React.useRef(null);
+  const [box, setBox] = React.useState(null);
+  const reset = () => {
+    drag.current = null;
+    setBox(null);
+  };
+  const events = {
+    onPointerDown(e) {
+      if (e.button !== 0 || !e.isPrimary || !boxMode && (e.pointerType === "touch" || e.target.closest("[data-material-id],thead"))) return;
+      if (e.target.closest("input, form, textarea, select") || !boxMode && e.target.closest("button")) return;
+      const el = e.currentTarget;
+      const rect = el.getBoundingClientRect(), scale = rect.width / el.offsetWidth || 1;
+      if (e.clientX >= rect.left + el.clientWidth * scale || e.clientY >= rect.top + el.clientHeight * scale) return;
+      drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, append: e.shiftKey || e.ctrlKey || e.metaKey };
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    },
+    onPointerMove(e) {
+      const start = drag.current;
+      if (!start || start.id !== e.pointerId || Math.abs(e.clientX - start.x) + Math.abs(e.clientY - start.y) < 4) return;
+      const area = { left: Math.min(start.x, e.clientX), top: Math.min(start.y, e.clientY), right: Math.max(start.x, e.clientX), bottom: Math.max(start.y, e.clientY) };
+      const root = e.currentTarget, rect = root.getBoundingClientRect();
+      const hits = boxHits(root.querySelectorAll("[data-material-id]"), area);
+      const scale = rect.width / root.offsetWidth || 1;
+      const style2 = {
+        left: (area.left - rect.left) / scale + root.scrollLeft,
+        top: (area.top - rect.top) / scale + root.scrollTop,
+        width: (area.right - area.left) / scale,
+        height: (area.bottom - area.top) / scale
+      };
+      drag.current.hits = hits;
+      setBox({ hits, style: style2 });
+    },
+    onPointerUp(e) {
+      if (drag.current?.id !== e.pointerId) return;
+      const { hits, append } = drag.current;
+      if (hits) choose(hits, append);
+      reset();
+    },
+    onLostPointerCapture: reset,
+    onPointerCancel: reset
+  };
+  return { box, events };
+}
+function Materials(props) {
+  const { t, project, readOnly, act, selectMany, toggle, open, bring, place, setView: remember } = props;
+  const initial = props.view?.library ?? {};
+  const [view, setView] = React.useState(initial.view ?? "list");
+  const [trash, setTrash] = React.useState(initial.trash ?? false);
+  const [trashIds, setTrashIds] = React.useState([]);
+  const [list2, setList] = React.useState(() => materialList(trash, initial));
+  const [otherList, setOtherList] = React.useState(() => materialList(!trash, initial.otherList));
+  const { filter, sort, limit } = list2;
+  const [panel, setPanel] = React.useState("");
+  React.useEffect(() => {
+    remember?.((old) => ({ ...old, library: { view, trash, ...list2, otherList } }));
+  }, [remember, view, trash, list2, otherList]);
+  const quick = useQuickEdit(t, act, project);
+  const [boxMode, setBoxMode] = React.useState(false);
+  const [feedback, setFeedback] = React.useState("");
+  const anchor = React.useRef(null);
+  const fields3 = project.fields ?? [];
+  const fieldEditor = useFieldEditor(t, act, fields3);
+  const source = trash ? project.trash ?? [] : project.records;
+  const records = React.useMemo(() => new Map(source.map((r) => [r.id, r])), [source]);
+  const matches = React.useMemo(() => filterMaterials(source, filter, sort), [source, filter, sort]);
+  const shown = matches.slice(0, limit);
+  const selection = materialSelection(project, records, selections(props), matches, limit, trash ? trashIds : null);
+  const { active: active2, ids, selected, whole, matching } = selection;
+  const { busy: saving, run, problem, setProblem } = useSave(act);
+  const busy = saving || quick.busy || fieldEditor.busy;
+  const outside = quick.edit && !shown.some((r) => r.id === quick.edit.id);
+  const perform = (operation, ids2, extra, done, form) => run({ action: "materials.batch", operation, ids: ids2, ...extra }, () => {
+    if (operation === "restore") {
+      const restored = new Set(ids2);
+      setTrashIds((prev) => prev.filter((id4) => !restored.has(id4)));
+    }
+    const text = {
+      restore: "已恢复",
+      read: "已标为已读",
+      unread: "已标为未读",
+      star: "已加星标",
+      unstar: "已取消星标",
+      tag: "已添加标签",
+      untag: "已移除标签"
+    };
+    setFeedback(text[operation] ? `${t(text[operation])} · ${ids2.length}` : "");
+    done?.();
+  }, form);
+  const remove = (ids2, hidden) => quick.remove(ids2, (confirmed, done, form) => perform("delete", confirmed, {}, done, form), hidden);
+  const resetGesture = () => {
+    anchor.current = null;
+    setBoxMode(false);
+  };
+  const update = (key, value) => {
+    resetGesture();
+    setList({ filter: key ? { ...filter, [key]: value } : {}, sort, limit: 40 });
+  };
+  const setSort = (sort2) => {
+    resetGesture();
+    setList({ ...list2, sort: sort2 });
+  };
+  const choose = (items, append) => {
+    if (!trash) selectMany(chooseMaterials(project, active2, items, append), false);
+    else setTrashIds((prev) => [.../* @__PURE__ */ new Set([...append ? prev : [], ...items.map((r) => r.id)])]);
+  };
+  const pick = (r, e) => {
+    if (busy) return;
+    if (e.shiftKey && anchor.current) choose(materialRange(matches, anchor.current, r.id), true);
+    else {
+      anchor.current = r.id;
+      if (trash) setTrashIds((prev) => prev.includes(r.id) ? prev.filter((id4) => id4 !== r.id) : [...prev, r.id]);
+      else if (selected.has(r.id)) selectMany(active2.filter((ref) => ref.recordId !== r.id), false);
+      else toggle(materialRef(project, r), e);
+    }
+  };
+  const { box, events } = useMarquee(boxMode, (hits, append) => {
+    if (busy) return;
+    choose(hits.map((id4) => records.get(id4)).filter(Boolean), append);
+    anchor.current = hits.at(-1);
+    setBoxMode(false);
+  });
+  const clear = () => {
+    anchor.current = null;
+    choose([], false);
+  };
+  const narrow = () => {
+    resetGesture();
+    if (trash) setTrashIds([...matching]);
+    else selectMany(active2.filter((ref) => matching.has(ref.recordId)), false);
+  };
+  const showTrash = () => fieldEditor.leave(() => quick.leave(() => {
+    resetGesture();
+    setTrash(!trash);
+    setTrashIds([]);
+    setPanel("");
+    setProblem("");
+    setFeedback("");
+    setList(otherList);
+    setOtherList(list2);
+  }));
+  const showPanel = (name2) => {
+    const switchTo = () => setPanel(name2 === panel ? "" : name2);
+    if (panel === "fields") fieldEditor.leave(switchTo);
+    else if (name2 === "fields") quick.leave(switchTo);
+    else switchTo();
+  };
+  const columns = [...fields3.map((f) => ["values." + f.id, f.name]), ...["channel", "author", "date", "tags", "url"].map((k) => [k, t(keys[k])])];
+  if (view === "table") columns.push(["text", t("正文")]);
+  const sortOptions = [
+    ...trash ? [["deletedAt", t("删除时间")]] : [],
+    ["updated", t("更新时间")],
+    ["created", t("收录时间")],
+    ["date", t("发布日期")],
+    ["title", t("标题")],
+    ["channel", t("来源")],
+    ["type", t("类型")],
+    ...fields3.map((f) => ["values." + f.id, f.name])
+  ];
+  const filtered = Object.values(filter).some(Boolean);
+  const extraFilters = ["channel", "type", "tag", "from", "to"].filter((name2) => filter[name2]).length;
+  const begin = (record, key) => {
+    if (busy) return;
+    if (panel === "fields") fieldEditor.leave(() => {
+      setPanel("");
+      quick.begin(record, key);
+    });
+    else quick.begin(record, key);
+  };
+  const state = {
+    t,
+    project,
+    readOnly,
+    open,
+    place,
+    trash,
+    view,
+    selected,
+    whole,
+    ids,
+    busy,
+    quick,
+    perform,
+    remove,
+    pick,
+    begin,
+    columns,
+    boxMode,
+    hits: box?.hits ?? []
+  };
+  const rows = shown.map((r) => /* @__PURE__ */ React.createElement(MaterialRow, { key: r.id, r, state }));
+  return /* @__PURE__ */ React.createElement("section", { className: "om-library", "aria-label": t(trash ? "回收站" : "资料库") }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-toolbar" }, /* @__PURE__ */ React.createElement("label", { className: "ob-search ob-flex" }, /* @__PURE__ */ React.createElement(Icon, { name: "search", size: 15 }), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "search",
+      placeholder: t(trash ? "搜索回收站" : "搜索工程资料"),
+      "aria-label": t(trash ? "搜索回收站" : "搜索工程资料"),
+      value: filter.query ?? "",
+      onChange: (e) => update("query", e.target.value)
+    }
+  )), /* @__PURE__ */ React.createElement("div", { className: "ob-segments", role: "group", "aria-label": t("资料视图") }, Object.entries({ list: "列表", table: "表格", grid: "网格" }).map(([key, label2]) => /* @__PURE__ */ React.createElement(Tool3, { icon: key, label: t(label2), key, "aria-pressed": view === key, onClick: () => setView(key) }))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-sort" }, /* @__PURE__ */ React.createElement(Choices, { options: sortOptions, "aria-label": t("排序"), value: sort.by, onChange: (e) => setSort({ by: e.target.value, desc: sort.desc }) }), /* @__PURE__ */ React.createElement(
+    Tool3,
+    {
+      icon: sort.desc ? "down" : "up",
+      label: t(sort.desc ? "降序，切换为升序" : "升序，切换为降序"),
+      onClick: () => setSort({ ...sort, desc: !sort.desc })
+    }
+  )), /* @__PURE__ */ React.createElement(Tool3, { icon: trash ? "back" : "trash", label: t(trash ? "返回资料库" : "回收站"), disabled: busy, "aria-pressed": trash, onClick: showTrash }, t(trash ? "返回资料库" : "回收站"), !trash && !!project.trash?.length && /* @__PURE__ */ React.createElement("span", { className: "ob-count" }, project.trash.length))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-filterline" }, /* @__PURE__ */ React.createElement("strong", null, t(filtered ? "匹配" : trash ? "回收站" : "全部"), " ", /* @__PURE__ */ React.createElement("span", { className: "ob-count" }, matches.length, filtered ? ` / ${source.length}` : "")), /* @__PURE__ */ React.createElement(Tool3, { icon: "filter", label: t("筛选"), "aria-expanded": panel === "filters", "aria-pressed": !!extraFilters || panel === "filters", onClick: () => showPanel("filters") }, t("筛选"), extraFilters > 0 && ` ${extraFilters}`), /* @__PURE__ */ React.createElement(Tool3, { label: t("未读"), "aria-pressed": !!filter.unread, onClick: () => update("unread", !filter.unread) }, /* @__PURE__ */ React.createElement("span", { className: "ob-dot ob-live" }), t("未读")), /* @__PURE__ */ React.createElement(Tool3, { icon: "star", label: t("星标"), "aria-pressed": !!filter.star, onClick: () => update("star", !filter.star) }, t("星标")), filtered && !!matches.length && /* @__PURE__ */ React.createElement(Tool3, { label: t("清除筛选"), onClick: () => update() }, t("清除筛选")), /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }), !trash && !readOnly && /* @__PURE__ */ React.createElement(Tool3, { icon: "columns", label: t("自定义字段"), "aria-expanded": panel === "fields", onClick: () => showPanel("fields") }, t("自定义字段")), !!matches.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool3, { icon: "expand", label: t("框选"), "aria-pressed": boxMode, onClick: () => setBoxMode(!boxMode) }, t("框选")), /* @__PURE__ */ React.createElement(Tool3, { label: t("全选匹配"), disabled: busy || matching.size === matches.length, onClick: () => choose(matches, true) }, t("全选匹配"), " ", matches.length), !readOnly && !trash && /* @__PURE__ */ React.createElement(
+    Tool3,
+    {
+      icon: "check",
+      label: `${t("全部已读")} · ${matches.length}`,
+      disabled: busy || !matches.some((r) => r.unread),
+      onClick: () => perform("read", matches.map((r) => r.id))
+    },
+    t("全部已读"),
+    " ",
+    matches.length
+  ))), panel === "filters" && /* @__PURE__ */ React.createElement(Filters, { t, records: source, filter, set: update }), panel === "fields" && !readOnly && !trash && /* @__PURE__ */ React.createElement(FieldManager, { ...{ t, fields: fields3 }, editor: fieldEditor, feedback: setFeedback }), fieldEditor.dialog, ids.length > 0 && /* @__PURE__ */ React.createElement(SelectionBar, { key: String(trash), ...{ t, selection, trash, busy, readOnly, clear, perform, remove, place, bring, records, narrow } }), outside && /* @__PURE__ */ React.createElement("div", { className: "om-panel om-draft" }, /* @__PURE__ */ React.createElement("strong", null, t("正在编辑筛选结果外的资料"), " · ", quick.edit.title), /* @__PURE__ */ React.createElement(QuickEdit, { key: `${quick.edit.id}/${quick.edit.key}`, ...{ t, quick, project }, record: records.get(quick.edit.id), outside: true })), quick.dialog, boxMode && /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("拖动框选资料，按住 Shift 增选。")), /* @__PURE__ */ React.createElement(ErrorLine, { t, message: problem }), !problem && feedback && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-meta om-feedback", role: "status" }, feedback, /* @__PURE__ */ React.createElement(Tool3, { icon: "close", label: t("关闭"), onClick: () => setFeedback("") })), rows.length ? /* @__PURE__ */ React.createElement("div", { className: `om-results om-${view}`, "data-box": boxMode, ...events }, view === "table" ? /* @__PURE__ */ React.createElement("table", { className: "om-table-grid" }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", { "aria-label": t("选中") }), /* @__PURE__ */ React.createElement("th", null, t("标题")), /* @__PURE__ */ React.createElement("th", null, t("类型")), columns.map(([key, label2]) => /* @__PURE__ */ React.createElement("th", { key }, label2)), /* @__PURE__ */ React.createElement("th", null, t("资料操作")))), /* @__PURE__ */ React.createElement("tbody", null, rows)) : rows, box && /* @__PURE__ */ React.createElement("div", { "aria-hidden": "true", className: "om-marquee", style: box.style })) : /* @__PURE__ */ React.createElement("div", { className: "ob-zero" }, /* @__PURE__ */ React.createElement(Icon, { name: trash ? "trash" : "book", size: 24 }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, t(filtered ? "没有匹配的资料" : trash ? "回收站为空" : "还没有资料")), filtered ? /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn om-reset", onClick: () => update() }, t("清除筛选")) : /* @__PURE__ */ React.createElement("p", null, t(trash ? "删除的资料可在这里恢复。" : "添加文本、链接或图片，也可以导入本地文档和表格。")))), matches.length > limit && /* @__PURE__ */ React.createElement("button", { className: "ob-btn om-more", type: "button", onClick: () => setList((old) => ({ ...old, limit: old.limit + 40 })) }, t("显示更多"), " · ", limit, " / ", matches.length));
+}
+function TablePreview({ table, t }) {
+  const [count, setCount] = React.useState(20);
+  return /* @__PURE__ */ React.createElement("div", { className: "om-sheet" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("tbody", null, table.slice(0, count).map((row, i) => /* @__PURE__ */ React.createElement("tr", { key: i }, row.map((cell, j) => /* @__PURE__ */ React.createElement("td", { key: j }, cell)))))), count < table.length && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: () => setCount(count + 50) }, t("显示更多"), " · ", count, " / ", table.length));
+}
+function ImportFile({ t, type, onLoad, source, pending, setPending, setProblem }) {
+  const [error, setError] = React.useState("");
+  async function choose(e) {
+    const input = e.currentTarget, upload = input.files?.[0];
+    input.value = "";
+    if (!upload) return;
+    setPending(true);
+    setError("");
+    setProblem("");
+    try {
+      onLoad(await prepareMaterialFile(upload, type));
+    } catch (err) {
+      setError(`${upload.name} · ${t(err.message || "文件读取失败，请重新选择。")}`);
+    } finally {
+      setPending(false);
+    }
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: "om-file" }, /* @__PURE__ */ React.createElement("label", { className: "om-file-picker" }, /* @__PURE__ */ React.createElement("span", { className: "ob-btn" }, t(type === "image" ? "选择本地图片" : type === "document" ? "选择本地文档" : "从文件读取")), /* @__PURE__ */ React.createElement("input", { key: type, type: "file", accept: accepts[type], onChange: choose })), pending && /* @__PURE__ */ React.createElement("progress", { "aria-label": t("读取中") }), error && /* @__PURE__ */ React.createElement("span", { className: "ob-meta om-error", role: "alert" }, error), source && /* @__PURE__ */ React.createElement("span", { className: "ob-meta om-imported", role: "status" }, t(source.bytes ? "已读取" : "当前文件"), " · ", source.name, !!source.bytes && ` · ${Math.ceil(source.bytes / 1024)} KB`, !!source.rows && ` · ${source.rows} ${t("行")} × ${source.columns} ${t("列")}`), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, accepts[type].replaceAll("image/", "").replaceAll(",", " · "), " · ", t("最多 1.5 MB")));
+}
+function MaterialEditor({ t, project, record, act, close, readOnly }) {
+  const editor = React.useRef(null);
+  const [type, setType] = React.useState(record ? materialType(record) : "text");
+  const [text, setText] = React.useState(record?.text ?? "");
+  const [original] = React.useState(() => ({
+    table: record?.table ? tableText(record.table) : "",
+    data: record?.data ? JSON.stringify(record.data, null, 2) : ""
+  }));
+  const [table, setTable] = React.useState(original.table);
+  const [data, setData] = React.useState(original.data);
+  const [image, setImage] = React.useState(record?.image ?? "");
+  const [file, setFile] = React.useState(record?.file);
+  const [pending, setPending] = React.useState(false);
+  const [imports, setImports] = React.useState({});
+  const [prompt, setPrompt] = React.useState(null);
+  const { busy, problem, setProblem, run } = useSave(act);
+  const current = { text, table, data, image, document: file };
+  const omitted = excludedContent(type, { file, table, data });
+  const fileChanged = file !== record?.file || isInline(image) && image !== record?.image || type !== "table" && table !== original.table || type !== "data" && data !== original.data;
+  const values = project.fields ?? [];
+  function onLoad({ value, source: source2 }) {
+    const proceed = () => {
+      const setter = { document: setFile, table: setTable, data: setData, image: setImage, text: setText };
+      setter[type](value);
+      setImports((prev) => ({ ...prev, [type]: source2 }));
+      const title = editor.current?.elements.namedItem("title");
+      if (title && (!title.value.trim() || title.value === imports[type]?.name.slice(0, 240))) title.value = source2.name.slice(0, 240);
+    };
+    if (importWouldReplace(current[type], value)) {
+      const label2 = type === "text" ? "正文" : materialNames[type];
+      setPrompt({ kind: "replace", label: `${t(label2)} · ${source2.name}`, message: "读取新文件将替换这里的内容。取消可保留原内容。", proceed });
+    } else proceed();
+  }
+  function submit(e) {
+    e.preventDefault();
+    if (busy || pending || readOnly || prompt) return;
+    const form = new FormData(e.currentTarget);
+    const item = { id: record?.id, type, text, tags: splitTags(form.get("tags")) };
+    for (const key of ["title", "url", "channel", "author", "date"]) item[key] = form.get(key).trim();
+    if (image !== (record?.image ?? "")) item.image = image;
+    if (values.length) item.values = Object.fromEntries(values.map((f) => [f.id, form.get(`values.${f.id}`) || null]));
+    try {
+      if (type === "document") {
+        if (!file) throw new Error("请选择支持的本地文档");
+        if (file !== record?.file) item.file = file;
+      }
+      if (type === "table") item.table = parseTable(table);
+      if (type === "data") item.data = parseData(data);
+      if (type === "image" && !image) throw new Error("请填写图片链接或选择本地图片");
+      checkPayload(item);
+      const proceed = () => run({ action: "materials.save", item }, () => close?.(), editor.current);
+      if (omitted.length) setPrompt({
+        kind: "omit",
+        label: omitted.map((key) => t(materialNames[key])).join(" · "),
+        message: "当前资料类型不会保存上面的内容。继续编辑可切回原类型。",
+        proceed
+      });
+      else proceed();
+    } catch (e2) {
+      setProblem(e2.message);
+    }
+  }
+  const control = (name2, attrs) => /* @__PURE__ */ React.createElement("label", null, t(keys[name2]), /* @__PURE__ */ React.createElement(ValueInput, { fieldKey: name2, t, initial: record?.[name2], ...attrs }));
+  const source = imports[type] ?? (type === "document" && file ? { name: file.name } : null);
+  const picker = /* @__PURE__ */ React.createElement(ImportFile, { key: type, ...{ t, type, onLoad, pending, setPending, setProblem, source } });
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+    "form",
+    {
+      ref: editor,
+      className: "om-form",
+      onSubmit: submit,
+      onKeyDown: preventIme,
+      autoComplete: "off",
+      "aria-busy": pending || busy,
+      "data-modified": fileChanged
+    },
+    /* @__PURE__ */ React.createElement("fieldset", { className: "ob-stack", disabled: readOnly || pending || busy }, /* @__PURE__ */ React.createElement("input", { type: "hidden", name: "fileChanged", value: String(fileChanged) }), /* @__PURE__ */ React.createElement("label", null, t("资料类型"), /* @__PURE__ */ React.createElement(
+      Choices,
+      {
+        name: "type",
+        value: type,
+        onChange: (e) => {
+          setType(e.target.value);
+          setProblem("");
+        },
+        options: Object.entries(materialNames).map(([key, label2]) => [key, t(label2)])
+      }
+    )), control("title", { autoFocus: true, placeholder: t("选填") }), control("url", { required: type === "link", placeholder: t("填写公开网址") }), type === "text" && /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, t("从文本文件导入")), picker), type === "image" && picker, type === "document" && /* @__PURE__ */ React.createElement(React.Fragment, null, picker, /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("保存文档原件。可在下方补充摘录，便于搜索与引用。"))), type === "table" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("表格内容"), /* @__PURE__ */ React.createElement(
+      "textarea",
+      {
+        className: "ob-field om-code",
+        name: "table",
+        spellCheck: false,
+        value: table,
+        required: true,
+        onChange: (e) => setTable(e.target.value),
+        rows: 6,
+        placeholder: t("从电子表格粘贴，或用逗号分列")
+      }
+    )), picker), type === "data" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("JSON 对象或数组"), /* @__PURE__ */ React.createElement(
+      "textarea",
+      {
+        className: "ob-field om-code",
+        name: "data",
+        value: data,
+        required: true,
+        spellCheck: false,
+        onChange: (e) => setData(e.target.value),
+        rows: 7,
+        placeholder: '{"price": 128, "unit": "CNY"}'
+      }
+    )), picker), isInline(image) ? /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("img", { className: "om-thumb", alt: t("本地图片"), src: image }), /* @__PURE__ */ React.createElement(Tool3, { icon: "close", label: t("移除图片"), onClick: () => {
+      setImage("");
+      setImports((prev) => ({ ...prev, image: void 0 }));
+    } }, t("移除图片"))) : type === "image" && /* @__PURE__ */ React.createElement("label", null, t("图片链接"), /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "url",
+        name: "image",
+        className: "ob-field",
+        maxLength: 8192,
+        placeholder: t("填写公开网址"),
+        value: image,
+        onChange: (e) => setImage(e.target.value)
+      }
+    )), /* @__PURE__ */ React.createElement("label", null, t(type === "text" ? "正文" : "摘要或笔记"), /* @__PURE__ */ React.createElement("textarea", { className: "ob-field", name: "text", maxLength: 256e3, rows: type === "text" ? 6 : 3, value: text, onChange: (e) => setText(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, t("标签"), /* @__PURE__ */ React.createElement("input", { className: "ob-field", name: "tags", defaultValue: record?.tags?.join(", "), placeholder: t("用逗号分隔多个标签") })), !!values.length && /* @__PURE__ */ React.createElement("section", { className: "om-form-values" }, /* @__PURE__ */ React.createElement("strong", null, t("自定义字段")), /* @__PURE__ */ React.createElement("div", { className: "om-pair" }, values.map((field) => /* @__PURE__ */ React.createElement("label", { key: field.id }, field.name, /* @__PURE__ */ React.createElement(ValueInput, { ...{ t, field }, fieldKey: `values.${field.id}`, initial: record?.values?.[field.id] }))))), /* @__PURE__ */ React.createElement("div", { className: "om-pair" }, control("channel", { placeholder: t("自动识别或手动填写") }), control("author")), control("date", { placeholder: t("YYYY-MM-DD 或 ISO 时间") }), type !== "image" && !isInline(image) && /* @__PURE__ */ React.createElement("label", null, t("图片链接"), /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "url",
+        name: "image",
+        className: "ob-field",
+        maxLength: 8192,
+        placeholder: t("填写公开网址"),
+        value: image,
+        onChange: (e) => setImage(e.target.value)
+      }
+    )), /* @__PURE__ */ React.createElement(ErrorLine, { t, message: problem }), /* @__PURE__ */ React.createElement("div", { className: "om-save ob-flex" }, busy && /* @__PURE__ */ React.createElement("progress", { "aria-label": t("保存中…") }), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "ob-btn ob-primary" }, t(busy ? "保存中…" : record ? "保存更改" : "保存资料"))))
+  ), prompt && /* @__PURE__ */ React.createElement(MaterialPrompt, { t, prompt, cancel: () => setPrompt(null), confirm: () => {
+    setPrompt(null);
+    prompt.proceed();
+  } }));
+}
+function SourceText({ name: name2, text, highlight, select }) {
+  const Block = name2 === "title" ? "h3" : "div";
+  const start = highlight?.start, end = highlight?.end;
+  const marked = Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= text.length;
+  const capture = (e) => select(materialFragment(e.currentTarget, window.getSelection()));
+  return /* @__PURE__ */ React.createElement(Block, { className: "om-copy", tabIndex: 0, onPointerUp: capture, onKeyUp: capture }, marked ? /* @__PURE__ */ React.createElement(React.Fragment, null, text.slice(0, start), /* @__PURE__ */ React.createElement("mark", null, text.slice(start, end)), text.slice(end)) : text);
+}
+function SourceValue({ t, item, name: name2, highlight, select, value }) {
+  if (name2 === "title" || name2 === "text") return /* @__PURE__ */ React.createElement(SourceText, { ...{ name: name2, highlight, select }, text: value });
+  if (name2 === "image") return /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement(Picture3, { r: item, t }), /^https?:\/\//i.test(value) && /* @__PURE__ */ React.createElement("a", { className: "om-link", href: value, target: "_blank", rel: "noopener noreferrer" }, t("查看图片"), /* @__PURE__ */ React.createElement(Icon, { name: "external", size: 13 })));
+  if (name2 === "file") return /* @__PURE__ */ React.createElement("a", { className: "om-link", download: value.name, href: `data:application/octet-stream;base64,${value.data}` }, /* @__PURE__ */ React.createElement(Icon, { name: "backup" }), t("下载原件"), " · ", value.name);
+  if (name2 === "tags") return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(Tags, { tags: value }));
+  if (name2 === "table") return /* @__PURE__ */ React.createElement(TablePreview, { t, table: value });
+  if (name2 === "data") return /* @__PURE__ */ React.createElement("pre", { className: "om-copy om-code" }, JSON.stringify(value, null, 2));
+  if (name2 === "url" && /^https?:\/\//i.test(value)) return /* @__PURE__ */ React.createElement("a", { className: "om-link", href: value, target: "_blank", rel: "noopener noreferrer" }, value, /* @__PURE__ */ React.createElement(Icon, { name: "external", size: 13 }));
+  return /* @__PURE__ */ React.createElement("div", { className: "om-copy" }, format(value, t));
+}
+function DetailFields({ t, item, project, citation, selected, toggle, bring, quick, editable: editable2, base, afterEdit }) {
+  const [fragment, setFragment] = React.useState(null);
+  const edit = quick.edit?.key;
+  const fields3 = Object.entries(keys).map(([k, label2]) => [k, t(label2)]);
+  fields3.push(...(project.fields ?? []).map((f) => ["values." + f.id, f.name]));
+  const picked = new Set(selected.map(referenceKey));
+  const actions = (ref, label2) => /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-actions" }, /* @__PURE__ */ React.createElement(Tool3, { icon: "check", label: `${t("选中")} · ${label2}`, "aria-pressed": picked.has(referenceKey(ref)), onClick: (e) => toggle(ref, e) }), /* @__PURE__ */ React.createElement(Tool3, { icon: "chat", label: `${t("仅引用")} · ${label2}`, onClick: () => bring([ref]) }));
+  return /* @__PURE__ */ React.createElement("div", { className: "om-parts" }, fields3.map(([name2, label2]) => {
+    const value = fieldValue(item, name2);
+    const empty2 = value == null || value === "" || name2 === "tags" && !value.length;
+    const canEdit = editable2 && !["image", "table", "data", "file"].includes(name2);
+    if (empty2 && !(canEdit && (edit === name2 || name2.startsWith("values.")))) return null;
+    const focus = citation?.field === name2;
+    const ref = { ...base, field: name2 };
+    const excerpt = editable2 && fragment?.name === name2 ? { ...ref, start: fragment.start, end: fragment.end } : null;
+    return /* @__PURE__ */ React.createElement("section", { key: name2, className: "om-part", "data-focused": focus }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-part-header" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta" }, label2), canEdit && /* @__PURE__ */ React.createElement(Tool3, { icon: "edit", label: `${t("快速编辑")} · ${label2}`, "aria-pressed": edit === name2, onClick: () => quick.begin(item, name2) }), editable2 && !empty2 && actions(ref, label2)), edit === name2 && editable2 ? /* @__PURE__ */ React.createElement(
+      QuickEdit,
+      {
+        ...{ t, quick, project },
+        record: item,
+        saved: () => {
+          setFragment(null);
+          afterEdit();
+        }
+      }
+    ) : /* @__PURE__ */ React.createElement(
+      SourceValue,
+      {
+        ...{ t, item, name: name2, value },
+        highlight: focus ? citation : null,
+        select: (range) => setFragment(range && { name: name2, ...range })
+      }
+    ), excerpt && /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-quote" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t("选区"), " · ", value.slice(excerpt.start, excerpt.end).slice(0, 64)), /* @__PURE__ */ React.createElement(Tool3, { icon: "check", label: t("选中片段"), "aria-pressed": picked.has(referenceKey(excerpt)), onClick: (e) => toggle(excerpt, e) }, t("选中片段")), /* @__PURE__ */ React.createElement(Tool3, { icon: "chat", label: t("仅引用片段"), onClick: () => bring([excerpt]) }, t("仅引用片段"))));
+  }));
+}
+function MaterialDetail(props) {
+  const { t, project, record, act, open, close, bring, toggle, place, readOnly, citation } = props;
+  const selected = selections(props);
+  const current = project.records.find((r) => r.id === record.id) ?? project.trash?.find((r) => r.id === record.id) ?? record;
+  const trash = current.deletedAt != null;
+  const history = current.history ?? [];
+  const [show, setShow] = React.useState(() => citation?.version != null && citation.version !== (current.version ?? 1) ? null : "current");
+  const [restore, setRestore] = React.useState(null);
+  const target = materialTarget(current, citation);
+  const item = show == null ? target : show === "current" ? current : history[show];
+  const historical = item !== current;
+  const editable2 = !readOnly && !historical && !trash;
+  const quick = useQuickEdit(t, act, project);
+  const { run, problem, busy: saving } = useSave(act);
+  const busy = quick.busy || saving;
+  const section = React.useRef(null);
+  const key = historical ? `history-${history.indexOf(item)}` : current.id;
+  React.useEffect(() => {
+    const root = section.current;
+    const focus = root?.querySelector("mark") ?? root?.querySelector("[data-focused=true]");
+    if (focus) focus.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [key, citation]);
+  const single = (operation, done, form) => run({ action: "materials.batch", ids: [current.id], operation }, done, form);
+  const versionLabel = (r) => r.version || r === current ? `v${r.version ?? 1}` : t("早期版本");
+  const ref = detailRef(project, current, citation);
+  const active2 = selected.some((other) => referenceKey(other) === referenceKey(ref));
+  return /* @__PURE__ */ React.createElement("article", { className: "om-detail ob-stack", ref: section, "aria-busy": busy }, quick.dialog, restore && /* @__PURE__ */ React.createElement(MaterialPrompt, { t, prompt: restore, cancel: () => setRestore(null), confirm: () => {
+    setRestore(null);
+    if (!readOnly && !trash && !busy) run(restore.payload, () => setShow("current"));
+  } }), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, item && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, versionLabel(item), " · ", t(materialNames[materialType(item)])), /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t(item.manual ? item.created === item.updated ? "手动录入" : "手动编辑" : "Agent 收集"))), /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }), historical && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", onClick: () => setShow("current") }, t("返回当前版本")), editable2 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Tool3, { icon: "star", className: "om-star", label: t(current.star ? "取消星标" : "星标"), disabled: busy, "aria-pressed": !!current.star, onClick: () => single(current.star ? "unstar" : "star") }), /* @__PURE__ */ React.createElement(Tool3, { icon: "edit", label: t("编辑资料"), onClick: () => open("record", current) }, t("编辑资料")), /* @__PURE__ */ React.createElement(
+    Tool3,
+    {
+      icon: "trash",
+      className: "om-danger",
+      label: t("删除资料"),
+      disabled: busy,
+      onClick: () => quick.remove([current.id], (ids, done, form) => single("delete", close, form))
+    }
+  )), trash && !readOnly && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: () => single("restore", close) }, t("恢复资料"))), /* @__PURE__ */ React.createElement(ErrorLine, { t, message: problem }), item ? /* @__PURE__ */ React.createElement(React.Fragment, null, historical && /* @__PURE__ */ React.createElement("div", { className: "om-version ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t("历史版本"), " · ", stamp(item.updated)), !trash && !readOnly && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: busy, onClick: () => setRestore({
+    kind: "revert",
+    label: `${labelOf(item, t)} · ${versionLabel(item)} · ${stamp(item.updated)}`,
+    message: "这份内容将成为最新版本。当前内容会保留在版本历史中。",
+    payload: { action: "materials.revert", id: current.id, version: item.version, historyIndex: history.indexOf(item), revision: project.revision }
+  }) }, t("恢复为新版本"))), editable2 && /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("勾选多个字段，或选取一段文字单独引用。")), /* @__PURE__ */ React.createElement(
+    DetailFields,
+    {
+      key,
+      ...{ t, item, project, selected, toggle, bring, quick, editable: editable2 },
+      base: ref,
+      afterEdit: () => setShow("current"),
+      citation: item === target ? citation : null
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("收录于"), " ", stamp(current.created), " · ", t("更新于"), " ", stamp(item.updated))) : /* @__PURE__ */ React.createElement("div", { className: "ob-meta", role: "status" }, t("引用的版本已不在历史中。")), !!history.length && /* @__PURE__ */ React.createElement("section", { className: "om-history" }, /* @__PURE__ */ React.createElement("strong", null, t("版本历史"), " · ", history.length), history.map((entry, index) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: index,
+      type: "button",
+      className: "ob-btn ob-quiet",
+      "aria-pressed": item === entry,
+      onClick: () => quick.leave(() => {
+        setShow(index);
+        section.current?.scrollIntoView({ block: "start" });
+      })
+    },
+    /* @__PURE__ */ React.createElement("span", null, versionLabel(entry)),
+    /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, labelOf(entry, t)),
+    /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, stamp(entry.updated))
+  )).reverse()), editable2 && /* @__PURE__ */ React.createElement("div", { className: "ob-flex om-detail-actions" }, /* @__PURE__ */ React.createElement(Tool3, { icon: "check", label: t("选中整条"), "aria-pressed": active2, onClick: (e) => toggle(ref, e) }, t("选中整条")), /* @__PURE__ */ React.createElement(Tool3, { icon: "plus", label: t("加入画板"), onClick: () => place([current.id]) }, t("加入画板")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", onClick: () => bring([ref]) }, t("引用整条")), !!selected.length && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", type: "button", onClick: () => bring(selected) }, /* @__PURE__ */ React.createElement(Icon, { name: "chat", size: 14 }), t("带入对话"), " · ", selected.length)));
+}
+
+// ui/widget.jsx
+var labels5 = { title: "标题", text: "摘要", image: "图片", author: "作者", url: "原件", date: "日期", channel: "渠道" };
+var fields = { cards: ["image", "title", "text", "channel", "author", "date", "url"], table: ["title", "channel", "author", "date", "text", "url"] };
+var safeLink = (url) => /^https?:\/\//i.test(url || "");
+var localPicture = (url) => /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(url || "");
+var idRef = (w, r) => ({ widgetId: w.id, recordId: r.id, version: r.version || 1 });
+var action2 = (act, operation, items) => act({ action: "materials.batch", operation, ids: items.map((r) => r.id) }).catch(() => {
+});
+function editField(act, r, field, value) {
+  const item = field.startsWith("values.") ? { id: r.id, values: { [field.slice(7)]: value } } : { id: r.id, [field]: value };
+  return act({ action: "materials.save", item });
+}
+function Value({ t, field, record: r, custom, edit, mayLeaveField, readOnly, quote, table, quotes }) {
+  const initial = custom ? r.values?.[custom.id] : r[field];
+  const [draft, setDraft] = React.useState(null), [show, setShow] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const label2 = custom?.name || t(labels5[field]);
+  const type = custom?.type || (field === "url" ? "url" : "text");
+  const begin = () => mayLeaveField() && setDraft({ value: String(initial ?? ""), base: initial });
+  const save = async (e) => {
+    e.preventDefault();
+    if (saving || initial !== draft.base) return;
+    const v = draft.value.trim();
+    setSaving(true);
+    try {
+      await edit(field, custom && !v ? null : type === "number" ? Number(v) : type === "boolean" ? v === "true" : v);
+      setDraft(null);
+    } catch {
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (draft) {
+    const input = { className: "ob-field", value: draft.value, autoFocus: true, disabled: saving, "aria-label": label2, onChange: (e) => setDraft({ ...draft, value: e.target.value }) };
+    return /* @__PURE__ */ React.createElement("form", { className: "ob-flex ow-inline", "data-modified": draft.value !== String(draft.base ?? ""), "aria-busy": saving, onSubmit: save, onKeyDown: (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape" && !e.nativeEvent.isComposing && !saving) setDraft(null);
+    } }, field === "text" ? /* @__PURE__ */ React.createElement("textarea", { ...input, rows: 4 }) : type === "boolean" ? /* @__PURE__ */ React.createElement("select", { ...input }, /* @__PURE__ */ React.createElement("option", { value: "" }), /* @__PURE__ */ React.createElement("option", { value: "true" }, t("是")), /* @__PURE__ */ React.createElement("option", { value: "false" }, t("否"))) : /* @__PURE__ */ React.createElement("input", { ...input, type, step: "any" }), initial !== draft.base && /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("字段已更新，请重新打开编辑。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: saving || initial !== draft.base }, t("保存")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", type: "button", disabled: saving, onClick: () => setDraft(null) }, t("取消")));
+  }
+  if (!table && !custom && !initial) return null;
+  const value = typeof initial === "boolean" ? t(initial ? "是" : "否") : String(initial ?? "");
+  const link = safeLink(value) && (field === "url" || custom?.type === "url");
+  const image = field === "image" && (safeLink(value) || localPicture(value));
+  const selectPart = (event) => {
+    if (readOnly || !value || event.detail > 1 || event.button !== 0 || !["text", "title"].includes(field)) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (range.startContainer !== range.endContainer || range.startContainer !== event.currentTarget.firstChild) return;
+    quote({ field, start: range.startOffset, end: range.endOffset });
+  };
+  const marked = quotes.some((x) => x.field === field);
+  return /* @__PURE__ */ React.createElement("div", { className: "ow-cell ow-" + (custom ? "custom" : field), "data-marked": marked, onDoubleClick: (e) => {
+    if (!readOnly && !image && !e.target.closest("a,button")) {
+      e.stopPropagation();
+      begin();
+    }
+  } }, custom && !table && /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, label2), image ? show || localPicture(value) ? /* @__PURE__ */ React.createElement("img", { src: value, referrerPolicy: "no-referrer", alt: r.title }) : /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: () => setShow(true) }, /* @__PURE__ */ React.createElement(Icon, { name: "image" }), t("显示图片")) : link ? /* @__PURE__ */ React.createElement("a", { href: value, target: "_blank", rel: "noopener noreferrer" }, t("查看原件"), " ", /* @__PURE__ */ React.createElement(Icon, { name: "external", size: 12 })) : /* @__PURE__ */ React.createElement("span", { className: "ow-value", onMouseUp: selectPart }, value || "—"), !readOnly && /* @__PURE__ */ React.createElement("span", { className: "ow-value-actions" }, !image && /* @__PURE__ */ React.createElement("button", { type: "button", title: `${t("编辑")} · ${label2}`, className: "ob-btn ob-quiet", onClick: begin }, /* @__PURE__ */ React.createElement(Icon, { name: "edit", size: 12 })), !!value && /* @__PURE__ */ React.createElement("button", { type: "button", title: `${t("选中字段")} · ${label2}`, "aria-pressed": quotes.some((x) => x.field === field && x.start == null), className: "ob-btn ob-quiet", onClick: () => quote({ field }) }, /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 12 }))));
+}
+function RecordRow2({ t, table, columns, widget: w, record: r, project, readOnly, act, open, selected, toggle, choose, patch, bring, mayLeaveField, hits }) {
+  const [confirm, setConfirm] = React.useState(false);
+  const ref = idRef(w, r), picked = selected.some((x) => x.recordId === r.id && x.widgetId === w.id && !x.field);
+  const quotes = rowReferences(selected, ref);
+  const show = () => open("detail", r, ref);
+  const edit = (field, value) => editField(act, r, field, value);
+  const quote = (change) => toggle({ ...ref, ...change });
+  const drag = (e) => {
+    e.stopPropagation();
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("application/x-observatory-records", JSON.stringify(picked ? recordIds(selected) : [r.id]));
+  };
+  const Button2 = ({ name: name2, label: label2, ...props }) => /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", title: t(label2), "aria-label": `${t(label2)} · ${r.title}`, ...props }, /* @__PURE__ */ React.createElement(Icon, { name: name2, size: 14 }));
+  const tools2 = /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-row-actions" }, !readOnly && /* @__PURE__ */ React.createElement(Button2, { name: "grip", label: "拖入画板", draggable: true, onDragStart: drag }), /* @__PURE__ */ React.createElement(Button2, { name: "check", label: picked ? "取消选中" : "选中", "aria-pressed": picked, onClick: (e) => choose(r, e) }), /* @__PURE__ */ React.createElement(Button2, { name: "book", label: "资料详情", onClick: show }), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Button2, { name: "star", label: r.star ? "取消收藏" : "收藏", "aria-pressed": !!r.star, onClick: () => mayLeaveField() && action2(act, r.star ? "unstar" : "star", [r]) }), /* @__PURE__ */ React.createElement(Button2, { name: "edit", label: "编辑资料", onClick: () => open("record", r) }), /* @__PURE__ */ React.createElement(Button2, { name: "chat", label: quotes[0].field ? "仅带入选中的字段或片段" : "带入对话", onClick: () => bring(quotes) }), !w.locked && /* @__PURE__ */ React.createElement(Button2, { name: "detach", label: "从组件移除", onClick: () => patch({ excluded: [.../* @__PURE__ */ new Set([...w.excluded || [], r.id])] }, "从组件移除").catch(() => {
+  }) }), /* @__PURE__ */ React.createElement(Button2, { name: "trash", label: "删除资料", onClick: () => setConfirm(!confirm) }), confirm && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => mayLeaveField() && action2(act, "delete", [r]) }, t("移到回收站")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => setConfirm(false) }, t("取消")))));
+  const attrs = { "data-record-id": r.id, "data-material-id": r.id, "data-picked": picked || !!hits?.includes(r.id), "data-unread": !!r.unread, className: "ow-record", onClick: (e) => {
+    if (!e.target.closest("button,a,input,select,textarea,form") && (e.ctrlKey || e.metaKey || e.shiftKey)) choose(r, e);
+  } };
+  const values = columns.map(({ field, custom }) => {
+    const content = /* @__PURE__ */ React.createElement(Value, { ...{ t, field, record: r, custom, edit, mayLeaveField, readOnly, quote, quotes, table } });
+    return table ? /* @__PURE__ */ React.createElement("td", { key: field }, content) : /* @__PURE__ */ React.createElement(React.Fragment, { key: field }, content);
+  });
+  if (table) return /* @__PURE__ */ React.createElement("tr", { ...attrs }, values, /* @__PURE__ */ React.createElement("td", null, tools2));
+  return /* @__PURE__ */ React.createElement("article", { ...attrs }, w.component?.design ? /* @__PURE__ */ React.createElement(
+    DesignedCard,
+    {
+      ...{ t, record: r, fields: project.fields || [], readOnly, disabled: w.disabled, design: w.component.design, onEdit: edit, quote, mayLeaveField },
+      open: (mode, item) => open(mode, item, ref),
+      onAction: (type) => act({ action: type, record: r.id })
+    }
+  ) : values, tools2);
+}
+function Controls({ t, widget: w, records, readOnly, patch, act, library, children, mayLeaveField }) {
+  const versions = w.component ? [...library.components, ...library.versions ?? []].filter((c) => c.id === w.type) : [];
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-widget-actions" }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta ob-grow" }, records.length, " ", t("条资料")), children, !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, w.showRead !== false && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", title: t("包括其他页的匹配资料"), disabled: !records.some((r) => r.unread), onClick: () => mayLeaveField() && action2(act, "read", records) }, /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 14 }), t("一键已读"), " · ", records.length), !w.locked && /* @__PURE__ */ React.createElement("details", { className: "ow-settings" }, /* @__PURE__ */ React.createElement("summary", { title: t("组件设置"), "aria-label": t("组件设置") }, /* @__PURE__ */ React.createElement(Icon, { name: "settings", size: 14 })), /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: w.showRead !== false, onChange: () => patch({ showRead: w.showRead === false }, "一键已读").catch(() => {
+  }) }), " ", t("显示一键已读")), (w.recordIds || w.excluded?.length > 0) && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => patch({ recordIds: null, excluded: [] }, "显示全部资料").catch(() => {
+  }) }, t("显示全部资料")), w.component?.design && /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: !!w.disabled, onChange: () => patch({ disabled: !w.disabled }, "停用交互").catch(() => {
+  }) }), " ", t("停用交互")), versions.length > 0 && /* @__PURE__ */ React.createElement("label", null, t("组件版本"), " ", /* @__PURE__ */ React.createElement("select", { value: w.component.version, onChange: (e) => act({ action: "instance.version", widget: w.id, version: Number(e.target.value) }).catch(() => {
+  }) }, !versions.some((c) => c.version === w.component.version) && /* @__PURE__ */ React.createElement("option", { value: w.component.version }, "v", w.component.version), versions.map((c) => /* @__PURE__ */ React.createElement("option", { key: c.version, value: c.version }, "v", c.version, " · ", c.title))))))));
+}
+function Entries(props) {
+  const { t, widget: w, project, records, readOnly, open, toggle, selectMany, mayLeaveField } = props;
+  const [page, setPage] = React.useState(0), [order, setOrder] = React.useState("created"), anchor = React.useRef(null);
+  const table = kindOf(w) === "table" && !w.component?.design;
+  const limit = w.component?.limit || builtInLimits[kindOf(w)] || 8;
+  const columns = (w.component?.fields || fields[kindOf(w)] || fields.cards).map((field) => ({ field, label: t(labels5[field]) }));
+  if (!w.component) for (const custom of project.fields || []) columns.push({ field: "values." + custom.id, label: custom.name, custom });
+  const rows = React.useMemo(() => sortedRecords(records, { by: order, desc: order !== "title" }), [records, order]);
+  const filtered = !rows.length && (props.filter || props.facet !== "all") && widgetRecords(w, project.records).length > 0;
+  const pages = Math.ceil(rows.length / limit), num = Math.min(page, Math.max(0, pages - 1));
+  const choose = (r, e) => {
+    const start = rows.findIndex((x) => x.id === anchor.current), end = rows.indexOf(r);
+    if (e.shiftKey && start !== -1) selectMany(rows.slice(Math.min(start, end), Math.max(start, end) + 1).flatMap((x) => rowReferences(props.selected, idRef(w, x))), true);
+    else {
+      anchor.current = r.id;
+      toggle(idRef(w, r), e);
+    }
+  };
+  const [boxMode, setBoxMode] = React.useState(false);
+  const { box, events } = useMarquee(boxMode, (ids, append) => {
+    const hits = new Set(ids);
+    selectMany(rows.filter((r) => hits.has(r.id)).flatMap((r) => rowReferences(props.selected, idRef(w, r))), append);
+    anchor.current = ids.at(-1);
+    setBoxMode(false);
+  });
+  const content = rows.slice(num * limit, (num + 1) * limit).map((record) => /* @__PURE__ */ React.createElement(RecordRow2, { key: record.id, ...props, ...{ record, choose, table, columns }, hits: box?.hits }));
+  return /* @__PURE__ */ React.createElement("div", { className: `ow-entries ${w.component?.density === "compact" ? "ow-compact" : ""}${w.component?.accent ? " ow-accent" : ""}` }, /* @__PURE__ */ React.createElement(Controls, { ...props }, !!rows.length && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", "aria-pressed": boxMode, title: t("拖动框选资料，按住 Shift 增选。"), onClick: () => mayLeaveField() && setBoxMode(!boxMode) }, /* @__PURE__ */ React.createElement(Icon, { name: "expand", size: 13 }), t("框选")), records.length > 1 && /* @__PURE__ */ React.createElement("select", { className: "ow-sort", "aria-label": t("排序"), value: order, onChange: (e) => {
+    if (!mayLeaveField()) return;
+    setPage(0);
+    setOrder(e.target.value);
+  } }, [["created", "收录时间"], ["date", "发布日期"], ["updated", "更新时间"], ["title", "标题"]].map(([k, v]) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, t(v))))), !rows.length ? /* @__PURE__ */ React.createElement("div", { className: "ob-zero" }, /* @__PURE__ */ React.createElement("span", null, t(filtered ? "没有匹配的资料" : "这里还没有资料")), filtered ? /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: props.resetFilters }, t("清除筛选")) : !readOnly && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open(project.records.length ? "records" : "record") }, t(project.records.length ? "从资料库添加" : "添加资料"))) : /* @__PURE__ */ React.createElement("div", { className: table ? "ow-items ow-table" : "ow-items", "data-box": boxMode, ...boxMode ? events : {} }, table ? /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, columns.map((c) => /* @__PURE__ */ React.createElement("th", { key: c.field }, c.label)), /* @__PURE__ */ React.createElement("th", null, t("操作")))), /* @__PURE__ */ React.createElement("tbody", null, content)) : content, boxMode && box && /* @__PURE__ */ React.createElement("div", { "aria-hidden": "true", className: "om-marquee", style: box.style })), pages > 1 && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-pages" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", disabled: !num, onClick: () => mayLeaveField() && setPage(num - 1) }, t("上一页")), num + 1, " / ", pages, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", disabled: num + 1 === pages, onClick: () => mayLeaveField() && setPage(num + 1) }, t("下一页"))));
+}
+function WidgetBody(props) {
+  const { t, project, widget: w, independent, rows, act, refs, open, readOnly, canvas, reading } = props;
+  const records = React.useMemo(() => widgetRecords(w, rows), [w, rows]);
+  const path = ["timeline", "path"].includes(kindOf(w)) && !w.component?.design;
+  const graphRecords = React.useMemo(() => path ? widgetRecords(w, project.records) : null, [path, w, project.records]);
+  const patch = (change, reason, editor) => act({ action: "layout", layout: { ...project.layout, widgets: project.layout.widgets.map((x) => x.id === w.id ? { ...x, ...change } : x) }, reason: t(reason) }, editor);
+  const target = independent && w.side?.path ? { ...w, path: w.side.path } : w;
+  const shared = { ...props, widget: target, selected: refs, side: independent, records, patch };
+  if (w.type === "notes") return /* @__PURE__ */ React.createElement(StickyNote, { ...shared, onChange: (change) => patch(change, "编辑便签") });
+  if (path) {
+    const update = (path2, extra = [], editor) => {
+      const change = independent ? { side: { ...w.side, path: path2 } } : { path: path2 };
+      if (extra.length) {
+        if (w.recordIds) change.recordIds = [.../* @__PURE__ */ new Set([...w.recordIds, ...extra])];
+        if (w.excluded) change.excluded = w.excluded.filter((id4) => !extra.includes(id4));
+      }
+      return patch(change, "编辑路径图", editor);
+    };
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Controls, { ...shared }), /* @__PURE__ */ React.createElement(
+      PathDiagram,
+      {
+        ...shared,
+        graphRecords,
+        scale: reading ? 1 : canvas?.zoom || 1,
+        onChange: update,
+        open: (mode, item, ref) => open(mode, item, ref || idRef(w, item))
+      }
+    ));
+  }
+  return /* @__PURE__ */ React.createElement(Entries, { ...shared, readOnly });
 }
 
 // ui/project.jsx
-var names = { cards: "资料卡", timeline: "时间线", table: "对照表", notes: "笔记" };
-var glyphs = { cards: "card", timeline: "clock", table: "table", notes: "note" };
 var statuses = { running: "收集中", completed: "已完成", failed: "未完成", cancelled: "已停止" };
-var stamp = (time) => new Date(time).toLocaleString(void 0, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-function Action({ name: name2, label, children, quiet = true, ...props }) {
-  return /* @__PURE__ */ React.createElement("button", { type: "button", title: label, "aria-label": label, className: "ob-btn" + (quiet ? " ob-quiet" : ""), ...props }, name2 && /* @__PURE__ */ React.createElement(Icon, { name: name2 }), children);
+var stamp2 = (time) => new Date(time).toLocaleString(void 0, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function Action({ name: name2, label: label2, children, quiet = true, ...props }) {
+  return /* @__PURE__ */ React.createElement("button", { type: "button", title: label2, "aria-label": label2, className: "ob-btn" + (quiet ? " ob-quiet" : ""), ...props }, name2 && /* @__PURE__ */ React.createElement(Icon, { name: name2 }), children);
 }
-function Project({ t, project, side, host, preview, editing, setEditing, selected, onSelect, filter, setFilter, facet, setFacet, open, act, visit, choose, ask, library, dirty, drafts, setDraftFor }) {
-  const p = project, run = p.runs[0], readonly = preview || p.archived, root = React.useRef();
-  const active = p.runs.filter((r) => r.status === "running"), columns = p.layout.columns;
-  const current = p.records.find((x) => x.id === selected);
-  const { unread, star } = React.useMemo(() => ({ unread: p.records.filter((r) => r.unread).length, star: p.records.filter((r) => r.star).length }), [p.records]);
+function Selection({ refs, t, selectMany, act, bring, place, project: p, open, readOnly, mayLeaveField }) {
+  const [tag, setTag] = React.useState(""), [menu, setMenu] = React.useState("");
+  const ids = recordIds(refs);
+  const problem = referenceProblem(p, refs);
+  const valid = problem ? refs.filter((ref) => !referenceProblem(p, [ref])) : refs;
+  const deleting = menu?.refs === refs && menu.revision === p.revision;
+  const confirmDelete = () => setMenu(deleting ? "" : { refs, revision: p.revision, ids, titles: ids.slice(0, 3).map((id4) => p.records.find((x) => x.id === id4)?.title).filter(Boolean) });
+  const clear = () => selectMany([]);
+  function run(operation) {
+    if (operation === "delete" && !deleting || !mayLeaveField()) return;
+    act({ action: "materials.batch", ids: operation === "delete" ? menu.ids : ids, operation, ...operation === "tag" ? { tag } : {} }).then(() => {
+      setMenu("");
+      setTag("");
+      if (operation !== "delete") clear();
+    }).catch(() => {
+    });
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-selection ow-selection", role: "group", "aria-label": t("选中的资料") }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet ob-grow", "aria-expanded": menu === "list", title: t("核对选中内容"), onClick: () => setMenu(menu === "list" ? "" : "list") }, /* @__PURE__ */ React.createElement(Icon, { name: "list", size: 15 }), /* @__PURE__ */ React.createElement("span", { "aria-live": "polite" }, refs.length, " ", t("个引用"), " · ", ids.length, " ", t("条资料"), " ", menu === "list" ? "▴" : "▾")), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Action, { name: "plus", label: t("放入画板"), draggable: true, onDragStart: (e) => {
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("application/x-observatory-records", JSON.stringify(ids));
+  }, onClick: () => place(ids) }), /* @__PURE__ */ React.createElement(Action, { name: "eye", label: t("标为已读"), onClick: () => run("read") }), /* @__PURE__ */ React.createElement(Action, { name: "star", label: t("收藏"), onClick: () => run("star") }), /* @__PURE__ */ React.createElement(Action, { name: "edit", label: t("添加标签"), onClick: () => setMenu(menu === "tag" ? "" : "tag") }), /* @__PURE__ */ React.createElement(Action, { name: "trash", label: t("删除资料"), disabled: valid.length !== refs.length, onClick: confirmDelete }), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: !!problem, onClick: () => bring(refs) }, /* @__PURE__ */ React.createElement(Icon, { name: "chat", size: 15 }), t("带入对话"))), /* @__PURE__ */ React.createElement(Action, { label: t("取消选中"), name: "close", onClick: clear }), problem && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-meta ow-extra", role: "status" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t(problem)), valid.length < refs.length && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => selectMany(valid) }, t("清除失效引用"), " · ", refs.length - valid.length)), menu === "list" && /* @__PURE__ */ React.createElement("div", { className: "ow-extra ow-ref-list" }, refs.map((ref, i) => {
+    const { title, source, excerpt, invalid } = referenceInfo(p, ref, t);
+    return /* @__PURE__ */ React.createElement("div", { className: "ob-flex", key: referenceKey(ref) }, /* @__PURE__ */ React.createElement("button", { type: "button", disabled: invalid, className: "ob-btn ob-quiet ob-grow ow-ref-item", onClick: () => open("detail", p.records.find((r) => r.id === ref.recordId), ref) }, /* @__PURE__ */ React.createElement("strong", null, title), " · ", source, excerpt && /* @__PURE__ */ React.createElement("div", { className: "ow-excerpt" }, excerpt)), /* @__PURE__ */ React.createElement(Action, { name: "close", label: `${t("移除此引用")} · ${i + 1}`, onClick: () => selectMany(refs.filter((x) => x !== ref)) }));
+  })), menu === "tag" && /* @__PURE__ */ React.createElement("form", { className: "ob-flex ow-extra", onSubmit: (e) => {
+    e.preventDefault();
+    if (tag.trim()) run("tag");
+  } }, /* @__PURE__ */ React.createElement("input", { autoFocus: true, className: "ob-field ob-grow", "aria-label": t("标签"), placeholder: t("标签"), value: tag, maxLength: 64, onChange: (e) => setTag(e.target.value) }), /* @__PURE__ */ React.createElement("button", { className: "ob-btn" }, t("添加标签"))), deleting && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-extra" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow ob-meta" }, t("将从工程中移除整条资料。"), " ", menu.titles.map((title) => title.length > 36 ? title.slice(0, 36) + "…" : title).join("、"), menu.ids.length > 3 ? "…" : ""), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => run("delete") }, t("移到回收站"), " · ", menu.ids.length), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => setMenu("") }, t("取消"))));
+}
+function DraftRecovery({ drafts, project: p, setDraftFor, t, act, preview }) {
+  const [discard, setDiscard] = React.useState(null);
+  if (preview) return null;
+  return Object.entries(drafts).filter(([id4]) => !p.layout.widgets.some((w) => w.id === id4 && !w.locked) || p.archived).map(([id4, d]) => /* @__PURE__ */ React.createElement("div", { key: id4, className: "ob-stack ob-log" }, /* @__PURE__ */ React.createElement("strong", null, t("原笔记已移除或锁定，请保留这份草稿。")), /* @__PURE__ */ React.createElement("textarea", { readOnly: true, className: "ob-field", value: d.value }), !p.archived && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => act({ action: "layout", layout: { ...p.layout, widgets: [...p.layout.widgets, { type: "notes", content: d.value, noteStyle: d.noteStyle }] } }).then(() => setDraftFor(id4, null)).catch(() => {
+  }) }, t("另存为新笔记")), discard === id4 ? /* @__PURE__ */ React.createElement("div", { role: "alert", className: "ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t("放弃当前草稿？")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => setDiscard(null) }, t("保留草稿")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => {
+    setDiscard(null);
+    setDraftFor(id4, null);
+  } }, t("放弃草稿"))) : /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => setDiscard(id4) }, t("放弃草稿"))));
+}
+function RunSummary({ project: p, open, t, recentSession, host, side, sessions = [], mayLeaveField }) {
+  const active2 = p.runs.filter((r) => r.status === "running"), run = active2[0] || p.runs[0];
+  const sid = taskSession(run, sessions, recentSession);
+  if (!run && !sid) return null;
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-run" }, run && /* @__PURE__ */ React.createElement("details", { className: "ob-grow" }, /* @__PURE__ */ React.createElement("summary", null, /* @__PURE__ */ React.createElement("span", { className: "ob-dot" + (active2.length ? " ob-live" : "") }), t(active2.length ? "本轮进展" : statuses[run.status]), " ", run.task && ` · ${t(taskName(run.task))}`, " · ", stamp2(run.started), (reportsCounts(run.task) || !!(run.added || run.updated)) && /* @__PURE__ */ React.createElement(React.Fragment, null, " · ", t("新增"), " ", run.added ?? 0, " · ", t("更新"), " ", run.updated ?? 0)), /* @__PURE__ */ React.createElement("div", null, active2.length && Object.keys(run.counts || {}).length ? Object.entries(run.counts).map(([k, n]) => /* @__PURE__ */ React.createElement("span", { key: k }, k, " ", n, " / ", run.limits?.[k] ?? "∞", "　")) : run.summary || run.prompt), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: () => open("history") }, t("查看记录"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))), sid && !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => {
+    if (!mayLeaveField()) return;
+    try {
+      host.openSession(sid, p.id);
+    } catch {
+      open("chat");
+    }
+  } }, /* @__PURE__ */ React.createElement(Icon, { name: "chat", size: 14 }), t("打开关联对话")));
+}
+function Project(props) {
+  const { t, project: p, side, host, preview, readOnly, filter, setFilter, facet, setFacet, open, act, visit, choose, library, dirty, refs, view, setView, placing, setPlacing, sessions = [], ask } = props;
+  const [drawer, showDrawer] = React.useState(false), [tray, setTray] = React.useState(false);
+  const [immersive, setImmersive] = React.useState(false);
+  const { mayLeaveField } = props;
+  const patch = (change) => {
+    if (!mayLeaveField()) return;
+    if (change.mode || change.tab === "materials" || change.sideLayout != null) setPlacing([]);
+    setView((v) => ({ ...v, ...change }));
+  };
+  const materials = view.tab === "materials", mode = view.mode || (side ? "read" : "canvas"), reading = mode !== "canvas";
+  const canvasShown = !materials && !reading, zen = canvasShown && immersive;
+  React.useEffect(() => {
+    if (!canvasShown) setImmersive(false);
+  }, [canvasShown]);
+  const independent = !!((view.sideLayout ?? side) && p.layout.sideIndependent);
+  const frames = React.useMemo(() => readingFrames(p.layout, independent), [p.layout, independent]);
   const rows = React.useMemo(() => matchingRecords(p.records, filter, facet), [p.records, filter, facet]);
-  const shown = rows === p.records ? p : { ...p, records: rows };
-  const outside = current && !rows.includes(current);
-  const clear = () => {
-    setFacet("all");
+  const unread = p.records.filter((r) => r.unread).length;
+  const focus = frames.find((f) => f.id === view.focus) || frames[0];
+  const handoff = () => {
+    if (side) return open("menu");
+    if (sessions.length !== 1) return open("chat");
+    return ask(null, sessions[0]);
+  };
+  const sideSwitch = () => {
+    const value = !p.layout.sideIndependent;
+    act({ action: "layout", layout: sideLayout(p, value), reason: t(value ? "为这个工程的侧栏单独排版" : "侧栏沿用主区排版") }).then(() => patch({ mode: "canvas", sideLayout: value })).catch(() => {
+    });
+  };
+  const camera2 = cameraKey(independent), canvas = view[camera2];
+  const resetFilters = () => {
+    if (!mayLeaveField()) return;
     setFilter("");
+    setFacet("all");
+    showDrawer(false);
   };
-  const jump = (id) => {
-    const element = Array.from(root.current.querySelectorAll("[data-widget-id]")).find((el) => el.dataset.widgetId === id);
-    element?.focus({ preventScroll: true });
-    element?.scrollIntoView({ block: "start", inline: "nearest" });
+  const renderWidget = (widget) => /* @__PURE__ */ React.createElement(WidgetBody, { ...props, ...{ widget, rows, reading, independent, canvas, resetFilters } });
+  const canvasView = React.useCallback((value) => setView((old) => ({ ...old, [camera2]: value })), [setView, camera2]);
+  const title = (frame) => {
+    const widget = frame.widget, boards = p.layout.boards;
+    const name2 = widget.type === "notes" && widget.title === "笔记" ? t("便签") : t(widget.title);
+    return boards?.length > 1 ? `${boards.find((b) => b.id === frame.board)?.title} · ${name2}` : name2;
   };
-  const perform = (payload) => act(payload).catch(() => {
-  });
-  const switchBack = () => visit(null, "list");
-  return /* @__PURE__ */ React.createElement("div", { className: "ob-page ob-project", ref: root }, /* @__PURE__ */ React.createElement("header", { className: "ob-flex ob-crumb" }, /* @__PURE__ */ React.createElement(Action, { name: "back", label: t(side ? "切换工程" : "我的工程"), onClick: switchBack }, t(side ? "切换工程" : "我的工程")), /* @__PURE__ */ React.createElement("span", { className: "ob-meta ob-grow" }, /* @__PURE__ */ React.createElement("code", null, p.code), !side && p.group ? " · " + p.group : ""), !readonly && /* @__PURE__ */ React.createElement(Action, { name: "clock", label: t("自动跟进"), "aria-pressed": !!p.routine?.active, onClick: () => open("routine") }, /* @__PURE__ */ React.createElement("span", { className: "ob-wide" }, p.routine?.active ? `${t("下次")} ${stamp(p.routine.scheduledAt)}` : t("自动跟进"))), !readonly && /* @__PURE__ */ React.createElement(Action, { name: "settings", label: t("工程设置"), onClick: () => open("settings") }), side && /* @__PURE__ */ React.createElement(Action, { name: "expand", label: t("展开到主区"), onClick: () => host.openMain(p.id, { selected, filter, facet, preview }) }), /* @__PURE__ */ React.createElement(Action, { name: "more", label: t("工程操作"), onClick: () => open("more") })), preview && !p.archived && /* @__PURE__ */ React.createElement("div", { className: "ob-strip ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t("只读预览")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => side ? choose(p.id) : host.openMain(p.id, { selected, filter, facet }) }, t(side ? "在本对话使用" : "进入编辑"))), p.archived && /* @__PURE__ */ React.createElement("div", { className: "ob-strip ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t("已归档")), !preview && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => perform({ action: "archive" }) }, t("恢复工程"))), /* @__PURE__ */ React.createElement("div", { className: "ob-title-row" }, /* @__PURE__ */ React.createElement("div", { className: "ob-grow" }, /* @__PURE__ */ React.createElement("h1", null, p.title), p.title !== p.goal && p.goal && /* @__PURE__ */ React.createElement("details", { className: "ob-goal" }, /* @__PURE__ */ React.createElement("summary", null, /* @__PURE__ */ React.createElement("span", null, p.goal.split("\n")[0]), /* @__PURE__ */ React.createElement("span", null, t("工程目标"))), /* @__PURE__ */ React.createElement("div", null, p.goal)), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-info" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => open("records") }, /* @__PURE__ */ React.createElement(Icon, { name: "book", size: 14 }), p.records.length, " ", t("条资料"), unread > 0 && /* @__PURE__ */ React.createElement("span", { className: "ob-badge" }, unread, " ", t("未读"))), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => open("history") }, /* @__PURE__ */ React.createElement("span", { className: "ob-dot" + (active.length ? " ob-live" : "") }), t(active.length ? "收集中" : statuses[run?.status] || (p.origin === "home" ? "待开始" : "手动")), " · ", stamp(p.updated)))), !readonly && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-controls" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open("record") }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("添加资料")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", onClick: () => side ? ask() : open("chat") }, /* @__PURE__ */ React.createElement(Icon, { name: "spark" }), t("交给 Agent")))), (run?.summary || active.length > 0) && /* @__PURE__ */ React.createElement("details", { className: "ob-brief" }, /* @__PURE__ */ React.createElement("summary", null, active.length > 0 ? t("本轮进展") : t("最近一轮"), /* @__PURE__ */ React.createElement("span", null, t("新增"), " ", active[0]?.added ?? run.added, " · ", t("更新"), " ", active[0]?.updated ?? run.updated)), active.length > 0 ? Object.entries(active[0].counts).map(([k, n]) => /* @__PURE__ */ React.createElement("span", { key: k }, k, " ", n, " / ", active[0].limits[k] ?? "∞", "　")) : /* @__PURE__ */ React.createElement("p", null, run.summary), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: () => open("history") }, t("查看记录"), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-toolbar" }, p.records.length ? /* @__PURE__ */ React.createElement("label", { className: "ob-flex ob-search ob-grow" }, /* @__PURE__ */ React.createElement(Icon, { name: "search", size: 15 }), /* @__PURE__ */ React.createElement("input", { type: "search", value: filter, onChange: (e) => setFilter(e.target.value), placeholder: t("搜索工程资料"), "aria-label": t("搜索工程资料") })) : /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }), p.layout.widgets.length > 1 && /* @__PURE__ */ React.createElement("select", { className: "ob-field ob-jump", value: "", "aria-label": t("跳到组件"), onChange: (e) => jump(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "", disabled: true }, t("跳到组件")), p.layout.widgets.map((w, i) => /* @__PURE__ */ React.createElement("option", { key: w.id, value: w.id }, i + 1, " · ", w.title && w.title !== names[w.type] ? w.title : t(names[w.type])))), !readonly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Action, { name: "stack", label: t("组件与模板"), onClick: () => open("widgets") }, /* @__PURE__ */ React.createElement("span", { className: "ob-wide" }, t("组件与模板"))), /* @__PURE__ */ React.createElement(Action, { name: editing ? "check" : "edit", label: t(editing ? "完成" : "编辑面板"), "aria-pressed": editing, onClick: () => setEditing(!editing) }, t(editing ? "完成" : "编辑面板")))), !!p.records.length && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-tabs ob-facets" }, [["all", "全部", p.records.length], ["unread", "未读", unread], ["star", "已收藏", star]].map(([id, label, count]) => /* @__PURE__ */ React.createElement(
+  const chooseTab = (tab) => patch({ tab });
+  const handover = { ...view, refs, filter, facet, preview, sideLayout: independent, mode: "canvas" };
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-page ob-project ow-project", "data-canvas": canvasShown, "data-zen": zen, onKeyDown: (e) => {
+    if (zen && e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing && !e.target.closest("input,textarea,select,[contenteditable=true],.fb-content")) setImmersive(false);
+  } }, /* @__PURE__ */ React.createElement("header", { className: "ob-flex ob-crumb" }, /* @__PURE__ */ React.createElement(Action, { name: "back", label: t(side ? "切换工程" : "我的工程"), onClick: () => visit(null, "list") }, !side && t("我的工程")), /* @__PURE__ */ React.createElement("span", { className: "ob-meta ob-grow" }, /* @__PURE__ */ React.createElement("code", null, p.code), !side && p.group ? " · " + p.group : ""), !readOnly && /* @__PURE__ */ React.createElement(Action, { name: "clock", label: t("自动跟进"), "aria-pressed": !!p.routine?.active, onClick: () => open("routine") }, /* @__PURE__ */ React.createElement("span", { className: "ob-wide" }, p.routine?.active ? `${t("下次")} ${stamp2(p.routine.scheduledAt)}` : t("自动跟进"))), !readOnly && /* @__PURE__ */ React.createElement(Action, { name: "settings", label: t("工程设置"), onClick: () => open("settings") }), side && /* @__PURE__ */ React.createElement(Action, { name: "expand", label: t("展开到主区"), onClick: () => mayLeaveField() && host.openMain(p.id, handover) }), /* @__PURE__ */ React.createElement(Action, { name: "more", label: t("工程操作"), onClick: () => open("more") })), preview && !p.archived && /* @__PURE__ */ React.createElement("div", { className: "ob-strip ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t("只读预览")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => side ? choose(p.id) : host.openMain(p.id, { ...view, refs, filter, facet, preview: false, sideLayout: independent }) }, t(side ? "在本对话使用" : "进入编辑"))), p.archived && /* @__PURE__ */ React.createElement("div", { className: "ob-strip ob-flex" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t("已归档")), !preview && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => act({ action: "archive" }).catch(() => {
+  }) }, t("恢复工程"))), /* @__PURE__ */ React.createElement("div", { className: "ob-title-row" }, /* @__PURE__ */ React.createElement("div", { className: "ob-grow" }, /* @__PURE__ */ React.createElement("h1", null, p.title), p.title !== p.goal && p.goal && /* @__PURE__ */ React.createElement("details", { className: "ob-goal" }, /* @__PURE__ */ React.createElement("summary", null, /* @__PURE__ */ React.createElement("span", null, p.goal.split("\n")[0]), /* @__PURE__ */ React.createElement("span", null, t("工程目标"))), /* @__PURE__ */ React.createElement("div", null, p.goal))), !readOnly && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-controls" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open("record") }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("添加资料")), !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", title: t("任务菜单"), onClick: () => open("menu") }, "/ob ", /* @__PURE__ */ React.createElement("span", { className: "ob-wide" }, t("任务菜单"))), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", title: t(side ? "任务菜单" : "打开对话及 /ob 菜单，保留当前草稿。"), onClick: handoff }, /* @__PURE__ */ React.createElement(Icon, { name: "spark" }), t("交给 Agent")))), /* @__PURE__ */ React.createElement(RunSummary, { ...props }), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-tabs" }, /* @__PURE__ */ React.createElement("div", { className: "ob-segments" }, /* @__PURE__ */ React.createElement(
     "button",
     {
-      key: id,
-      type: "button",
       className: "ob-btn ob-quiet",
-      "aria-pressed": facet === id,
-      onClick: () => setFacet(id)
+      "aria-pressed": !materials,
+      onClick: () => chooseTab("board"),
+      onDragOver: (e) => {
+        if (!readOnly && e.dataTransfer.types.includes("application/x-observatory-records")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      },
+      onDrop: (e) => {
+        if (readOnly) return;
+        const ids = recordIdsOf(e.dataTransfer.getData("application/x-observatory-records"), p.records);
+        if (ids.length) {
+          e.preventDefault();
+          props.place(ids);
+        }
+      }
     },
-    t(label),
-    /* @__PURE__ */ React.createElement("span", { className: "ob-count" }, count)
-  )), (facet !== "all" || filter.trim()) && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet ob-reset", onClick: clear }, t("清除筛选"))), editing && !readonly && /* @__PURE__ */ React.createElement("div", { className: "ob-editor" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement(Action, { name: "columns", label: t(columns === 2 ? "改为单栏" : "改为双栏"), onClick: () => perform({ action: "layout", layout: { ...p.layout, columns: columns === 2 ? 1 : 2 } }) }, t(columns === 2 ? "改为单栏" : "改为双栏")), /* @__PURE__ */ React.createElement(Action, { name: "undo", label: t(dirty ? "先保存或取消笔记修改" : "撤销排版"), disabled: dirty || !p.history.length, onClick: () => perform({ action: "undo" }) }, t("撤销排版")), /* @__PURE__ */ React.createElement(Action, { name: "grid", label: t("面板模板"), onClick: () => open("templates") }, t("面板模板"))), /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-palette" }, [...Object.keys(names).map((id) => ({ id, title: t(names[id]), kind: id })), ...library.components].map(({ id, title, kind }) => /* @__PURE__ */ React.createElement("button", { key: id, type: "button", className: "ob-btn", draggable: true, title: t("点按添加或拖入面板"), onClick: () => perform({ action: "widget.add", type: id }), onDragStart: (e) => {
-    e.dataTransfer.effectAllowed = "copy";
-    e.dataTransfer.setData("application/x-observatory-widget", id);
-  } }, /* @__PURE__ */ React.createElement(Icon, { name: glyphs[kind] }), title)))), !preview && Object.entries(drafts).filter(([id, d]) => d.value && (!p.layout.widgets.some((w) => w.id === id && !w.locked) || p.archived)).map(([id, d]) => /* @__PURE__ */ React.createElement("div", { key: id, className: "ob-stack ob-log" }, /* @__PURE__ */ React.createElement("strong", null, t("原笔记已移除或锁定，请保留这份草稿。")), /* @__PURE__ */ React.createElement("textarea", { readOnly: true, className: "ob-field", value: d.value }), !p.archived && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => act({ action: "layout", layout: { ...p.layout, widgets: [...p.layout.widgets, { type: "notes", content: d.value }] } }).then(() => setDraftFor(id, null)).catch(() => {
-  }) }, t("另存为新笔记")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => setDraftFor(id, null) }, t("放弃草稿")))), /* @__PURE__ */ React.createElement(Canvas, { key: p.id, project: shown, filterKey: facet === "all" ? "" : facet, ...{ editing: editing && !readonly, readOnly: readonly, t, act, open, selected, onSelect, filter, drafts, setDraftFor } }), current && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-selection", role: "group", "aria-label": t("选中的资料") }, outside ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "ob-meta ob-grow", role: "status", title: current.title }, t("选中项不在筛选结果中")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: clear }, t("显示选中项"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet ob-grow", title: t("资料详情"), onClick: () => open("detail", current) }, /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 15 }), /* @__PURE__ */ React.createElement("span", { "aria-live": "polite" }, current.title)), !readonly && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", onClick: () => side ? ask(current) : open("chat", current) }, /* @__PURE__ */ React.createElement(Icon, { name: "chat", size: 15 }), t("带入对话"))), /* @__PURE__ */ React.createElement(Action, { label: t("取消选中"), name: "close", onClick: () => onSelect(null) })));
+    /* @__PURE__ */ React.createElement(Icon, { name: "grid", size: 15 }),
+    t("画板")
+  ), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", "aria-pressed": materials, onClick: () => chooseTab("materials") }, /* @__PURE__ */ React.createElement(Icon, { name: "book", size: 15 }), t("资料库"), " · ", p.records.length, !!unread && /* @__PURE__ */ React.createElement("span", { className: "ob-badge" }, unread, " ", t("未读")))), /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }), !materials && /* @__PURE__ */ React.createElement(React.Fragment, null, !reading && /* @__PURE__ */ React.createElement(Action, { name: "expand", label: t(zen ? "退出专注" : "专注画板"), "aria-pressed": zen, onClick: () => setImmersive(!zen) }, /* @__PURE__ */ React.createElement("span", { className: zen ? "" : "ob-wide" }, t(zen ? "退出专注" : "专注画板"))), !readOnly && !reading && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", "aria-pressed": tray, onClick: () => setTray(!tray), title: t("从资料库拖入") }, /* @__PURE__ */ React.createElement(Icon, { name: "stack" }), /* @__PURE__ */ React.createElement("span", { className: "ob-wide" }, t("从资料库拖入"))), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", "aria-pressed": drawer || !!filter || facet !== "all", title: t("搜索工程资料"), onClick: () => showDrawer(!drawer) }, /* @__PURE__ */ React.createElement(Icon, { name: "filter", size: 15 })), /* @__PURE__ */ React.createElement("label", { className: "ob-flex ow-view" }, side && /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("显示方式")), /* @__PURE__ */ React.createElement("select", { className: "ob-field ow-mode", "aria-label": t("显示方式"), value: mode, onChange: (e) => patch({ mode: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "read" }, t("阅读模式")), /* @__PURE__ */ React.createElement("option", { value: "canvas" }, t("自由画板")), /* @__PURE__ */ React.createElement("option", { value: "focus" }, t("聚焦组件")))))), /* @__PURE__ */ React.createElement(DraftRecovery, { ...props }), materials ? /* @__PURE__ */ React.createElement(Materials, { ...props, selected: refs }) : /* @__PURE__ */ React.createElement(React.Fragment, null, (drawer || filter || facet !== "all") && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-filters" }, /* @__PURE__ */ React.createElement("label", { className: "ob-flex ob-search ob-grow" }, /* @__PURE__ */ React.createElement(Icon, { name: "search", size: 15 }), /* @__PURE__ */ React.createElement("input", { type: "search", value: filter, onChange: (e) => mayLeaveField() && setFilter(e.target.value), placeholder: t("搜索工程资料"), "aria-label": t("搜索工程资料") })), [["all", "全部"], ["unread", "未读"], ["star", "已收藏"]].map(([id4, label2]) => /* @__PURE__ */ React.createElement("button", { key: id4, className: "ob-btn ob-quiet", "aria-pressed": facet === id4, onClick: () => mayLeaveField() && setFacet(id4) }, t(label2))), /* @__PURE__ */ React.createElement("span", { className: "ob-meta", role: "status" }, rows.length, " / ", p.records.length), /* @__PURE__ */ React.createElement(Action, { name: "close", label: t("清除筛选"), onClick: resetFilters })), (side && !readOnly || p.layout.sideIndependent) && /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-side-options" }, side && !readOnly && /* @__PURE__ */ React.createElement("details", { className: "ow-side-pref" }, /* @__PURE__ */ React.createElement("summary", null, t(p.layout.sideIndependent ? "侧栏单独排版" : "侧栏沿用主区排版")), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: !!p.layout.sideIndependent, onChange: sideSwitch }), " ", t("为这个工程的侧栏单独排版")), /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t(p.layout.sideIndependent ? "主区和侧栏共用资料，组件位置、大小和路径连线分开保存。" : "侧栏沿用主区排版。勾选后，可以在侧栏单独移动和缩放组件。"))), p.layout.sideIndependent && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "ob-meta ob-grow" }, t(independent ? "正在查看侧栏排版" : "正在查看主区排版")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => patch({ sideLayout: !independent }) }, /* @__PURE__ */ React.createElement(Icon, { name: "columns" }), t(independent ? "切到主区排版" : "切到侧栏排版"))), independent && !readOnly && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => open("templates") }, t("另存为预设"))), !reading && tray && !readOnly && /* @__PURE__ */ React.createElement("div", { className: "ow-tray" }, !rows.length && (p.records.length ? /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: resetFilters }, t("没有匹配的资料"), " · ", t("清除筛选")) : /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open("record") }, t("添加资料"))), rows.map((r) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: r.id,
+      className: "ob-btn",
+      draggable: true,
+      onClick: () => props.place([r.id]),
+      title: r.title,
+      onDragStart: (e) => {
+        e.dataTransfer.effectAllowed = "copy";
+        e.dataTransfer.setData("application/x-observatory-records", JSON.stringify([r.id]));
+      }
+    },
+    /* @__PURE__ */ React.createElement(Icon, { name: "grip", size: 13 }),
+    /* @__PURE__ */ React.createElement("span", null, r.title)
+  ))), reading ? /* @__PURE__ */ React.createElement("div", { className: "ob-stack ow-reader" }, !readOnly && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open("widgets") }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("添加组件")), mode === "focus" && focus && /* @__PURE__ */ React.createElement("select", { className: "ob-field", "aria-label": t("聚焦组件"), value: focus.id, onChange: (e) => patch({ focus: e.target.value }) }, frames.map((f) => /* @__PURE__ */ React.createElement("option", { key: f.id, value: f.id }, title(f)))), !frames.length && /* @__PURE__ */ React.createElement("div", { className: "ob-zero" }, /* @__PURE__ */ React.createElement("p", null, t("画板暂无可见组件")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => patch({ mode: "canvas" }) }, t("自由画板"))), (mode === "focus" && focus ? [focus] : frames).map((frame) => /* @__PURE__ */ React.createElement("section", { key: frame.id, "data-widget-id": frame.id, className: "ow-reading" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex ow-reading-head" }, /* @__PURE__ */ React.createElement("h3", { className: "ob-grow" }, title(frame)), /* @__PURE__ */ React.createElement(Action, { name: mode === "focus" ? "list" : "expand", label: t(mode === "focus" ? "阅读模式" : "聚焦组件"), onClick: () => patch({ focus: frame.id, mode: mode === "focus" ? "read" : "focus" }) })), renderWidget(frame.widget)))) : /* @__PURE__ */ React.createElement(FreeBoard, { ...{ t, project: p, library, readOnly, independent, renderWidget, act, open, dirty, placing, mayLeaveField }, side: side || independent, view: canvas, onView: canvasView, onCancelPlace: () => setPlacing([]), onDropRecords: () => setPlacing([]) }), !!refs.length && /* @__PURE__ */ React.createElement(Selection, { ...props })));
 }
 
 // ui/forms.css
@@ -1599,9 +9267,9 @@ function useRequest() {
   }
   return { busy, run };
 }
-function Field({ label, icon, optional, rows, children, ...props }) {
-  const Control = rows ? "textarea" : "input";
-  return /* @__PURE__ */ React.createElement("label", { className: "obf-field" }, /* @__PURE__ */ React.createElement("span", { className: "obf-label" }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 14 }), label, optional && /* @__PURE__ */ React.createElement("small", null, optional)), children ?? /* @__PURE__ */ React.createElement(Control, { className: "ob-field", rows, ...props }));
+function Field({ label: label2, icon, optional, rows, children, ...props }) {
+  const Control2 = rows ? "textarea" : "input";
+  return /* @__PURE__ */ React.createElement("label", { className: "obf-field" }, /* @__PURE__ */ React.createElement("span", { className: "obf-label" }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 14 }), label2, optional && /* @__PURE__ */ React.createElement("small", null, optional)), children ?? /* @__PURE__ */ React.createElement(Control2, { className: "ob-field", rows, ...props }));
 }
 function SaveForm({ t, close, submit, save, children }) {
   const { busy, run } = useRequest();
@@ -1616,7 +9284,7 @@ function SaveForm({ t, close, submit, save, children }) {
     });
   }, "aria-busy": busy }, /* @__PURE__ */ React.createElement("fieldset", { className: "obf-stack", disabled: busy }, children, /* @__PURE__ */ React.createElement("div", { className: "obf-actions" }, busy && /* @__PURE__ */ React.createElement("progress", { "aria-label": t("保存中…") }), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "ob-btn ob-primary" }, busy ? t("保存中…") : submit))));
 }
-var read = (data, keys) => Object.fromEntries(keys.map((key) => [key, data.get(key).trim()]));
+var read = (data, keys2) => Object.fromEntries(keys2.map((key) => [key, data.get(key).trim()]));
 function ProjectName({ t, project }) {
   return /* @__PURE__ */ React.createElement(
     Field,
@@ -1632,19 +9300,19 @@ function ProjectName({ t, project }) {
     }
   );
 }
-function Manual({ t, create, library, value, side }) {
+function Manual({ t, create, library, value, side, binding }) {
   const templates = library?.templates ?? [];
   const goal = typeof value === "string" ? value : "";
   const title = Array.from(goal.trim().split(/\r?\n/, 1)[0]).slice(0, 42).join("");
-  return /* @__PURE__ */ React.createElement(SaveForm, { t, submit: t("创建工程"), save: (data) => create(read(data, ["title", "goal", "template"])) }, /* @__PURE__ */ React.createElement(ProjectName, { t, project: { title } }), /* @__PURE__ */ React.createElement(Field, { label: t("工程目标"), optional: t("选填"), name: "goal", defaultValue: goal, rows: 3, maxLength: 16e3, placeholder: t("想收集哪些资料？") }), /* @__PURE__ */ React.createElement(Field, { label: t("面板模板"), icon: "book" }, /* @__PURE__ */ React.createElement("select", { name: "template", className: "ob-field", defaultValue: "default" }, /* @__PURE__ */ React.createElement("option", { value: "default" }, t("默认面板 · 资料卡与时间线")), /* @__PURE__ */ React.createElement("option", { value: "blank" }, t("空白画布")), !!templates.length && /* @__PURE__ */ React.createElement("optgroup", { label: t("我的模板") }, templates.map(({ id, title: title2 }) => /* @__PURE__ */ React.createElement("option", { key: id, value: id }, title2))))), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, t(side ? "创建后在本对话使用，直接进入面板编辑。不会调用 Agent。" : "直接进入面板编辑，不创建对话或调用 Agent。")));
+  return /* @__PURE__ */ React.createElement(SaveForm, { t, submit: t(side && binding ? "创建并切换工程" : "创建工程"), save: (data) => create(read(data, ["title", "goal", "template"])) }, /* @__PURE__ */ React.createElement(ProjectName, { t, project: { title } }), /* @__PURE__ */ React.createElement(Field, { label: t("工程目标"), optional: t("选填"), name: "goal", defaultValue: goal, rows: 3, maxLength: 16e3, placeholder: t("想收集哪些资料？") }), /* @__PURE__ */ React.createElement(Field, { label: t("面板模板"), icon: "book" }, /* @__PURE__ */ React.createElement("select", { name: "template", className: "ob-field", defaultValue: "default" }, /* @__PURE__ */ React.createElement("option", { value: "default" }, t("默认面板 · 资料卡与时间线")), /* @__PURE__ */ React.createElement("option", { value: "blank" }, t("空白画布")), !!templates.length && /* @__PURE__ */ React.createElement("optgroup", { label: t("我的模板") }, templates.map(({ id: id4, title: title2 }) => /* @__PURE__ */ React.createElement("option", { key: id4, value: id4 }, title2))))), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, t(side ? "创建后在本对话使用，直接进入面板编辑。不会调用 Agent。" : "直接进入面板编辑，不创建对话或调用 Agent。")), side && binding && /* @__PURE__ */ React.createElement("p", { className: "obf-hint" }, t("本对话当前关联"), " ", /* @__PURE__ */ React.createElement("strong", null, binding.title), " · ", binding.code, "。", t("切换后，原工程在本对话中的任务权限会撤销，草稿里的原工程引用也会失效。")));
 }
 function RecordEditor({ t, act, value, close }) {
   const [empty2, setEmpty] = React.useState(false);
-  const fields2 = ["title", "text", "url", "image", "author", "channel", "date"];
+  const fields3 = ["title", "text", "url", "image", "author", "channel", "date"];
   const field = (name2) => ({ name: name2, defaultValue: value?.[name2] ?? "" });
   const link = { type: "url", maxLength: 8192, placeholder: t("填写公开网址"), spellCheck: false };
   return /* @__PURE__ */ React.createElement(SaveForm, { t, close, submit: value ? t("保存更改") : t("保存资料"), save: (data, form) => {
-    const item = read(data, fields2);
+    const item = read(data, fields3);
     if (!item.title && !item.text && !item.url && !item.image) {
       setEmpty(true);
       form.elements.namedItem("title").focus();
@@ -1662,9 +9330,9 @@ function timestamp(value, timeZone) {
     return String(value);
   }
 }
-function Source({ url, label, icon }) {
+function Source({ url, label: label2, icon }) {
   if (!/^https?:\/\//i.test(url)) return null;
-  return /* @__PURE__ */ React.createElement("a", { className: "obf-link", href: url, target: "_blank", rel: "noopener noreferrer" }, /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), label, /* @__PURE__ */ React.createElement(Icon, { name: "external", size: 12 }));
+  return /* @__PURE__ */ React.createElement("a", { className: "obf-link", href: url, target: "_blank", rel: "noopener noreferrer" }, /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), label2, /* @__PURE__ */ React.createElement(Icon, { name: "external", size: 12 }));
 }
 function Entry2({ t, item }) {
   const { title, channel, author, date, text, image, url } = item;
@@ -1676,17 +9344,17 @@ function Detail({ t, value, open, readOnly }) {
   return /* @__PURE__ */ React.createElement("div", { className: "obf-stack" }, /* @__PURE__ */ React.createElement(Entry2, { t, item: value }), /* @__PURE__ */ React.createElement("div", { className: "obf-meta" }, /* @__PURE__ */ React.createElement("span", null, by(value)), /* @__PURE__ */ React.createElement("span", null, t("收录于"), " ", timestamp(value.created)), value.created !== value.updated && /* @__PURE__ */ React.createElement("span", null, t("更新于"), " ", timestamp(value.updated))), !!history.length && /* @__PURE__ */ React.createElement("section", { className: "obf-section" }, /* @__PURE__ */ React.createElement("strong", null, t("版本历史"), " ", /* @__PURE__ */ React.createElement("small", null, history.length)), history.slice().reverse().map((item, i) => /* @__PURE__ */ React.createElement("details", { className: "obf-history", key: i }, /* @__PURE__ */ React.createElement("summary", null, timestamp(item.updated), " · ", by(item), " ", i === history.length - 1 && /* @__PURE__ */ React.createElement("small", null, t("初始版本"))), /* @__PURE__ */ React.createElement(Entry2, { item, t })))), !readOnly && /* @__PURE__ */ React.createElement("div", { className: "obf-actions" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => open("record", value) }, t("编辑资料"))));
 }
 function Limits({ t, limits, duplicate, clearError }) {
-  const [rows, setRows] = React.useState(() => Object.entries(limits ?? {}).map(([channel, limit], id) => ({ channel, limit, id })));
+  const [rows, setRows] = React.useState(() => Object.entries(limits ?? {}).map(([channel, limit], id4) => ({ channel, limit, id: id4 })));
   const serial = React.useRef(rows.length);
-  const list = React.useId();
-  return /* @__PURE__ */ React.createElement("section", { className: "obf-section", onInput: clearError }, /* @__PURE__ */ React.createElement("strong", null, t("每轮新增上限")), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, t("未设置上限的渠道不限量。重复、修订和手动录入不占名额。")), /* @__PURE__ */ React.createElement("datalist", { id: list }, /* @__PURE__ */ React.createElement("option", { value: "知乎", label: t("知乎") }), /* @__PURE__ */ React.createElement("option", { value: "B站", label: t("B站") }), /* @__PURE__ */ React.createElement("option", { value: "微信公众号", label: t("微信公众号") }), /* @__PURE__ */ React.createElement("option", { value: "GitHub" }), /* @__PURE__ */ React.createElement("option", { value: "YouTube" }), /* @__PURE__ */ React.createElement("option", { value: "X" })), !!rows.length && /* @__PURE__ */ React.createElement("div", { className: "obf-limit obf-hint", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("span", null, t("渠道名称")), /* @__PURE__ */ React.createElement("span", null, t("上限"))), rows.map(({ channel, limit, id }, i) => /* @__PURE__ */ React.createElement("div", { className: "obf-limit", key: id }, /* @__PURE__ */ React.createElement(
+  const list2 = React.useId();
+  return /* @__PURE__ */ React.createElement("section", { className: "obf-section", onInput: clearError }, /* @__PURE__ */ React.createElement("strong", null, t("每轮新增上限")), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, t("未设置上限的渠道不限量。重复、修订和手动录入不占名额。")), /* @__PURE__ */ React.createElement("datalist", { id: list2 }, /* @__PURE__ */ React.createElement("option", { value: "知乎", label: t("知乎") }), /* @__PURE__ */ React.createElement("option", { value: "B站", label: t("B站") }), /* @__PURE__ */ React.createElement("option", { value: "微信公众号", label: t("微信公众号") }), /* @__PURE__ */ React.createElement("option", { value: "GitHub" }), /* @__PURE__ */ React.createElement("option", { value: "YouTube" }), /* @__PURE__ */ React.createElement("option", { value: "X" })), !!rows.length && /* @__PURE__ */ React.createElement("div", { className: "obf-limit obf-hint", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("span", null, t("渠道名称")), /* @__PURE__ */ React.createElement("span", null, t("上限"))), rows.map(({ channel, limit, id: id4 }, i) => /* @__PURE__ */ React.createElement("div", { className: "obf-limit", key: id4 }, /* @__PURE__ */ React.createElement(
     "input",
     {
       className: "ob-field",
       "aria-label": `${t("渠道名称")} ${i + 1}`,
       name: "channel",
       defaultValue: channel,
-      list,
+      list: list2,
       autoFocus: !channel,
       placeholder: t("知乎"),
       maxLength: 256,
@@ -1702,19 +9370,19 @@ function Limits({ t, limits, duplicate, clearError }) {
       title: t("移除渠道"),
       onClick: () => {
         clearError();
-        setRows(rows.filter((row) => row.id !== id));
+        setRows(rows.filter((row) => row.id !== id4));
       }
     },
     /* @__PURE__ */ React.createElement(Icon, { name: "trash", size: 15 })
   ))), duplicate && /* @__PURE__ */ React.createElement("div", { className: "obf-error", role: "alert" }, t("请为每个渠道填写不同的名称。")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet obf-add", onClick: () => setRows([...rows, { channel: "", limit: 10, id: serial.current++ }]) }, /* @__PURE__ */ React.createElement(Icon, { name: "plus", size: 14 }), t("添加渠道")));
 }
 function Permissions({ t, project, library }) {
-  const choices = /* @__PURE__ */ new Map([["cards", t("资料卡")], ["timeline", t("时间线")], ["notes", t("笔记")], ["table", t("对照表")]]);
+  const choices = /* @__PURE__ */ new Map([["cards", t("资料卡")], ["path", t("路径图")], ["timeline", t("时间线预设")], ["notes", t("便签")], ["table", t("对照表")]]);
   for (const component of library?.components ?? []) choices.set(component.id, component.title);
   for (const widget of project.layout?.widgets ?? []) {
     if (!choices.has(widget.type)) choices.set(widget.type, widget.component?.title || widget.title);
   }
-  return /* @__PURE__ */ React.createElement("section", { className: "obf-section" }, /* @__PURE__ */ React.createElement("strong", null, t("允许 Agent 使用")), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, t("仅对本工程生效。取消勾选会保留已有组件和内容。")), /* @__PURE__ */ React.createElement("div", { className: "obf-choices" }, [...choices].map(([id, label]) => /* @__PURE__ */ React.createElement("label", { key: id, className: "obf-choice" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", name: "allowed", value: id, defaultChecked: project.allowed?.includes(id) }), /* @__PURE__ */ React.createElement("span", null, label)))));
+  return /* @__PURE__ */ React.createElement("section", { className: "obf-section" }, /* @__PURE__ */ React.createElement("strong", null, t("允许 Agent 使用")), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, t("仅对本工程生效。取消勾选会保留已有组件和内容。")), /* @__PURE__ */ React.createElement("div", { className: "obf-choices" }, [...choices].map(([id4, label2]) => /* @__PURE__ */ React.createElement("label", { key: id4, className: "obf-choice" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", name: "allowed", value: id4, defaultChecked: project.allowed?.includes(id4) }), /* @__PURE__ */ React.createElement("span", null, label2)))), /* @__PURE__ */ React.createElement("label", { className: "obf-choice" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", name: "allowAgentComponents", defaultChecked: project.allowAgentComponents === true }), /* @__PURE__ */ React.createElement("strong", null, t("允许 Agent 创建新组件"))), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, t("授权任务中可直接在本工程试用新设计，并存入个人库。组件交互无法访问网络或本地文件。")));
 }
 function Settings({ t, act, project, library, close }) {
   const [duplicate, setDuplicate] = React.useState(false);
@@ -1734,7 +9402,8 @@ function Settings({ t, act, project, library, close }) {
       action: "settings",
       ...read(data, ["title", "goal", "group", "instructions"]),
       limits: Object.fromEntries(limits),
-      allowed: data.getAll("allowed")
+      allowed: data.getAll("allowed"),
+      allowAgentComponents: data.has("allowAgentComponents")
     });
   } }, /* @__PURE__ */ React.createElement("div", { className: "obf-pair" }, /* @__PURE__ */ React.createElement(ProjectName, { t, project }), /* @__PURE__ */ React.createElement(Field, { label: t("分组"), name: "group", defaultValue: project.group, maxLength: 60 })), /* @__PURE__ */ React.createElement(Field, { label: t("工程目标"), name: "goal", defaultValue: project.goal, maxLength: 16e3, rows: 3, required: true }), /* @__PURE__ */ React.createElement(Field, { label: t("长期要求"), name: "instructions", defaultValue: project.instructions, maxLength: 4e3, rows: 3, placeholder: t("每轮都要遵守的整理要求") }), /* @__PURE__ */ React.createElement(Limits, { t, limits: project.limits, duplicate, clearError: () => setDuplicate(false) }), /* @__PURE__ */ React.createElement(Permissions, { t, project, library }));
 }
@@ -1746,20 +9415,20 @@ function Timing({ t, routine, busy, cancel, save }) {
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zone = routine?.timeZone || (localZone?.includes("/") ? localZone : "UTC");
   const zones = React.useMemo(() => [.../* @__PURE__ */ new Set([zone, "UTC", ...Intl.supportedValuesOf?.("timeZone") ?? []])], [zone]);
-  const list = React.useId();
+  const list2 = React.useId();
   return /* @__PURE__ */ React.createElement("form", { onSubmit: (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     save({ frequency, day: Number(data.get("day") || 1), ...read(data, ["time", "timeZone"]) });
-  } }, /* @__PURE__ */ React.createElement("fieldset", { className: "obf-stack", disabled: busy }, /* @__PURE__ */ React.createElement("div", { className: "obf-timing" }, /* @__PURE__ */ React.createElement(Field, { label: t("频率") }, /* @__PURE__ */ React.createElement("select", { className: "ob-field", name: "frequency", value: frequency, onChange: (event) => setFrequency(event.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "daily" }, t("每天")), /* @__PURE__ */ React.createElement("option", { value: "weekly" }, t("每周")))), frequency === "weekly" && /* @__PURE__ */ React.createElement(Field, { label: t("星期") }, /* @__PURE__ */ React.createElement("select", { className: "ob-field", name: "day", defaultValue: routine?.day || 1 }, weekdays(t).map((label, i) => /* @__PURE__ */ React.createElement("option", { key: i, value: i + 1 }, label)))), /* @__PURE__ */ React.createElement(Field, { label: t("时间"), type: "time", name: "time", defaultValue: routine?.time?.slice(0, 5) || "09:00", required: true })), /* @__PURE__ */ React.createElement(Field, { label: t("时区"), name: "timeZone", list, defaultValue: zone, spellCheck: false, required: true }), /* @__PURE__ */ React.createElement("datalist", { id: list }, zones.map((value) => /* @__PURE__ */ React.createElement("option", { key: value, value }))), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, routine?.status === "paused" ? t("保存后仍会保持暂停。") : t("DSH 将在指定时间调用 Agent 跟进本工程，可能消耗模型额度。")), /* @__PURE__ */ React.createElement("div", { className: "obf-actions" }, routine && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: cancel }, t("取消")), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "ob-btn ob-primary" }, routine ? t("保存计划") : t("创建计划")))));
+  } }, /* @__PURE__ */ React.createElement("fieldset", { className: "obf-stack", disabled: busy }, /* @__PURE__ */ React.createElement("div", { className: "obf-timing" }, /* @__PURE__ */ React.createElement(Field, { label: t("频率") }, /* @__PURE__ */ React.createElement("select", { className: "ob-field", name: "frequency", value: frequency, onChange: (event) => setFrequency(event.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "daily" }, t("每天")), /* @__PURE__ */ React.createElement("option", { value: "weekly" }, t("每周")))), frequency === "weekly" && /* @__PURE__ */ React.createElement(Field, { label: t("星期") }, /* @__PURE__ */ React.createElement("select", { className: "ob-field", name: "day", defaultValue: routine?.day || 1 }, weekdays(t).map((label2, i) => /* @__PURE__ */ React.createElement("option", { key: i, value: i + 1 }, label2)))), /* @__PURE__ */ React.createElement(Field, { label: t("时间"), type: "time", name: "time", defaultValue: routine?.time?.slice(0, 5) || "09:00", required: true })), /* @__PURE__ */ React.createElement(Field, { label: t("时区"), name: "timeZone", list: list2, defaultValue: zone, spellCheck: false, required: true }), /* @__PURE__ */ React.createElement("datalist", { id: list2 }, zones.map((value) => /* @__PURE__ */ React.createElement("option", { key: value, value }))), /* @__PURE__ */ React.createElement("div", { className: "obf-hint" }, routine?.status === "paused" ? t("保存后仍会保持暂停。") : t("DSH 将在指定时间调用 Agent 跟进本工程，可能消耗模型额度。")), /* @__PURE__ */ React.createElement("div", { className: "obf-actions" }, routine && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: cancel }, t("取消")), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "ob-btn ob-primary" }, routine ? t("保存计划") : t("创建计划")))));
 }
 function ScheduleStatus({ t, routine, sync, busy, refresh }) {
-  const { active, status, timeZone, frequency, day, weekdays: days, time, scheduledAt, lastDelivery, executionActive } = routine ?? {};
-  const labels2 = weekdays(t);
-  const weekly = (days?.length ? days : [day]).map((n) => labels2[n - 1]).filter(Boolean).join(" / ");
+  const { active: active2, status, timeZone, frequency, day, weekdays: days, time, scheduledAt, lastDelivery, executionActive } = routine ?? {};
+  const labels6 = weekdays(t);
+  const weekly = (days?.length ? days : [day]).map((n) => labels6[n - 1]).filter(Boolean).join(" / ");
   const repeat = frequency === "daily" ? t("每天") : frequency === "weekly" ? weekly || t("每周") : t("自定义计划");
-  const state = !routine ? t("尚未设置计划") : active ? t("已启用") : status === "paused" ? t("已暂停") : t("已结束");
-  return /* @__PURE__ */ React.createElement("section", { className: "obf-status" }, /* @__PURE__ */ React.createElement("div", { className: "obf-row" }, /* @__PURE__ */ React.createElement("strong", { className: "obf-label" }, /* @__PURE__ */ React.createElement(Icon, { name: "clock", size: 16 }), sync === "loading" ? t("正在同步…") : state), executionActive && /* @__PURE__ */ React.createElement("span", { className: "obf-live" }, t("执行中")), (routine || sync === "failed") && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet obf-refresh", type: "button", disabled: busy, onClick: refresh }, t("刷新状态"))), routine && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "obf-meta" }, /* @__PURE__ */ React.createElement("span", null, repeat, " ", time), timeZone && /* @__PURE__ */ React.createElement("span", null, timeZone)), /* @__PURE__ */ React.createElement("dl", { className: "obf-dates" }, active && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("dt", null, t("下次运行")), /* @__PURE__ */ React.createElement("dd", null, timestamp(scheduledAt, timeZone) || t("时间待定"))), lastDelivery?.deliveredAt && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("dt", null, t("上次投递")), /* @__PURE__ */ React.createElement("dd", null, timestamp(lastDelivery.deliveredAt, timeZone)))), routine.targetArchived && /* @__PURE__ */ React.createElement("div", { className: "obf-error" }, t("自动化对话已归档，请先在 DSH 恢复。"))));
+  const state = !routine ? t("尚未设置计划") : active2 ? t("已启用") : status === "paused" ? t("已暂停") : t("已结束");
+  return /* @__PURE__ */ React.createElement("section", { className: "obf-status" }, /* @__PURE__ */ React.createElement("div", { className: "obf-row" }, /* @__PURE__ */ React.createElement("strong", { className: "obf-label" }, /* @__PURE__ */ React.createElement(Icon, { name: "clock", size: 16 }), sync === "loading" ? t("正在同步…") : state), executionActive && /* @__PURE__ */ React.createElement("span", { className: "obf-live" }, t("执行中")), (routine || sync === "failed") && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet obf-refresh", type: "button", disabled: busy, onClick: refresh }, t("刷新状态"))), routine && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "obf-meta" }, /* @__PURE__ */ React.createElement("span", null, repeat, " ", time), timeZone && /* @__PURE__ */ React.createElement("span", null, timeZone)), /* @__PURE__ */ React.createElement("dl", { className: "obf-dates" }, active2 && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("dt", null, t("下次运行")), /* @__PURE__ */ React.createElement("dd", null, timestamp(scheduledAt, timeZone) || t("时间待定"))), lastDelivery?.deliveredAt && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("dt", null, t("上次投递")), /* @__PURE__ */ React.createElement("dd", null, timestamp(lastDelivery.deliveredAt, timeZone)))), routine.targetArchived && /* @__PURE__ */ React.createElement("div", { className: "obf-error" }, t("自动化对话已归档，请先在 DSH 恢复。"))));
 }
 function Routine({ t, project, schedule }) {
   const [routine, setRoutine] = React.useState(project.routine ?? null);
@@ -1811,64 +9480,133 @@ function Routine({ t, project, schedule }) {
   )))));
 }
 var modes = { manual: Manual, record: RecordEditor, detail: Detail, settings: Settings, routine: Routine };
-function Forms({ mode, value, t, project, library, act, create, schedule, close, open, readOnly, side }) {
+function Forms({ mode, value, t, project, library, act, create, schedule, close, open, readOnly, side, binding }) {
   const View = modes[mode];
-  return /* @__PURE__ */ React.createElement("div", { className: "obf-scope" }, /* @__PURE__ */ React.createElement("style", null, forms_default), /* @__PURE__ */ React.createElement(View, { key: `${mode}/${project?.id}/${value?.id}`, ...{ value, t, project, library, act, create, schedule, close, open, readOnly, side } }));
+  return /* @__PURE__ */ React.createElement("div", { className: "obf-scope" }, /* @__PURE__ */ React.createElement("style", null, forms_default), /* @__PURE__ */ React.createElement(View, { key: `${mode}/${project?.id}/${value?.id}`, ...{ value, t, project, library, act, create, schedule, close, open, readOnly, side, binding } }));
 }
 
 // ui/studio.css
-var studio_default = ".obv .os-studio {\n  container: os-studio / inline-size;\n  width: 100%;\n  min-width: 0;\n  color: var(--ob-ink);\n  font: inherit;\n  line-height: 1.45;\n  overflow-wrap: anywhere;\n}\n.obv .os-studio * { box-sizing: border-box; min-width: 0 }\n.obv .os-studio fieldset {\n  display: grid;\n  grid-template-columns: minmax(0,1fr);\n  gap: 14px;\n  margin: 0;\n  border: 0;\n  padding: 0;\n}\n.obv .os-studio strong { font-weight: 600 }\n.obv .os-studio svg { flex: none }\n.obv .os-studio button:not(.ob-btn) {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 5px;\n  padding: 0;\n  border: 0;\n  border-radius: 7px;\n  background: none;\n  color: var(--ob-muted);\n  cursor: pointer;\n  font: inherit;\n}\n.obv .os-studio button:not(.ob-btn):enabled:hover { color: var(--ob-ink); background: var(--ob-soft) }\n.obv .os-studio button:not(.ob-btn):disabled { opacity: .35; cursor: default }\n.obv .os-studio button:focus-visible, .obv .os-studio .os-scroll:focus-visible {\n  outline: 2px solid var(--ob-brand); outline-offset: 1px;\n}\n.obv .os-studio .os-line, .obv .os-studio .os-actions {\n  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px;\n}\n.obv .os-studio .os-actions { margin-inline-start: auto; gap: 3px; justify-content: flex-end }\n.obv .os-studio .os-line > strong { flex: 1 1 70px }\n.obv .os-studio .os-hint { color: var(--ob-muted); font-size: 12px; line-height: 1.55 }\n.obv .os-studio .os-count {\n  display: inline-block;\n  padding: 1px 6px;\n  border-radius: 6px;\n  background: var(--ob-soft);\n  color: var(--ob-muted);\n  font-size: 12px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n  vertical-align: 1px;\n}\n.obv .os-studio .os-action { width: 29px; height: 29px; flex: none }\n.obv .os-studio .os-tabs { display: flex; gap: 18px }\n.obv .os-studio .os-toolbar { border-bottom: 1px solid var(--ob-line); padding-bottom: 9px }\n.obv .os-studio .os-tabs button { position: relative; min-height: 34px; gap: 6px; font-weight: 500 }\n.obv .os-studio .os-tabs button[aria-pressed=true] { color: var(--ob-ink); font-weight: 600 }\n.obv .os-studio .os-tabs [aria-pressed=true]::after {\n  content: ''; position: absolute; inset: auto 0 -10px; height: 2px; background: var(--ob-brand);\n}\n.obv .os-studio .os-tabs [aria-pressed=true] .os-count, .obv .os-studio .os-glyph, .obv .os-studio .os-success {\n  background: var(--ob-tint); color: var(--ob-brand);\n}\n.obv .os-studio .os-builtins, .obv .os-studio .os-templates {\n  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; align-items: start;\n}\n.obv .os-studio .os-built, .obv .os-studio .os-layout, .obv .os-studio .os-list, .obv .os-studio .os-rows {\n  background: var(--ob-card); border: 1px solid var(--ob-line); border-radius: 12px;\n}\n.obv .os-studio .os-built {\n  display: flex; flex-direction: column; gap: 6px; padding: 8px; align-self: stretch;\n}\n.obv .os-studio .os-built:hover, .obv .os-studio .os-built:focus-within { border-color: var(--ob-border) }\n.obv .os-studio .os-built .os-line { gap: 2px 4px; min-height: 29px; padding-inline-start: 3px; font-size: 13px }\n.obv .os-studio .os-built .os-line > strong { flex-basis: auto }\n.obv .os-studio button.os-customize { min-height: 29px; font-size: 12px; color: var(--ob-accent); gap: 3px }\n.obv .os-studio .os-built .os-add { margin-top: auto }\n.obv .os-studio .os-edit { padding-inline: 6px; color: var(--ob-accent) }\n.obv .os-studio .os-diagram {\n  width: 100%; height: 65px; padding: 8px 4px; color: var(--ob-brand); background: var(--ob-tint); border-radius: 7px;\n}\n.obv .os-studio .os-paper { fill: var(--ob-card); stroke-width: 1.4 }\n.obv .os-studio .os-add { min-height: 29px; padding: 4px 9px; font-size: 13px }\n.obv .os-studio .os-empty {\n  display: flex; flex-direction: column; align-items: center; gap: 10px;\n  padding: 22px 14px; border: 1px dashed var(--ob-border); border-radius: 12px;\n  text-align: center; font-size: 13px; color: var(--ob-muted);\n}\n.obv .os-studio .os-item { padding: 12px; gap: 10px }\n.obv .os-studio .os-item + .os-item { border-top: 1px solid var(--ob-line) }\n.obv .os-studio .os-glyph { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px }\n.obv .os-studio .os-desc { flex: 1 1 165px }\n.obv .os-studio .os-desc .os-hint { margin-top: 3px }\n.obv .os-studio .os-confirm, .obv .os-studio .os-error, .obv .os-studio .os-success {\n  display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 13px; border-radius: 8px;\n}\n.obv .os-studio .os-confirm { flex: 1 0 100%; flex-wrap: wrap; background: var(--ob-soft) }\n.obv .os-studio .os-delete, .obv .os-studio .os-error { color: var(--ob-bad); background: var(--ob-card) }\n.obv .os-studio .os-delete { border-color: currentColor }\n.obv .os-studio .os-error { flex-basis: 100%; border: 1px solid var(--ob-line) }\n\n/* Designer */\n.obv .os-studio .os-workbench {\n  display: grid; gap: 16px 20px; align-items: start;\n  grid-template-areas: 'setup inspector' 'order inspector';\n  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);\n  grid-template-rows: auto 1fr;\n}\n.obv .os-studio .os-setup, .obv .os-studio .os-inspector, .obv .os-studio .os-order,\n.obv .os-studio .os-label, .obv .os-studio .os-sample, .obv .os-studio .os-footer {\n  display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;\n}\n.obv .os-studio .os-setup { grid-area: setup }\n.obv .os-studio .os-label { font-weight: 600; gap: 7px }\n.obv .os-studio input.ob-field { width: 100%; font-weight: 400 }\n.obv .os-studio .os-choices {\n  display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--ob-soft);\n}\n.obv .os-studio .os-choices button { flex: 1 1 auto; padding: 6px 7px; font-size: 13px; line-height: 1.3 }\n.obv .os-studio .os-choices button[aria-pressed=true], .obv .os-studio .os-choices button[aria-pressed=true]:enabled:hover {\n  color: var(--ob-ink); background: var(--ob-card); box-shadow: 0 1px 3px var(--ob-line); font-weight: 600;\n}\n.obv .os-studio .os-choices button[aria-pressed=true] svg { color: var(--ob-brand) }\n.obv .os-studio .os-order { grid-area: order }\n.obv .os-studio .os-order strong + .os-hint { margin-top: 3px }\n.obv .os-studio .os-rows { padding: 3px 6px }\n.obv .os-studio .os-field-row {\n  position: relative; display: flex; align-items: center; gap: 2px; min-height: 36px; font-size: 13px;\n}\n.obv .os-studio .os-field-row + .os-field-row { border-top: 1px solid var(--ob-line) }\n.obv .os-studio .os-off { color: var(--ob-muted) }\n.obv .os-studio .os-field-row label { display: flex; align-items: center; flex: 1; gap: 8px; padding: 7px 0; cursor: pointer }\n.obv .os-studio .os-field-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--ob-brand) }\n.obv .os-studio .os-field-row label:has(input:disabled) { cursor: default }\n.obv .os-studio .os-field-row:focus-within { background: var(--ob-subtle) }\n.obv .os-studio .os-field-row .os-hint { margin-inline-end: 4px }\n.obv .os-studio .os-grip { display: grid; place-items: center; width: 23px; height: 34px; color: var(--ob-muted) }\n.obv .os-studio .os-grip[draggable=true] { cursor: grab; user-select: none }\n.obv .os-studio .os-grip[draggable=true]:hover { color: var(--ob-brand) }\n.obv .os-studio .os-moving { background: var(--ob-tint) }\n.obv .os-studio .os-field-row[data-edge]::after {\n  content: ''; position: absolute; inset: -1px 0 auto; height: 2px; border-radius: 2px;\n  background: var(--ob-brand); pointer-events: none; z-index: 1;\n}\n.obv .os-studio .os-field-row[data-edge=after]::after { top: auto; bottom: -1px }\n.obv .os-studio .os-sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden }\n.obv .os-studio .os-inspector { grid-area: inspector; font-size: 13px }\n.obv .os-studio .os-inspector .os-choices button { padding-inline: 11px }\n.obv .os-studio .os-inspector input.os-limit { width: 78px; text-align: center }\n.obv .os-studio button.os-switch { color: var(--ob-ink); justify-content: space-between; min-height: 31px }\n.obv .os-studio .os-switch span {\n  display: flex; width: 33px; padding: 3px; background: var(--ob-muted); border-radius: 20px;\n}\n.obv .os-studio .os-switch span::before { content: ''; width: 14px; height: 14px; background: var(--ob-card); border-radius: 50% }\n.obv .os-studio .os-switch[aria-checked=true] span { background: var(--ob-brand); justify-content: flex-end }\n.obv .os-studio .os-footer {\n  position: sticky; bottom: 0; z-index: 2; margin-top: 16px; padding: 10px 0 3px;\n  border-top: 1px solid var(--ob-line); background: var(--ob-card);\n}\n\n/* The preview renders only local sample values. */\n.obv .os-studio .os-sample { padding: 13px; background: var(--ob-soft); border-radius: 12px; margin-bottom: 3px }\n.obv .os-studio .os-record {\n  --os-gap: 10px;\n  padding: 14px;\n  border: 1px solid var(--ob-line);\n  border-radius: 10px;\n  background: var(--ob-card);\n  font-size: 13px;\n}\n.obv .os-studio .os-compact { --os-gap: 5px; padding: 9px; font-size: 12px }\n.obv .os-studio .os-accent { border-inline-start: 3px solid var(--ob-brand) }\n.obv .os-studio .os-heading { display: block; border-bottom: 1px solid var(--ob-line); padding-bottom: var(--os-gap); margin-bottom: var(--os-gap) }\n.obv .os-studio .os-flow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--os-gap) 9px }\n.obv .os-studio .os-timeline .os-flow { position: relative; padding-inline-start: 14px; border-inline-start: 1px solid var(--ob-border); margin-inline-start: 3px }\n.obv .os-studio .os-timeline .os-flow::before {\n  content: ''; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--ob-brand);\n  top: 5px; inset-inline-start: -4.5px; box-shadow: 0 0 0 3px var(--ob-card);\n}\n.obv .os-studio .os-value { font-size: 12px; color: var(--ob-muted) }\n.obv .os-studio .os-v-image, .obv .os-studio .os-v-title, .obv .os-studio .os-v-text { flex-basis: 100% }\n.obv .os-studio .os-v-title { color: var(--ob-ink); font-size: 1.09em; font-weight: 600 }\n.obv .os-studio .os-v-text { font-size: inherit; line-height: 1.6 }\n.obv .os-studio .os-v-url { display: inline-flex; gap: 3px; align-items: center; color: var(--ob-brand) }\n.obv .os-studio .os-proof { display: block; width: 100%; height: 74px; background: var(--ob-tint); color: var(--ob-brand); border-radius: 6px }\n.obv .os-studio .os-compact .os-proof { height: 50px }\n.obv .os-studio .os-scroll { overflow-x: auto; scrollbar-width: thin }\n.obv .os-studio .os-scroll table { border-collapse: collapse; width: 100%; text-align: start }\n.obv .os-studio .os-scroll th, .obv .os-studio .os-scroll td { text-align: start; vertical-align: top; padding: var(--os-gap); min-width: 85px }\n.obv .os-studio .os-scroll th { background: var(--ob-soft); font-weight: 500; font-size: 12px }\n.obv .os-studio .os-scroll .os-proof, .obv .os-studio .os-scroll .os-v-text { display: block; width: 140px }\n\n/* Templates */\n.obv .os-studio .os-save-template, .obv .os-studio .os-layout {\n  display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; padding: 12px;\n}\n.obv .os-studio .os-save-template { background: var(--ob-soft); border-radius: 12px; gap: 10px }\n.obv .os-studio .os-save-template input { flex: 1 1 145px; background: var(--ob-card) }\n.obv .os-studio .os-map { display: grid; gap: 5px; background: var(--ob-soft); border-radius: 8px; padding: 7px }\n.obv .os-studio .os-double { grid-template-columns: repeat(2,minmax(0,1fr)) }\n.obv .os-studio .os-map > span {\n  display: flex; align-items: center; gap: 6px; padding: 8px;\n  font-size: 12px; background: var(--ob-card); border-radius: 5px; border: 1px solid var(--ob-line);\n}\n.obv .os-studio .os-map svg { color: var(--ob-brand) }\n.obv .os-studio .os-map span span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }\n.obv .os-studio .os-map > .os-hint { grid-column: 1 / -1 }\n.obv .os-studio button.os-expand { color: var(--ob-brand); min-height: 24px }\n.obv .os-studio .os-apply { margin-top: 3px; color: var(--ob-accent); background: var(--ob-tint); border-color: transparent }\n.obv .os-studio .os-apply:not(:disabled):hover { color: var(--ob-accent); border-color: var(--ob-brand) }\n\n/* Template review */\n.obv .os-studio .os-review { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) }\n.obv .os-studio .os-source { border: 1px solid var(--ob-line); border-radius: 10px; padding: 9px 12px }\n.obv .os-studio .os-source summary::marker { color: var(--ob-brand) }\n.obv .os-studio .os-source summary .os-hint { margin-inline-start: 6px }\n.obv .os-studio .os-source[open] .os-map { margin-top: 10px }\n.obv .os-studio .os-options, .obv .os-studio .os-compare {\n  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px;\n}\n.obv .os-studio .os-option {\n  display: flex; flex-direction: column; align-items: stretch; justify-content: start; text-align: start;\n  padding: 12px; gap: 4px; border-radius: 11px; background: var(--ob-card);\n}\n.obv .os-studio .os-option > span:first-child { display: flex; gap: 7px; align-items: center; font-weight: 600 }\n.obv .os-studio .os-option > span:first-child svg + svg { margin-inline-start: auto }\n.obv .os-studio .os-option[aria-pressed=true], .obv .os-studio .os-option[aria-pressed=true]:enabled:hover {\n  border-color: var(--ob-brand); color: var(--ob-accent); background: var(--ob-tint);\n}\n.obv .os-studio .os-option .os-hint { font-weight: 400 }\n.obv .os-studio .os-option:disabled { opacity: 1; color: var(--ob-muted); border-style: dashed; background: var(--ob-subtle) }\n.obv .os-studio .os-option:disabled .os-hint { color: var(--ob-ink) }\n.obv .os-studio .os-protect { display: flex; align-items: flex-start; gap: 7px }\n.obv .os-studio .os-protect svg { margin-top: 1px; color: var(--ob-accent) }\n.obv .os-studio .os-compare section:only-child { grid-column: 1 / -1 }\n.obv .os-studio .os-compare .os-line { margin-bottom: 7px; font-size: 13px }\n.obv .os-studio .os-review .os-map > span > span:not(.os-sr) { white-space: normal; flex: 1 }\n.obv .os-studio .os-map [data-change=added] { background: var(--ob-tint); color: var(--ob-accent); border-color: var(--ob-brand) }\n.obv .os-studio .os-map [data-change=removed] { color: var(--ob-muted); border-style: dashed; background: transparent }\n.obv .os-studio .os-map [data-change=removed] > span:first-of-type { text-decoration: line-through }\n.obv .os-studio .os-map [data-change=removed] svg { color: var(--ob-muted) }\n.obv .os-studio .os-review .os-footer { margin-top: 0 }\n.obv .os-studio .os-delta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; font-variant-numeric: tabular-nums }\n.obv .os-studio .os-delta > span:last-child { color: var(--ob-accent); font-weight: 600 }\n\n@container os-studio (min-width: 540px) {\n  .obv .os-studio .os-builtins { grid-template-columns: repeat(4,minmax(0,1fr)) }\n}\n@container os-studio (max-width: 595px) {\n  .obv .os-studio .os-workbench { grid-template-areas: 'setup' 'order' 'inspector'; grid-template-columns: minmax(0,1fr); grid-template-rows: auto }\n  .obv .os-studio .os-templates, .obv .os-studio .os-compare { grid-template-columns: minmax(0,1fr) }\n  .obv .os-studio .os-review { gap: 11px }\n  .obv .os-studio .os-option { padding: 10px }\n  .obv .os-studio .os-field-row .os-action { width: 34px; height: 36px }\n  .obv .os-studio .os-field-row label { padding-block: 10px }\n  .obv .os-studio .os-field-row input { width: 17px; height: 17px; flex: none }\n  .obv .os-studio .os-designer .os-footer .os-actions { gap: 6px }\n}\n@container os-studio (max-width: 405px) {\n  .obv .os-studio .os-tabs { flex-basis: 100%; justify-content: space-between; gap: 8px }\n  .obv .os-studio .os-tabs button { font-size: 13px }\n  .obv .os-studio .os-tabs [aria-pressed=true]::after { bottom: 0 }\n  .obv .os-studio .os-toolbar .ob-btn, .obv .os-studio .os-save-template .ob-btn { width: 100% }\n  .obv .os-studio .os-choices button { padding-inline: 4px; gap: 3px; font-size: 12px }\n  .obv .os-studio .os-field-row { min-height: 42px }\n  .obv .os-studio .os-grip { width: 19px }\n  .obv .os-studio .os-item .os-actions { flex-basis: 100%; border-top: 1px solid var(--ob-line); padding-top: 7px }\n  .obv .os-studio .os-item .os-edit { margin-inline-end: auto }\n  .obv .os-studio .os-desc { flex-basis: 135px }\n  .obv .os-studio .os-layout, .obv .os-studio .os-save-template, .obv .os-studio .os-sample { padding: 10px }\n  .obv .os-studio .os-options { grid-template-columns: minmax(0,1fr); gap: 7px }\n  .obv .os-studio .os-source summary .os-hint { display: block; margin: 4px 0 0 }\n  .obv .os-studio .os-review .os-actions, .obv .os-studio .os-review .os-delta { flex-basis: 100%; justify-content: space-between }\n  .obv .os-studio .os-review .ob-primary { flex: 1 }\n  .obv .os-studio .os-map > span { padding: 6px; gap: 4px }\n  .obv .os-studio .os-designer .os-footer .os-actions { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) }\n  .obv .os-studio .os-designer .os-actions button:nth-last-child(2):not(:first-child) { grid-column: 1 / -1; grid-row: 2 }\n}\n@container os-studio (max-width: 300px) {\n  .obv .os-studio .os-setup .os-choices svg { display: none }\n  .obv .os-studio .os-inspector .os-choices button { padding-inline: 6px }\n  .obv .os-studio .os-builtins { gap: 6px }\n  .obv .os-studio .os-built { padding: 6px }\n  .obv .os-studio .os-review .os-map [data-change] > svg:first-child { display: none }\n  .obv .os-studio .os-rows { padding-inline: 3px }\n  .obv .os-studio .os-field-row .os-hint { margin-inline-end: 1px; font-size: 11px }\n  .obv .os-studio .os-field-row label { gap: 5px }\n  .obv .os-studio .os-field-row .os-action { width: 30px }\n}\n@media (max-height: 510px) {\n  .obv .os-studio .os-footer { position: static }\n}\n";
+var studio_default = ".obv .os-studio {\n  container: os-studio / inline-size;\n  width: 100%;\n  min-width: 0;\n  color: var(--ob-ink);\n  font: inherit;\n  line-height: 1.45;\n  overflow-wrap: anywhere;\n}\n.obv .os-studio * { box-sizing: border-box; min-width: 0 }\n.obv .os-studio fieldset {\n  display: grid;\n  grid-template-columns: minmax(0,1fr);\n  gap: 14px;\n  margin: 0;\n  border: 0;\n  padding: 0;\n}\n.obv .os-studio strong { font-weight: 600 }\n.obv .os-studio svg { flex: none }\n/* Keep the embedded board's pins, labels and control points intact. */\n.obv .os-studio .os-plain {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 5px;\n  padding: 0;\n  border: 0;\n  border-radius: 7px;\n  background: none;\n  color: var(--ob-muted);\n  cursor: pointer;\n  font: inherit;\n}\n.obv .os-studio .os-plain:enabled:hover { color: var(--ob-ink); background: var(--ob-soft) }\n.obv .os-studio .os-plain:disabled { opacity: .35; cursor: default }\n.obv .os-studio button:focus-visible, .obv .os-studio .os-scroll:focus-visible {\n  outline: 2px solid var(--ob-brand); outline-offset: 1px;\n}\n.obv .os-studio .os-line, .obv .os-studio .os-actions {\n  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px;\n}\n.obv .os-studio .os-actions { margin-inline-start: auto; gap: 3px; justify-content: flex-end }\n.obv .os-studio .os-line > strong { flex: 1 1 70px }\n.obv .os-studio .os-hint { color: var(--ob-muted); font-size: 12px; line-height: 1.55 }\n.obv .os-studio .os-count {\n  display: inline-block;\n  padding: 1px 6px;\n  border-radius: 6px;\n  background: var(--ob-soft);\n  color: var(--ob-muted);\n  font-size: 12px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n  vertical-align: 1px;\n}\n.obv .os-studio .os-action { width: 29px; height: 29px; flex: none }\n.obv .os-studio .os-tabs { display: flex; gap: 18px }\n.obv .os-studio .os-toolbar { border-bottom: 1px solid var(--ob-line); padding-bottom: 9px }\n.obv .os-studio .os-tabs button { position: relative; min-height: 34px; gap: 6px; font-weight: 500 }\n.obv .os-studio .os-tabs button[aria-pressed=true] { color: var(--ob-ink); font-weight: 600 }\n.obv .os-studio .os-tabs [aria-pressed=true]::after {\n  content: ''; position: absolute; inset: auto 0 -10px; height: 2px; background: var(--ob-brand);\n}\n.obv .os-studio .os-tabs [aria-pressed=true] .os-count, .obv .os-studio .os-glyph, .obv .os-studio .os-success {\n  background: var(--ob-tint); color: var(--ob-brand);\n}\n.obv .os-studio .os-builtins, .obv .os-studio .os-templates {\n  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; align-items: start;\n}\n.obv .os-studio .os-built, .obv .os-studio .os-layout, .obv .os-studio .os-list, .obv .os-studio .os-rows {\n  background: var(--ob-card); border: 1px solid var(--ob-line); border-radius: 12px;\n}\n.obv .os-studio .os-built {\n  display: flex; flex-direction: column; gap: 6px; padding: 8px; align-self: stretch;\n}\n.obv .os-studio .os-built:hover, .obv .os-studio .os-built:focus-within { border-color: var(--ob-border) }\n.obv .os-studio .os-built .os-line { gap: 2px 4px; min-height: 29px; padding-inline-start: 3px; font-size: 13px }\n.obv .os-studio .os-built .os-line > strong { flex-basis: auto }\n.obv .os-studio button.os-customize { min-height: 29px; font-size: 12px; color: var(--ob-accent); gap: 3px }\n.obv .os-studio .os-built .os-add { margin-top: auto }\n.obv .os-studio .os-edit { padding-inline: 6px; color: var(--ob-accent) }\n.obv .os-studio .os-diagram {\n  width: 100%; height: 65px; padding: 8px 4px; color: var(--ob-brand); background: var(--ob-tint); border-radius: 7px;\n}\n.obv .os-studio .os-paper { fill: var(--ob-card); stroke-width: 1.4 }\n.obv .os-studio .os-add { min-height: 29px; padding: 4px 9px; font-size: 13px }\n.obv .os-studio .os-empty {\n  display: flex; flex-direction: column; align-items: center; gap: 10px;\n  padding: 22px 14px; border: 1px dashed var(--ob-border); border-radius: 12px;\n  text-align: center; font-size: 13px; color: var(--ob-muted);\n}\n.obv .os-studio .os-item { padding: 12px; gap: 10px }\n.obv .os-studio .os-item + .os-item { border-top: 1px solid var(--ob-line) }\n.obv .os-studio .os-glyph { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px }\n.obv .os-studio .os-desc { flex: 1 1 165px }\n.obv .os-studio .os-desc .os-hint { margin-top: 3px }\n.obv .os-studio .os-confirm, .obv .os-studio .os-error, .obv .os-studio .os-success {\n  display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 13px; border-radius: 8px;\n}\n.obv .os-studio .os-confirm { flex: 1 0 100%; flex-wrap: wrap; background: var(--ob-soft) }\n.obv .os-studio .os-delete, .obv .os-studio .os-error { color: var(--ob-bad); background: var(--ob-card) }\n.obv .os-studio .os-delete { border-color: currentColor }\n.obv .os-studio .os-error { flex-basis: 100%; border: 1px solid var(--ob-line) }\n\n/* Designer */\n.obv .os-studio .os-workbench {\n  display: grid; gap: 16px 20px; align-items: start;\n  grid-template-areas: 'setup inspector' 'order inspector';\n  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);\n  grid-template-rows: auto 1fr;\n}\n.obv .os-studio .os-setup, .obv .os-studio .os-inspector, .obv .os-studio .os-order,\n.obv .os-studio .os-label, .obv .os-studio .os-sample, .obv .os-studio .os-footer {\n  display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;\n}\n.obv .os-studio .os-setup { grid-area: setup }\n.obv .os-studio .os-label { font-weight: 600; gap: 7px }\n.obv .os-studio input.ob-field { width: 100%; font-weight: 400 }\n.obv .os-studio .os-choices {\n  display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--ob-soft);\n}\n.obv .os-studio .os-choices button { flex: 1 1 auto; padding: 6px 7px; font-size: 13px; line-height: 1.3 }\n.obv .os-studio .os-choices button[aria-pressed=true], .obv .os-studio .os-choices button[aria-pressed=true]:enabled:hover {\n  color: var(--ob-ink); background: var(--ob-card); box-shadow: 0 1px 3px var(--ob-line); font-weight: 600;\n}\n.obv .os-studio .os-choices button[aria-pressed=true] svg { color: var(--ob-brand) }\n.obv .os-studio .os-order { grid-area: order }\n.obv .os-studio .os-order strong + .os-hint { margin-top: 3px }\n.obv .os-studio .os-rows { padding: 3px 6px }\n.obv .os-studio .os-field-row {\n  position: relative; display: flex; align-items: center; gap: 2px; min-height: 36px; font-size: 13px;\n}\n.obv .os-studio .os-field-row + .os-field-row { border-top: 1px solid var(--ob-line) }\n.obv .os-studio .os-off { color: var(--ob-muted) }\n.obv .os-studio .os-field-row label { display: flex; align-items: center; flex: 1; gap: 8px; padding: 7px 0; cursor: pointer }\n.obv .os-studio .os-field-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--ob-brand) }\n.obv .os-studio .os-field-row label:has(input:disabled) { cursor: default }\n.obv .os-studio .os-field-row:focus-within { background: var(--ob-subtle) }\n.obv .os-studio .os-field-row .os-hint { margin-inline-end: 4px }\n.obv .os-studio .os-grip { display: grid; place-items: center; width: 23px; height: 34px; color: var(--ob-muted) }\n.obv .os-studio .os-grip[draggable=true] { cursor: grab; user-select: none }\n.obv .os-studio .os-grip[draggable=true]:hover { color: var(--ob-brand) }\n.obv .os-studio .os-moving { background: var(--ob-tint) }\n.obv .os-studio .os-field-row[data-edge]::after {\n  content: ''; position: absolute; inset: -1px 0 auto; height: 2px; border-radius: 2px;\n  background: var(--ob-brand); pointer-events: none; z-index: 1;\n}\n.obv .os-studio .os-field-row[data-edge=after]::after { top: auto; bottom: -1px }\n.obv .os-studio .os-sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden }\n.obv .os-studio .os-inspector { grid-area: inspector; font-size: 13px }\n.obv .os-studio .os-inspector .os-choices button { padding-inline: 11px }\n.obv .os-studio .os-inspector input.os-limit { width: 78px; text-align: center }\n.obv .os-studio button.os-switch { color: var(--ob-ink); justify-content: space-between; min-height: 31px }\n.obv .os-studio .os-switch span {\n  display: flex; width: 33px; padding: 3px; background: var(--ob-muted); border-radius: 20px;\n}\n.obv .os-studio .os-switch span::before { content: ''; width: 14px; height: 14px; background: var(--ob-card); border-radius: 50% }\n.obv .os-studio .os-switch[aria-checked=true] span { background: var(--ob-brand); justify-content: flex-end }\n.obv .os-studio .os-footer {\n  position: sticky; bottom: 0; z-index: 2; margin-top: 16px; padding: 10px 0 3px;\n  border-top: 1px solid var(--ob-line); background: var(--ob-card);\n}\n\n/* The preview renders only local sample values. */\n.obv .os-studio .os-sample { padding: 13px; background: var(--ob-soft); border-radius: 12px; margin-bottom: 3px }\n.obv .os-studio .os-record {\n  --os-gap: 10px;\n  padding: 14px;\n  border: 1px solid var(--ob-line);\n  border-radius: 10px;\n  background: var(--ob-card);\n  font-size: 13px;\n}\n.obv .os-studio .os-compact { --os-gap: 5px; padding: 9px; font-size: 12px }\n.obv .os-studio .os-accent { border-inline-start: 3px solid var(--ob-brand) }\n.obv .os-studio .os-heading { display: block; border-bottom: 1px solid var(--ob-line); padding-bottom: var(--os-gap); margin-bottom: var(--os-gap) }\n.obv .os-studio .os-flow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--os-gap) 9px }\n.obv .os-studio .os-timeline .os-flow { position: relative; padding-inline-start: 14px; border-inline-start: 1px solid var(--ob-border); margin-inline-start: 3px }\n.obv .os-studio .os-timeline .os-flow::before {\n  content: ''; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--ob-brand);\n  top: 5px; inset-inline-start: -4.5px; box-shadow: 0 0 0 3px var(--ob-card);\n}\n.obv .os-studio .os-value { font-size: 12px; color: var(--ob-muted) }\n.obv .os-studio .os-v-image, .obv .os-studio .os-v-title, .obv .os-studio .os-v-text { flex-basis: 100% }\n.obv .os-studio .os-v-title { color: var(--ob-ink); font-size: 1.09em; font-weight: 600 }\n.obv .os-studio .os-v-text { font-size: inherit; line-height: 1.6 }\n.obv .os-studio .os-v-url { display: inline-flex; gap: 3px; align-items: center; color: var(--ob-brand) }\n.obv .os-studio .os-proof { display: block; width: 100%; height: 74px; background: var(--ob-tint); color: var(--ob-brand); border-radius: 6px }\n.obv .os-studio .os-compact .os-proof { height: 50px }\n.obv .os-studio .os-scroll { overflow-x: auto; scrollbar-width: thin }\n.obv .os-studio .os-scroll table { border-collapse: collapse; width: 100%; text-align: start }\n.obv .os-studio .os-scroll th, .obv .os-studio .os-scroll td { text-align: start; vertical-align: top; padding: var(--os-gap); min-width: 85px }\n.obv .os-studio .os-scroll th { background: var(--ob-soft); font-weight: 500; font-size: 12px }\n.obv .os-studio .os-scroll .os-proof, .obv .os-studio .os-scroll .os-v-text { display: block; width: 140px }\n\n/* Templates */\n.obv .os-studio .os-preset-head input { width: auto; flex: 1 1 140px }\n.obv .os-studio .os-save-template, .obv .os-studio .os-layout {\n  display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; padding: 12px;\n}\n.obv .os-studio .os-save-template { background: var(--ob-soft); border-radius: 12px; gap: 10px }\n.obv .os-studio .os-save-template input { flex: 1 1 145px; background: var(--ob-card) }\n.obv .os-studio .os-map { display: grid; gap: 5px; background: var(--ob-soft); border-radius: 8px; padding: 7px }\n.obv .os-studio .os-double { grid-template-columns: repeat(2,minmax(0,1fr)) }\n.obv .os-studio .os-map > span {\n  display: flex; align-items: center; gap: 6px; padding: 8px;\n  font-size: 12px; background: var(--ob-card); border-radius: 5px; border: 1px solid var(--ob-line);\n}\n.obv .os-studio .os-map svg { color: var(--ob-brand) }\n.obv .os-studio .os-map span span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }\n.obv .os-studio .os-map > .os-hint { grid-column: 1 / -1 }\n.obv .os-studio button.os-expand { color: var(--ob-brand); min-height: 24px }\n.obv .os-studio .os-apply { margin-top: 3px; color: var(--ob-accent); background: var(--ob-tint); border-color: transparent }\n.obv .os-studio .os-apply:not(:disabled):hover { color: var(--ob-accent); border-color: var(--ob-brand) }\n\n/* Template review */\n.obv .os-studio .os-review { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) }\n.obv .os-studio .os-source { border: 1px solid var(--ob-line); border-radius: 10px; padding: 9px 12px }\n.obv .os-studio .os-source summary::marker { color: var(--ob-brand) }\n.obv .os-studio .os-source summary .os-hint { margin-inline-start: 6px }\n.obv .os-studio .os-source[open] .os-map { margin-top: 10px }\n.obv .os-studio .os-options, .obv .os-studio .os-compare {\n  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px;\n}\n.obv .os-studio .os-option {\n  display: flex; flex-direction: column; align-items: stretch; justify-content: start; text-align: start;\n  padding: 12px; gap: 4px; border-radius: 11px; background: var(--ob-card);\n}\n.obv .os-studio .os-option > span:first-child { display: flex; gap: 7px; align-items: center; font-weight: 600 }\n.obv .os-studio .os-option > span:first-child svg + svg { margin-inline-start: auto }\n.obv .os-studio .os-option[aria-pressed=true], .obv .os-studio .os-option[aria-pressed=true]:enabled:hover {\n  border-color: var(--ob-brand); color: var(--ob-accent); background: var(--ob-tint);\n}\n.obv .os-studio .os-option .os-hint { font-weight: 400 }\n.obv .os-studio .os-option:disabled { opacity: 1; color: var(--ob-muted); border-style: dashed; background: var(--ob-subtle) }\n.obv .os-studio .os-option:disabled .os-hint { color: var(--ob-ink) }\n.obv .os-studio .os-protect { display: flex; align-items: flex-start; gap: 7px }\n.obv .os-studio .os-protect svg { margin-top: 1px; color: var(--ob-accent) }\n.obv .os-studio .os-compare section:only-child { grid-column: 1 / -1 }\n.obv .os-studio .os-compare .os-line { margin-bottom: 7px; font-size: 13px }\n.obv .os-studio .os-review .os-map > span > span:not(.os-sr) { white-space: normal; flex: 1 }\n.obv .os-studio .os-map [data-change=added] { background: var(--ob-tint); color: var(--ob-accent); border-color: var(--ob-brand) }\n.obv .os-studio .os-map [data-change=removed] { color: var(--ob-muted); border-style: dashed; background: transparent }\n.obv .os-studio .os-map [data-change=removed] > span:first-of-type { text-decoration: line-through }\n.obv .os-studio .os-map [data-change=removed] svg { color: var(--ob-muted) }\n.obv .os-studio .os-review .os-footer { margin-top: 0 }\n.obv .os-studio .os-delta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; font-variant-numeric: tabular-nums }\n.obv .os-studio .os-delta > span:last-child { color: var(--ob-accent); font-weight: 600 }\n\n@container os-studio (min-width: 540px) {\n  .obv .os-studio .os-builtins { grid-template-columns: repeat(auto-fit,minmax(158px,1fr)) }\n}\n@container os-studio (max-width: 595px) {\n  .obv .os-studio .os-workbench { grid-template-areas: 'setup' 'order' 'inspector'; grid-template-columns: minmax(0,1fr); grid-template-rows: auto }\n  .obv .os-studio .os-templates, .obv .os-studio .os-compare { grid-template-columns: minmax(0,1fr) }\n  .obv .os-studio .os-review { gap: 11px }\n  .obv .os-studio .os-option { padding: 10px }\n  .obv .os-studio .os-field-row .os-action { width: 34px; height: 36px }\n  .obv .os-studio .os-field-row label { padding-block: 10px }\n  .obv .os-studio .os-field-row input { width: 17px; height: 17px; flex: none }\n  .obv .os-studio .os-designer .os-footer .os-actions { gap: 6px }\n}\n@container os-studio (max-width: 405px) {\n  .obv .os-studio .os-preset-head { display: grid; grid-template-columns: auto minmax(0,1fr) }\n  .obv .os-studio .os-preset-head input { grid-column: 1 / -1; grid-row: 1; width: 100% }\n  .obv .os-studio .os-tabs { flex-basis: 100%; justify-content: space-between; gap: 8px }\n  .obv .os-studio .os-tabs button { font-size: 13px }\n  .obv .os-studio .os-tabs [aria-pressed=true]::after { bottom: 0 }\n  .obv .os-studio .os-toolbar .ob-btn, .obv .os-studio .os-save-template .ob-btn { width: 100% }\n  .obv .os-studio .os-choices button { padding-inline: 4px; gap: 3px; font-size: 12px }\n  .obv .os-studio .os-field-row { min-height: 42px }\n  .obv .os-studio .os-grip { width: 19px }\n  .obv .os-studio .os-item .os-actions { flex-basis: 100%; border-top: 1px solid var(--ob-line); padding-top: 7px }\n  .obv .os-studio .os-item .os-edit { margin-inline-end: auto }\n  .obv .os-studio .os-desc { flex-basis: 135px }\n  .obv .os-studio .os-layout, .obv .os-studio .os-save-template, .obv .os-studio .os-sample { padding: 10px }\n  .obv .os-studio .os-options { grid-template-columns: minmax(0,1fr); gap: 7px }\n  .obv .os-studio .os-source summary .os-hint { display: block; margin: 4px 0 0 }\n  .obv .os-studio .os-review .os-actions, .obv .os-studio .os-review .os-delta { flex-basis: 100%; justify-content: space-between }\n  .obv .os-studio .os-review .ob-primary { flex: 1 }\n  .obv .os-studio .os-map > span { padding: 6px; gap: 4px }\n  .obv .os-studio .os-designer .os-footer .os-actions { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) }\n  .obv .os-studio .os-designer .os-actions button:nth-last-child(2):not(:first-child) { grid-column: 1 / -1; grid-row: 2 }\n}\n@container os-studio (max-width: 300px) {\n  .obv .os-studio .os-setup .os-choices svg { display: none }\n  .obv .os-studio .os-inspector .os-choices button { padding-inline: 6px }\n  .obv .os-studio .os-builtins { gap: 6px }\n  .obv .os-studio .os-built { padding: 6px }\n  .obv .os-studio .os-review .os-map [data-change] > svg:first-child { display: none }\n  .obv .os-studio .os-rows { padding-inline: 3px }\n  .obv .os-studio .os-field-row .os-hint { margin-inline-end: 1px; font-size: 11px }\n  .obv .os-studio .os-field-row label { gap: 5px }\n  .obv .os-studio .os-field-row .os-action { width: 30px }\n}\n@media (max-height: 510px) {\n  .obv .os-studio .os-footer { position: static }\n}\n";
 
-// server/template-plan.js
-var widgetLimit = 32;
-function unsupported(value, component = false) {
-  const keys = component ? ["schema", "schemaVersion"] : ["schema", "schemaVersion", "version"];
-  return keys.some((key) => value && Object.hasOwn(value, key) && value[key] !== 1);
+// ui/preset-model.js
+var names2 = { cards: "资料卡", notes: "便签", table: "对照表", path: "路径图", timeline: "时间线预设" };
+function copyTitle(title, t) {
+  const suffix = ` · ${t("副本")}`;
+  return title.slice(0, 48 - suffix.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + suffix;
 }
-function templateProblem(template) {
-  if (typeof template?.id !== "string" || !template.id) return "模板不存在，请重新选择";
-  const { layout } = template;
-  const versionError = "无法识别模板版本，请升级观测站";
-  if (unsupported(template) || unsupported(layout)) return versionError;
-  const invalid = "模板布局无效，请重新保存模板";
-  if (![1, 2].includes(layout?.columns) || !Array.isArray(layout.widgets)) return invalid;
-  if (layout.widgets.length > widgetLimit) return "模板超过 32 个组件上限";
-  for (const w of layout.widgets) {
-    if (unsupported(w) || unsupported(w?.component, true)) return versionError;
-    if (typeof w?.type !== "string" || !w.type || typeof w.title !== "string" || !w.title.trim()) return invalid;
-  }
+function previewPreset(current, template, choice) {
+  const plans = { append: planTemplate(current, template, "append"), replace: planTemplate(current, template, "replace") };
+  const mode = plans[choice]?.slots ? choice : null;
+  const plan = plans[mode];
+  const kept = new Set(plan?.slots.filter((slot) => !slot.added).map((slot) => slot.widget));
+  const after = plan && {
+    columns: plan.columns,
+    boards: plan.boards,
+    sideIndependent: plan.sideIndependent,
+    widgets: plan.slots.map((slot) => slot.widget)
+  };
+  return { plans, mode, plan, kept, after };
 }
-function planTemplate(current, template, mode) {
-  if (mode !== "append" && mode !== "replace") return { error: "请选择追加或替换" };
-  const error = templateProblem(template);
-  if (error) return { error };
-  const incoming = template.layout.widgets, before = current.widgets;
-  const append = mode === "append";
-  const columns = append || before.some((w) => w.locked) ? current.columns : template.layout.columns;
-  const keep = before.filter((w) => append || w.locked || w.type === "notes" && w.content);
-  const count = keep.length + incoming.length;
-  if (count > widgetLimit) return { error: "应用后会超过 32 个组件上限", count };
-  if (!incoming.length && count === before.length && columns === current.columns) {
-    return { error: append ? "空白模板没有可追加的组件" : "替换后面板没有变化" };
+var sameLayout = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+function beginPreset(source = {}) {
+  const layout2 = structuredClone(source.layout ?? { columns: 2, widgets: [] });
+  for (const w of layout2.widgets) w.id ??= crypto.randomUUID().replaceAll("-", "");
+  return { id: "preset", layout: layout2, history: [], redo: [], records: [], revision: 1 };
+}
+function updatePreset(p, input, library, t = (x) => x) {
+  const { action: action3, layout: layout2 } = input;
+  const next = { ...p, revision: p.revision + 1 };
+  if (action3 === "undo" || action3 === "redo") {
+    const from = action3 === "undo" ? "history" : "redo", to = from === "history" ? "redo" : "history";
+    if (!p[from].length) return p;
+    return { ...next, layout: p[from][0], [from]: p[from].slice(1), [to]: [p.layout, ...p[to]].slice(0, 30) };
   }
-  const slots = Array(count).fill(null);
-  for (const [index, w] of before.entries()) {
-    if (!append && !w.locked) continue;
-    if (index >= count) return { error: "模板组件太少，无法填满锁定组件前的位置。" };
-    slots[index] = w;
+  if (action3 !== "layout") throw new Error(t("预设仅保存布局"));
+  const widgets = layout2.widgets.map((w) => {
+    if (w.id) return w;
+    const copy = p.layout.widgets.find((x) => x.id === w.copyOf);
+    const component = copy?.component ?? library.components.find((c) => c.id === w.type);
+    if (!component && !Object.hasOwn(names2, w.type)) throw new Error(t("组件已移出个人库，请重新选择"));
+    const { copyOf, ...source } = w;
+    if (copy?.side && source.side) source.side = { ...copy.side, ...source.side };
+    return {
+      ...copy,
+      ...source,
+      ...copy ? { copyOf: copy.copyOf ?? copy.id } : {},
+      id: crypto.randomUUID().replaceAll("-", ""),
+      locked: false,
+      type: w.type,
+      title: w.title || copy?.title || component?.title || t(names2[w.type]),
+      ...component ? { component } : {}
+    };
+  });
+  const saved = preserveSidebar(p, { ...layout2, widgets });
+  if (sameLayout(saved, p.layout)) return p;
+  return { ...next, layout: saved, history: [p.layout, ...p.history].slice(0, 30), redo: [] };
+}
+
+// ui/preset-designer.jsx
+var sample = { id: "placeholder", title: "Aa", text: "··················", channel: "—", date: "2026-01-01", author: "—" };
+function Placeholder({ t, widget: w, project, independent, patch, scale }) {
+  const type = w.component?.kind || w.type;
+  if (w.component?.design) return /* @__PURE__ */ React.createElement(DesignedCard, { design: w.component.design, record: sample, t, fields: [], sample: true, readOnly: true });
+  if (["path", "timeline"].includes(type)) {
+    const target = independent && w.side?.path ? { ...w, path: w.side.path } : w;
+    return /* @__PURE__ */ React.createElement(
+      PathDiagram,
+      {
+        designing: true,
+        t,
+        widget: target,
+        project,
+        records: [],
+        side: independent,
+        scale,
+        open: () => {
+        },
+        toggle: () => {
+        },
+        onChange: (path) => patch(independent ? { side: { ...w.side, path } } : { path })
+      }
+    );
   }
-  if (!append) {
-    let end = count;
-    for (let i = before.length - 1; i >= 0; i--) {
-      const w = before[i];
-      if (w.locked || w.type !== "notes" || !w.content) continue;
-      end = Math.min(i, end - 1);
-      while (slots[end]) end--;
-      slots[end] = w;
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack ow-placeholder" }, type === "notes" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Icon, { name: "note", size: 24 }), /* @__PURE__ */ React.createElement("strong", null, t("便签")), /* @__PURE__ */ React.createElement("select", { className: "ob-field", "aria-label": t("颜色"), disabled: w.locked, value: w.noteStyle?.color || "gold", onChange: (e) => patch({ noteStyle: { ...w.noteStyle, color: e.target.value } }) }, ["gold", "mint", "rose", "neutral", "accent"].map((x, i) => /* @__PURE__ */ React.createElement("option", { value: x, key: x }, t(["金色", "薄荷", "玫瑰", "中性", "强调色"][i])))), /* @__PURE__ */ React.createElement("label", null, t("背景不透明度"), " ", /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "range",
+      min: "0",
+      max: "100",
+      disabled: w.locked,
+      value: w.noteStyle?.opacity ?? 90,
+      onChange: (e) => patch({ noteStyle: { ...w.noteStyle, opacity: Number(e.target.value) } })
     }
-  }
-  let next = 0;
-  return { columns, slots: slots.map((w) => w ? { widget: w, added: false } : { widget: incoming[next++], added: true }) };
+  ), " ", w.noteStyle?.opacity ?? 90, "%")) : /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", disabled: w.locked, checked: w.showRead !== false, onChange: () => patch({ showRead: w.showRead === false }) }), " ", t("显示一键已读")), [0, 1, 2].map((i) => /* @__PURE__ */ React.createElement("div", { className: "ow-sample ow-sample-" + type, key: i }, /* @__PURE__ */ React.createElement("i", null), /* @__PURE__ */ React.createElement("i", null), /* @__PURE__ */ React.createElement("i", null))));
+}
+function PresetDesigner({ source, t, library, back, save, busy, message }) {
+  const [initial] = React.useState(() => ({ project: beginPreset(source), title: source.title ? copyTitle(source.title, t) : "" }));
+  const [p, setProject] = React.useState(initial.project), [title, setTitle] = React.useState(initial.title);
+  const changed = React.useMemo(() => !sameLayout(p.layout, initial.project.layout), [p.layout, initial]);
+  const [views, setViews] = React.useState({}), [side, setSide] = React.useState(false);
+  const act = async (input) => {
+    const next = updatePreset(p, input, library, t);
+    setProject(next);
+    return next;
+  };
+  const change = (diff) => act({ action: "layout", layout: { ...p.layout, ...diff } });
+  const separate = side && p.layout.sideIndependent;
+  const key = cameraKey(separate), view = views[key] || {};
+  const onView = (value) => setViews((old) => ({ ...old, [key]: value }));
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack ow-preset", "data-modified": changed || title.trim() !== initial.title }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex os-preset-head" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: back }, /* @__PURE__ */ React.createElement(Icon, { name: "back" }), t("返回模板")), /* @__PURE__ */ React.createElement("input", { autoFocus: true, className: "ob-field ob-grow", "aria-label": t("模板名称"), maxLength: 48, value: title, placeholder: t("模板名称"), onChange: (e) => setTitle(e.target.value) }), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", disabled: busy || !title.trim(), type: "button", onClick: () => save({ action: "template.design", sourceId: source.id, title: title.trim(), layout: p.layout }) }, t(busy ? "保存中…" : "保存模板"))), message, /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("这里只保存排版和样式，不会带入工程资料或便签正文。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: !!p.layout.sideIndependent, onChange: (e) => {
+    setSide(e.target.checked);
+    change(sideLayout(p, e.target.checked));
+  } }), " ", t("在预设里为侧栏另存一套排版")), p.layout.sideIndependent && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "ob-meta ob-grow" }, t(separate ? "正在查看侧栏排版" : "正在查看主区排版")), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", onClick: () => setSide(!side) }, t(separate ? "切到主区排版" : "切到侧栏排版")))), /* @__PURE__ */ React.createElement(FreeBoard, { ...{ t, project: p, library, act, side, view, onView, independent: separate }, designing: true, open: () => {
+  }, renderWidget: (widget) => /* @__PURE__ */ React.createElement(
+    Placeholder,
+    {
+      ...{ widget, project: p, t, independent: separate, scale: view.zoom || 1 },
+      patch: (diff) => change({ widgets: p.layout.widgets.map((w) => w.id === widget.id ? { ...w, ...diff } : w) })
+    }
+  ) }));
 }
 
 // ui/studio.jsx
@@ -1982,20 +9720,21 @@ var studioEnglish = {
 };
 var kinds3 = {
   cards: { name: "资料卡", icon: "card", limit: builtInLimits.cards, fields: ["image", "title", "text", "channel", "author", "date", "url"] },
-  timeline: { name: "时间线", icon: "clock", limit: builtInLimits.timeline, fields: ["date", "title", "channel", "author", "url"] },
-  notes: { name: "笔记", icon: "note" },
+  path: { name: "路径图", icon: "link" },
+  timeline: { name: "时间线预设", icon: "clock", limit: builtInLimits.timeline, fields: ["date", "title", "channel", "author", "url"] },
+  notes: { name: "便签", icon: "note" },
   table: { name: "对照表", icon: "table", limit: builtInLimits.table, fields: ["title", "channel", "author", "date", "text", "url"] }
 };
-var fields = { image: "图片", title: "标题", text: "摘要", channel: "渠道", author: "作者", date: "日期", url: "原件链接" };
+var fields2 = { image: "图片", title: "标题", text: "摘要", channel: "渠道", author: "作者", date: "日期", url: "原件链接" };
 var newest = (items) => [...items].sort((a, b) => b.updated - a.updated);
-function IconAction({ name: name2, label, target, ...props }) {
-  return /* @__PURE__ */ React.createElement("button", { type: "button", className: "os-action", "aria-label": `${label} ${target}`, title: label, ...props }, /* @__PURE__ */ React.createElement(Icon, { name: name2, size: 15 }));
+function IconAction({ name: name2, label: label2, target, ...props }) {
+  return /* @__PURE__ */ React.createElement("button", { type: "button", className: "os-plain os-action", "aria-label": `${label2} ${target}`, title: label2, ...props }, /* @__PURE__ */ React.createElement(Icon, { name: name2, size: 15 }));
 }
 function Diagram({ kind }) {
-  return /* @__PURE__ */ React.createElement("svg", { className: "os-diagram", "aria-hidden": "true", viewBox: "0 0 110 48", fill: "none", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round" }, kind === "cards" && [5, 59].map((x) => /* @__PURE__ */ React.createElement("g", { key: x, transform: `translate(${x} 4)` }, /* @__PURE__ */ React.createElement("rect", { className: "os-paper", width: "46", height: "40", rx: "5" }), /* @__PURE__ */ React.createElement("path", { d: "M5 21 16 10l8 7 6-5 11 9Z", fill: "currentColor", opacity: ".35", stroke: "none" }), /* @__PURE__ */ React.createElement("circle", { cx: "26", cy: "9", r: "2", fill: "currentColor", stroke: "none" }), /* @__PURE__ */ React.createElement("path", { d: "M6 27h33M6 33h19" }))), kind === "timeline" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M18 3v42", opacity: ".35" }), [10, 24, 38].map((y, i) => /* @__PURE__ */ React.createElement("g", { key: y }, /* @__PURE__ */ React.createElement("circle", { cx: "18", cy: y, r: "3", fill: "var(--ob-card)" }), /* @__PURE__ */ React.createElement("path", { d: `M31 ${y}h${i === 1 ? 40 : 59}` })))), kind === "notes" && /* @__PURE__ */ React.createElement("g", { transform: "rotate(-5 55 24)" }, /* @__PURE__ */ React.createElement("rect", { className: "os-paper", x: "26", y: "5", width: "58", height: "38", rx: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M35 15h35M35 23h26M35 31h14" }), /* @__PURE__ */ React.createElement("path", { d: "M67 35l3-8L90 7l5 5-20 20Z", fill: "var(--ob-card)", strokeLinejoin: "round" })), kind === "table" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", { className: "os-paper", x: "15", y: "5", width: "80", height: "38", rx: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M16 6h78v12H16z", stroke: "none", fill: "currentColor", opacity: ".2" }), /* @__PURE__ */ React.createElement("path", { d: "M16 18h78M16 30h78M48 6v36M71 6v36", opacity: ".6" })));
+  return /* @__PURE__ */ React.createElement("svg", { className: "os-diagram", "aria-hidden": "true", viewBox: "0 0 110 48", fill: "none", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round" }, kind === "cards" && [5, 59].map((x) => /* @__PURE__ */ React.createElement("g", { key: x, transform: `translate(${x} 4)` }, /* @__PURE__ */ React.createElement("rect", { className: "os-paper", width: "46", height: "40", rx: "5" }), /* @__PURE__ */ React.createElement("path", { d: "M5 21 16 10l8 7 6-5 11 9Z", fill: "currentColor", opacity: ".35", stroke: "none" }), /* @__PURE__ */ React.createElement("circle", { cx: "26", cy: "9", r: "2", fill: "currentColor", stroke: "none" }), /* @__PURE__ */ React.createElement("path", { d: "M6 27h33M6 33h19" }))), kind === "timeline" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M18 3v42", opacity: ".35" }), [10, 24, 38].map((y, i) => /* @__PURE__ */ React.createElement("g", { key: y }, /* @__PURE__ */ React.createElement("circle", { cx: "18", cy: y, r: "3", fill: "var(--ob-card)" }), /* @__PURE__ */ React.createElement("path", { d: `M31 ${y}h${i === 1 ? 40 : 59}` })))), kind === "path" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M10 32Q32 2 53 20T100 10M53 20L83 39" }), [[10, 32], [53, 20], [100, 10], [83, 39]].map(([x, y]) => /* @__PURE__ */ React.createElement("circle", { key: x, cx: x, cy: y, r: "3", fill: "var(--ob-card)" }))), kind === "notes" && /* @__PURE__ */ React.createElement("g", { transform: "rotate(-5 55 24)" }, /* @__PURE__ */ React.createElement("rect", { className: "os-paper", x: "26", y: "5", width: "58", height: "38", rx: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M35 15h35M35 23h26M35 31h14" }), /* @__PURE__ */ React.createElement("path", { d: "M67 35l3-8L90 7l5 5-20 20Z", fill: "var(--ob-card)", strokeLinejoin: "round" })), kind === "table" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", { className: "os-paper", x: "15", y: "5", width: "80", height: "38", rx: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M16 6h78v12H16z", stroke: "none", fill: "currentColor", opacity: ".2" }), /* @__PURE__ */ React.createElement("path", { d: "M16 18h78M16 30h78M48 6v36M71 6v36", opacity: ".6" })));
 }
 function Sample({ draft, t }) {
-  const sample = {
+  const sample2 = {
     image: /* @__PURE__ */ React.createElement("svg", { className: "os-proof", "aria-hidden": "true", viewBox: "0 0 240 92", fill: "none", stroke: "currentColor" }, /* @__PURE__ */ React.createElement("path", { d: "M0 10h240M0 28h240M0 46h240M0 64h240M0 82h240M12 0v92M30 0v92M48 0v92M66 0v92M84 0v92M102 0v92M120 0v92M138 0v92M156 0v92M174 0v92M192 0v92M210 0v92M228 0v92", opacity: ".13" }), /* @__PURE__ */ React.createElement("g", { strokeWidth: "1.5", strokeLinejoin: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M43 13h66v66H43zM131 13h66v66h-66z", fill: "var(--ob-card)" }), /* @__PURE__ */ React.createElement("path", { d: "M65 13l44 22-22 44-44-22zM131 13h22v22h-22zM153 35h44v44h-44z", fill: "currentColor", fillOpacity: ".24" }), /* @__PURE__ */ React.createElement("path", { d: "M131 35l22 44M153 13l44 22M116 44h8m-8 4h8" }))),
     title: t("正方形里的勾股定理"),
     text: t("用四个全等的直角三角形拼出正方形，比较剩余部分的面积。"),
@@ -2004,8 +9743,8 @@ function Sample({ draft, t }) {
     date: "2026-04-12",
     url: /* @__PURE__ */ React.createElement(React.Fragment, null, t("查看原件"), " ", /* @__PURE__ */ React.createElement(Icon, { name: "external", size: 12 }))
   };
-  const cell = (key) => /* @__PURE__ */ React.createElement("span", { className: "os-value os-v-" + key, key }, sample[key]);
-  return /* @__PURE__ */ React.createElement("div", { className: "os-sample" }, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, t("实时预览")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t(draft.fields.includes("image") ? "示例图已展开，实际图片按需加载" : "示例资料"))), /* @__PURE__ */ React.createElement("div", { className: `os-record os-${draft.kind} os-${draft.density}${draft.accent ? " os-accent" : ""}` }, draft.title.trim() && /* @__PURE__ */ React.createElement("strong", { className: "os-heading" }, draft.title), draft.kind === "table" ? /* @__PURE__ */ React.createElement("div", { className: "os-scroll", role: "region", tabIndex: 0, "aria-label": t("对照表") }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, draft.fields.map((key) => /* @__PURE__ */ React.createElement("th", { key }, t(fields[key]))))), /* @__PURE__ */ React.createElement("tbody", null, /* @__PURE__ */ React.createElement("tr", null, draft.fields.map((key) => /* @__PURE__ */ React.createElement("td", { key }, cell(key))))))) : /* @__PURE__ */ React.createElement("div", { className: "os-flow" }, draft.fields.map(cell))));
+  const cell = (key) => /* @__PURE__ */ React.createElement("span", { className: "os-value os-v-" + key, key }, sample2[key]);
+  return /* @__PURE__ */ React.createElement("div", { className: "os-sample" }, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, t("实时预览")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t(draft.fields.includes("image") ? "示例图已展开，实际图片按需加载" : "示例资料"))), /* @__PURE__ */ React.createElement("div", { className: `os-record os-${draft.kind} os-${draft.density}${draft.accent ? " os-accent" : ""}` }, draft.title.trim() && /* @__PURE__ */ React.createElement("strong", { className: "os-heading" }, draft.title), draft.kind === "table" ? /* @__PURE__ */ React.createElement("div", { className: "os-scroll", role: "region", tabIndex: 0, "aria-label": t("对照表") }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, draft.fields.map((key) => /* @__PURE__ */ React.createElement("th", { key }, t(fields2[key]))))), /* @__PURE__ */ React.createElement("tbody", null, /* @__PURE__ */ React.createElement("tr", null, draft.fields.map((key) => /* @__PURE__ */ React.createElement("td", { key }, cell(key))))))) : /* @__PURE__ */ React.createElement("div", { className: "os-flow" }, draft.fields.map(cell))));
 }
 function FieldOrder({ order, change, t }) {
   const [drag, setDrag] = React.useState(null);
@@ -2016,16 +9755,16 @@ function FieldOrder({ order, change, t }) {
     const next = [...order];
     next.splice(to, 0, ...next.splice(from, 1));
     change(next);
-    announce(`${t(fields[order[from]])} · ${to + 1} / ${next.length}`);
+    announce(`${t(fields2[order[from]])} · ${to + 1} / ${next.length}`);
   }
   function clear() {
     setDrag(null);
     setEdge(null);
   }
-  return /* @__PURE__ */ React.createElement("div", { className: "os-order" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, t("显示字段"), " ", /* @__PURE__ */ React.createElement("span", { className: "os-count" }, order.length, " / ", Object.keys(fields).length)), /* @__PURE__ */ React.createElement("div", { className: "os-hint" }, t("勾选要显示的字段，拖动或点箭头排序。"))), /* @__PURE__ */ React.createElement("div", { className: "os-rows", onDragLeave: (e) => {
+  return /* @__PURE__ */ React.createElement("div", { className: "os-order" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, t("显示字段"), " ", /* @__PURE__ */ React.createElement("span", { className: "os-count" }, order.length, " / ", Object.keys(fields2).length)), /* @__PURE__ */ React.createElement("div", { className: "os-hint" }, t("勾选要显示的字段，拖动或点箭头排序。"))), /* @__PURE__ */ React.createElement("div", { className: "os-rows", onDragLeave: (e) => {
     if (!e.currentTarget.contains(e.relatedTarget)) setEdge(null);
-  } }, [...order, ...Object.keys(fields).filter((key) => !order.includes(key))].map((key, i) => {
-    const checked = i < order.length, required = key === "title" || key === "url", label = t(fields[key]);
+  } }, [...order, ...Object.keys(fields2).filter((key) => !order.includes(key))].map((key, i) => {
+    const checked = i < order.length, required = key === "title" || key === "url", label2 = t(fields2[key]);
     return /* @__PURE__ */ React.createElement(
       "div",
       {
@@ -2055,7 +9794,7 @@ function FieldOrder({ order, change, t }) {
           title: checked ? t("拖动排序") : void 0,
           onDragStart: (e) => {
             e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", label);
+            e.dataTransfer.setData("text/plain", label2);
             setDrag(key);
           },
           onDragEnd: clear
@@ -2070,21 +9809,21 @@ function FieldOrder({ order, change, t }) {
           disabled: required,
           onChange: () => change(checked ? order.filter((k) => k !== key) : [...order, key])
         }
-      ), label),
+      ), label2),
       required && /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("必选")),
-      checked && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(IconAction, { name: "up", label: t("上移"), target: label, disabled: !i, onClick: () => move(i, i - 1) }), /* @__PURE__ */ React.createElement(IconAction, { name: "down", label: t("下移"), target: label, disabled: i === order.length - 1, onClick: () => move(i, i + 1) }))
+      checked && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(IconAction, { name: "up", label: t("上移"), target: label2, disabled: !i, onClick: () => move(i, i - 1) }), /* @__PURE__ */ React.createElement(IconAction, { name: "down", label: t("下移"), target: label2, disabled: i === order.length - 1, onClick: () => move(i, i + 1) }))
     );
   })), /* @__PURE__ */ React.createElement("span", { className: "os-sr", role: "status" }, announcement));
 }
-function Choices({ label, options, value, change }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "os-choices", role: "group", "aria-label": label }, options.map(([id, name2, icon]) => /* @__PURE__ */ React.createElement("button", { type: "button", key: id, "aria-pressed": value === id, onClick: () => change(id) }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), name2)));
+function Choices2({ label: label2, options, value, change }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "os-choices", role: "group", "aria-label": label2 }, options.map(([id4, name2, icon]) => /* @__PURE__ */ React.createElement("button", { type: "button", className: "os-plain", key: id4, "aria-pressed": value === id4, onClick: () => change(id4) }, icon && /* @__PURE__ */ React.createElement(Icon, { name: icon, size: 15 }), name2)));
 }
-function Designer({ start, t, back, submit, busy, message }) {
+function Designer({ start, t, back, submit, busy, message, customFields }) {
   const [draft, setDraft] = React.useState(start);
   const put = (key, value) => setDraft((prev) => ({ ...prev, [key]: value }));
   const limit = Number(draft.limit), valid = Number.isInteger(limit) && limit >= 1 && limit <= 50;
   const ready = valid && !!draft.title.trim();
-  const modified = JSON.stringify({ ...draft, limit }) !== JSON.stringify(start);
+  const modified = componentChanged(start, draft);
   return /* @__PURE__ */ React.createElement("form", { className: "os-designer", "data-modified": modified, onSubmit: (e) => {
     e.preventDefault();
     if (ready) submit({ ...draft, title: draft.title.trim(), limit });
@@ -2099,15 +9838,15 @@ function Designer({ start, t, back, submit, busy, message }) {
       value: draft.title,
       onChange: (e) => put("title", e.target.value)
     }
-  )), /* @__PURE__ */ React.createElement("div", { className: "os-label" }, t("显示方式"), /* @__PURE__ */ React.createElement(
-    Choices,
+  )), !draft.design && /* @__PURE__ */ React.createElement("div", { className: "os-label" }, t("显示方式"), /* @__PURE__ */ React.createElement(
+    Choices2,
     {
       label: t("显示方式"),
       value: draft.kind,
       change: (v) => put("kind", v),
-      options: Object.entries(kinds3).filter(([, k]) => k.fields).map(([id, k]) => [id, t(k.name), k.icon])
+      options: Object.entries(kinds3).filter(([, k]) => k.fields).map(([id4, k]) => [id4, t(k.name), k.icon])
     }
-  ))), /* @__PURE__ */ React.createElement(FieldOrder, { order: draft.fields, change: (v) => put("fields", v), t }), /* @__PURE__ */ React.createElement("div", { className: "os-inspector" }, /* @__PURE__ */ React.createElement(Sample, { draft, t }), /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("span", null, t("间距")), /* @__PURE__ */ React.createElement(Choices, { label: t("间距"), options: [["comfortable", t("舒适")], ["compact", t("紧凑")]], value: draft.density, change: (v) => put("density", v) })), /* @__PURE__ */ React.createElement("label", { className: "os-line" }, t("每页条数"), /* @__PURE__ */ React.createElement(
+  ))), !draft.design && /* @__PURE__ */ React.createElement(FieldOrder, { order: draft.fields, change: (v) => put("fields", v), t }), /* @__PURE__ */ React.createElement("div", { className: "os-inspector" }, !draft.design && /* @__PURE__ */ React.createElement(Sample, { draft, t }), /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("span", null, t("间距")), /* @__PURE__ */ React.createElement(Choices2, { label: t("间距"), options: [["comfortable", t("舒适")], ["compact", t("紧凑")]], value: draft.density, change: (v) => put("density", v) })), /* @__PURE__ */ React.createElement("label", { className: "os-line" }, t("每页条数"), /* @__PURE__ */ React.createElement(
     "input",
     {
       className: "ob-field os-limit",
@@ -2120,41 +9859,44 @@ function Designer({ start, t, back, submit, busy, message }) {
       value: draft.limit,
       onChange: (e) => put("limit", e.target.value)
     }
-  )), !valid && /* @__PURE__ */ React.createElement("span", { className: "os-error", role: "alert" }, t("请输入 1 到 50 的整数。")), /* @__PURE__ */ React.createElement("button", { type: "button", role: "switch", "aria-checked": draft.accent, className: "os-line os-switch", onClick: () => put("accent", !draft.accent) }, t("显示强调线"), /* @__PURE__ */ React.createElement("span", null)))), /* @__PURE__ */ React.createElement("div", { className: "os-footer" }, message, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, draft.id && /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("已插入的组件保留原版本。")), /* @__PURE__ */ React.createElement("div", { className: "os-actions" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", type: "button", onClick: back }, t("取消")), draft.id && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: !ready, onClick: () => submit({ ...draft, id: void 0, version: void 0, title: draft.title.trim(), limit }) }, t("另存为新组件")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", type: "submit", disabled: !ready }, /* @__PURE__ */ React.createElement(Icon, { name: "check" }), busy ? t("保存中…") : draft.id ? t("保存更改") : t("保存组件"))))));
+  )), !valid && /* @__PURE__ */ React.createElement("span", { className: "os-error", role: "alert" }, t("请输入 1 到 50 的整数。")), /* @__PURE__ */ React.createElement("button", { type: "button", role: "switch", "aria-checked": draft.accent, className: "os-plain os-line os-switch", onClick: () => put("accent", !draft.accent) }, t("显示强调线"), /* @__PURE__ */ React.createElement("span", null)))), /* @__PURE__ */ React.createElement(ComponentDesigner, { t, fields: customFields, value: draft.design, onChange: (value) => put("design", value) }), /* @__PURE__ */ React.createElement("div", { className: "os-footer" }, message, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, draft.id && /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("已插入的组件保留原版本。")), /* @__PURE__ */ React.createElement("div", { className: "os-actions" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", type: "button", onClick: back }, t("取消")), draft.id && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", type: "button", disabled: !ready, onClick: (e) => {
+    if (e.currentTarget.form.reportValidity()) submit({ ...draft, id: void 0, version: void 0, title: draft.title.trim(), limit });
+  } }, t("另存为新组件")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", type: "submit", disabled: !ready }, /* @__PURE__ */ React.createElement(Icon, { name: "check" }), busy ? t("保存中…") : draft.id ? t("保存更改") : t("保存组件"))))));
 }
-function layoutLabel({ columns, widgets }, t) {
+var freeLayout = (layout2) => !!layout2.boards || layout2.widgets.some((w) => w.x != null || w.y != null || w.side);
+function layoutLabel(layout2, t) {
+  const { columns, widgets } = layout2;
   const count = widgets.length === 1 ? t("1 个组件") : `${widgets.length} ${t("个组件")}`;
+  if (freeLayout(layout2)) return `${layout2.boards?.length || 1} ${t("张画板")} · ${count}`;
   return `${t(columns === 2 ? "双栏" : "单栏")} · ${count}`;
 }
-function LayoutMap({ layout, limit, changes, t }) {
-  const { columns, widgets } = layout;
+function LayoutMap({ layout: layout2, limit, changes, t }) {
+  const { columns, widgets } = layout2;
   const marks = { added: ["plus", "新增"], removed: ["close", "移出"], locked: ["lock", "已锁定"], written: ["edit", "手写笔记"] };
-  return /* @__PURE__ */ React.createElement("div", { className: `os-map${columns === 2 ? " os-double" : ""}` }, !widgets.length && /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("空白布局")), widgets.slice(0, limit).map((w, i) => {
+  return /* @__PURE__ */ React.createElement("div", { "aria-label": t("组件清单"), className: `os-map${columns === 2 ? " os-double" : ""}` }, !widgets.length && /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("空白布局")), widgets.slice(0, limit).map((w, i) => {
     const kind = kinds3[w.type] || kinds3[w.component?.kind];
-    const name2 = kind && w.title === kind.name ? t(kind.name) : w.title;
-    const change = changes && (changes[i] || (w.locked ? "locked" : w.type === "notes" && w.content ? "written" : null));
-    const mark = marks[change], label = mark && t(mark[1]);
-    return /* @__PURE__ */ React.createElement("span", { key: i, "data-change": change, title: label ? `${name2} · ${label}` : name2 }, /* @__PURE__ */ React.createElement(Icon, { name: kind?.icon || "stack", size: 14 }), /* @__PURE__ */ React.createElement("span", null, name2), mark && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "os-sr" }, label), /* @__PURE__ */ React.createElement(Icon, { name: mark[0], size: 13 })));
+    const title = kind && w.title === kind.name ? t(kind.name) : w.title;
+    const board = layout2.boards?.find((b) => b.id === (w.board || "main"));
+    const name2 = board && layout2.boards.length > 1 ? `${board.title} · ${title}` : title;
+    const change = changes && (changes[i] || (w.locked ? "locked" : hasWriting(w) ? "written" : null));
+    const mark = marks[change], label2 = mark && t(mark[1]);
+    return /* @__PURE__ */ React.createElement("span", { key: i, "data-change": change, title: label2 ? `${name2} · ${label2}` : name2 }, /* @__PURE__ */ React.createElement(Icon, { name: kind?.icon || "stack", size: 14 }), /* @__PURE__ */ React.createElement("span", null, name2), mark && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "os-sr" }, label2), /* @__PURE__ */ React.createElement(Icon, { name: mark[0], size: 13 })));
   }));
 }
-function TemplateReview({ project, template, apply: apply2, back, busy, message, t }) {
+function TemplateReview({ project, template, apply: apply2, back, busy, message, t, pendingTitle }) {
   const current = project.layout;
-  const plans = { append: planTemplate(current, template, "append"), replace: planTemplate(current, template, "replace") };
   const [choice, choose] = React.useState("append");
-  const mode = plans[choice].error ? Object.keys(plans).find((id) => !plans[id].error) : choice;
-  const plan = plans[mode];
-  const kept = new Set(plan?.slots.filter((s) => !s.added).map((s) => s.widget));
-  const after = plan && { columns: plan.columns, widgets: plan.slots.map((s) => s.widget) };
+  const { plans, mode, plan, kept, after } = previewPreset(current, template, choice);
   const options = [
-    ["append", "追加到末尾", "plus", "保留当前组件和列数，在面板末尾添加。"],
+    freeLayout(template.layout) || freeLayout(current) ? ["append", "按原坐标追加", "plus", "保留当前组件。预设与现有组件可能重叠，可在图层中定位。"] : ["append", "追加到末尾", "plus", "保留当前组件和列数，在面板末尾添加。"],
     ["replace", "替换未锁定区域", "grid", current.widgets.some((w) => w.locked) ? "保留当前列数和锁定位置，填入模板组件。" : "采用模板列数，保留写过内容的笔记。"]
   ];
-  return /* @__PURE__ */ React.createElement("div", { className: "os-review" }, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", autoFocus: true, onClick: back }, /* @__PURE__ */ React.createElement(Icon, { name: "back" }), t("返回模板")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("应用到"), " ", /* @__PURE__ */ React.createElement("strong", null, project.title))), /* @__PURE__ */ React.createElement("details", { className: "os-source", open: template.layout.widgets.length <= 2 * template.layout.columns }, /* @__PURE__ */ React.createElement("summary", null, /* @__PURE__ */ React.createElement("strong", null, template.title), " ", /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("模板布局"), " · ", layoutLabel(template.layout, t))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: template.layout, t })), /* @__PURE__ */ React.createElement("div", { className: "os-options", role: "group", "aria-label": t("应用方式") }, options.map(([id, label, icon, hint]) => {
-    const { error, count } = plans[id];
-    return /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn os-option", key: id, disabled: !!error, "aria-pressed": mode === id, onClick: () => choose(id) }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement(Icon, { name: icon }), t(label), mode === id && /* @__PURE__ */ React.createElement(Icon, { name: "check" })), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t(error || hint), count && ` (${count} / ${widgetLimit})`, error && id === "replace" && !plans.append.error && /* @__PURE__ */ React.createElement(React.Fragment, null, " ", t("可以改用追加。"))));
-  })), /* @__PURE__ */ React.createElement("div", { className: "os-hint os-protect" }, /* @__PURE__ */ React.createElement(Icon, { name: "undo" }), t("保留本工程资料和手写笔记，锁定组件留在原位。模板不带入资料或 Agent 授权。可在排版历史中撤销。")), /* @__PURE__ */ React.createElement("div", { className: "os-compare" }, /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, t("当前面板")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, layoutLabel(current, t))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: current, changes: current.widgets.map((w) => plan && !kept.has(w) ? "removed" : null), t })), after && /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, t("应用后")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, layoutLabel(after, t))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: after, changes: plan.slots.map((s) => s.added ? "added" : null), t }))), /* @__PURE__ */ React.createElement("div", { className: "os-footer" }, message, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, plan && /* @__PURE__ */ React.createElement("span", { className: "os-delta", role: "status" }, /* @__PURE__ */ React.createElement("span", null, t("保留"), " ", kept.size), /* @__PURE__ */ React.createElement("span", null, t("移出"), " ", current.widgets.length - kept.size), /* @__PURE__ */ React.createElement("span", null, t("新增"), " ", after.widgets.length - kept.size)), /* @__PURE__ */ React.createElement("div", { className: "os-actions" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: back }, t("取消")), plan && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy, onClick: () => apply2(template.id, mode) }, /* @__PURE__ */ React.createElement(Icon, { name: "check" }), t(busy ? "应用中…" : mode === "append" ? "确认追加" : "确认替换"))))));
+  return /* @__PURE__ */ React.createElement("div", { className: "os-review", "data-modified": pendingTitle }, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", autoFocus: true, onClick: back }, /* @__PURE__ */ React.createElement(Icon, { name: "back" }), t("返回模板")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("应用到"), " ", /* @__PURE__ */ React.createElement("strong", null, project.title))), /* @__PURE__ */ React.createElement("details", { className: "os-source", open: template.layout.widgets.length <= 2 * template.layout.columns }, /* @__PURE__ */ React.createElement("summary", null, /* @__PURE__ */ React.createElement("strong", null, template.title), " ", /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("模板布局"), " · ", layoutLabel(template.layout, t))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: template.layout, t })), /* @__PURE__ */ React.createElement("div", { className: "os-options", role: "group", "aria-label": t("应用方式") }, options.map(([id4, label2, icon, hint]) => {
+    const { error, count } = plans[id4];
+    return /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn os-option", key: id4, disabled: !!error, "aria-pressed": mode === id4, onClick: () => choose(id4) }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement(Icon, { name: icon }), t(label2), mode === id4 && /* @__PURE__ */ React.createElement(Icon, { name: "check" })), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t(error || hint), count && ` (${count} / ${widgetLimit})`, error && id4 === "replace" && !plans.append.error && /* @__PURE__ */ React.createElement(React.Fragment, null, " ", t("可以改用追加。"))));
+  })), !mode && !plans.replace.error && /* @__PURE__ */ React.createElement("p", { className: "os-hint", role: "status" }, t("无法追加。选择「替换未锁定区域」后，可以先查看哪些组件会被移出。")), after && !!after.sideIndependent !== !!current.sideIndependent && /* @__PURE__ */ React.createElement("p", { className: "os-hint", role: "status" }, t(after.sideIndependent ? "应用后，这个工程的侧栏会单独排版。" : "应用后，这个工程的侧栏会沿用主区排版。")), /* @__PURE__ */ React.createElement("div", { className: "os-hint os-protect" }, /* @__PURE__ */ React.createElement(Icon, { name: "undo" }), t("保留本工程资料和手写笔记，锁定组件留在原位。模板不带入资料或 Agent 授权。可在排版历史中撤销。")), /* @__PURE__ */ React.createElement("div", { className: "os-compare" }, /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, t("当前面板")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, layoutLabel(current, t))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: current, changes: current.widgets.map((w) => plan && !kept.has(w) ? "removed" : null), t })), after && /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, t("应用后")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, layoutLabel(after, t))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: after, changes: plan.slots.map((s) => s.added ? "added" : null), t }))), /* @__PURE__ */ React.createElement("div", { className: "os-footer" }, message, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, plan && /* @__PURE__ */ React.createElement("span", { className: "os-delta", role: "status" }, /* @__PURE__ */ React.createElement("span", null, t("保留"), " ", kept.size), /* @__PURE__ */ React.createElement("span", null, t("移出"), " ", current.widgets.length - kept.size), /* @__PURE__ */ React.createElement("span", null, t("新增"), " ", after.widgets.length - kept.size)), /* @__PURE__ */ React.createElement("div", { className: "os-actions" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet", onClick: back }, t("取消")), plan && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy, onClick: () => apply2(template.id, mode) }, /* @__PURE__ */ React.createElement(Icon, { name: "check" }), t(busy ? "应用中…" : mode === "append" ? "确认追加" : "确认替换"))))));
 }
-function Templates({ items, project, save, remove, message, pending, t, apply: apply2, reset }) {
+function Templates({ items, project, save, remove, message, pending, t, apply: apply2, reset, designPreset, leave }) {
   const [title, setTitle] = React.useState("");
   const [expanded, expand] = React.useState(null);
   const [selection, select] = React.useState(null);
@@ -2164,7 +9906,9 @@ function Templates({ items, project, save, remove, message, pending, t, apply: a
       TemplateReview,
       {
         key: `${project.id}-${project.revision}-${template.id}`,
-        ...{ project, template, apply: apply2, message, t },
+        ...{ project, template, message, t },
+        pendingTitle: !!title.trim(),
+        apply: (id4, mode) => leave(() => apply2(id4, mode)),
         busy: pending === "apply",
         back: () => {
           reset();
@@ -2189,7 +9933,7 @@ function Templates({ items, project, save, remove, message, pending, t, apply: a
     }
   ), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", disabled: !title.trim(), type: "submit" }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), pending === "template" ? t("保存中…") : t("保存模板"))), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("模板不含笔记内容、锁定状态、工程资料或权限。"))), message, !project && /* @__PURE__ */ React.createElement("div", { className: "os-hint" }, t("在主页新建工程时选择模板，即可复用布局。"), " ", t("打开工程后，可以保存布局或预览并应用模板。")), project && apply2 && items.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, t("我的模板")), /* @__PURE__ */ React.createElement("span", { className: "os-hint" }, t("点击「应用模板」可先预览改动。"))), !items.length && /* @__PURE__ */ React.createElement("div", { className: "os-empty" }, /* @__PURE__ */ React.createElement(Icon, { name: "grid", size: 24 }), t("还没有面板模板")), /* @__PURE__ */ React.createElement("div", { className: "os-templates" }, newest(items).map((item) => {
     const error = templateProblem(item), open = expanded === item.id;
-    return /* @__PURE__ */ React.createElement("div", { className: "os-layout", key: item.id }, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, item.title), remove(item, "template")), error ? /* @__PURE__ */ React.createElement("div", { className: "os-error" }, t(error)) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "os-line os-hint" }, /* @__PURE__ */ React.createElement("span", null, layoutLabel(item.layout, t)), item.layout.widgets.length > 4 && /* @__PURE__ */ React.createElement("button", { className: "os-expand", type: "button", "aria-expanded": open, onClick: () => expand(open ? null : item.id) }, open ? t("收起布局") : t("展开布局"), /* @__PURE__ */ React.createElement(Icon, { name: open ? "up" : "down", size: 13 }))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: item.layout, limit: open ? void 0 : 4, t }), project && apply2 && /* @__PURE__ */ React.createElement(
+    return /* @__PURE__ */ React.createElement("div", { className: "os-layout", key: item.id }, /* @__PURE__ */ React.createElement("div", { className: "os-line" }, /* @__PURE__ */ React.createElement("strong", null, item.title), remove(item, "template")), error ? /* @__PURE__ */ React.createElement("div", { className: "os-error" }, t(error)) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "os-line os-hint" }, /* @__PURE__ */ React.createElement("span", null, layoutLabel(item.layout, t)), item.layout.widgets.length > 4 && /* @__PURE__ */ React.createElement("button", { className: "os-plain os-expand", type: "button", "aria-expanded": open, onClick: () => expand(open ? null : item.id) }, open ? t("收起布局") : t("展开布局"), /* @__PURE__ */ React.createElement(Icon, { name: open ? "up" : "down", size: 13 }))), /* @__PURE__ */ React.createElement(LayoutMap, { layout: item.layout, limit: open ? void 0 : 4, t }), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", type: "button", onClick: () => designPreset(item) }, /* @__PURE__ */ React.createElement(Icon, { name: "edit" }), t("编辑为新预设")), project && apply2 && /* @__PURE__ */ React.createElement(
       "button",
       {
         type: "button",
@@ -2210,6 +9954,7 @@ function Templates({ items, project, save, remove, message, pending, t, apply: a
 function Studio({ library, save, t, onClose, project, insert, applyPreset, initial, parentAlerts, leave = (fn) => fn() }) {
   const [tab, setTab] = React.useState(initial === "templates" ? "templates" : "components");
   const [editor, edit] = React.useState(null);
+  const [preset, setPreset] = React.useState(null);
   const [deleting, confirm] = React.useState(null);
   const [feedback, report] = React.useState(null);
   const [pending, wait] = React.useState("");
@@ -2223,6 +9968,13 @@ function Studio({ library, save, t, onClose, project, insert, applyPreset, initi
     report(null);
     confirm(null);
     edit(null);
+    setPreset(null);
+  }
+  function designPreset(source = {}) {
+    leave(() => {
+      reset();
+      setPreset(source);
+    });
   }
   async function run(key, task, success) {
     if (running.current) return false;
@@ -2245,15 +9997,16 @@ function Studio({ library, save, t, onClose, project, insert, applyPreset, initi
   const message = feedback && /* @__PURE__ */ React.createElement("div", { ref: notice, className: feedback.error ? "os-error" : "os-success", role: feedback.error ? "alert" : "status" }, !feedback.error && /* @__PURE__ */ React.createElement(Icon, { name: "check" }), feedback.text);
   function design(source, clone = false) {
     reset();
-    const { id, title, kind, fields: fields2, density, accent, limit } = source || {};
+    const { id: id4, title, kind, fields: fields3, density, accent, limit } = source || {};
     edit({
-      ...id && !clone ? { id, version: source.version } : {},
-      title: clone ? `${title.slice(0, 40)} · ${t("副本")}` : title || "",
+      ...id4 && !clone ? { id: id4, version: source.version } : {},
+      title: clone ? copyTitle(title, t) : title || "",
       kind: kind || "cards",
-      fields: fields2 || kinds3.cards.fields,
+      fields: fields3 || kinds3.cards.fields,
       density: density || "comfortable",
       accent: accent ?? true,
-      limit: limit ?? 10
+      limit: limit ?? 10,
+      design: source?.design
     });
   }
   function remove(item, kind) {
@@ -2282,7 +10035,7 @@ function Studio({ library, save, t, onClose, project, insert, applyPreset, initi
       t("插入")
     );
   }
-  return /* @__PURE__ */ React.createElement("div", { className: "os-studio" }, /* @__PURE__ */ React.createElement("style", null, studio_default), /* @__PURE__ */ React.createElement("fieldset", { disabled: !!pending, "aria-busy": !!pending }, editor ? /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement("div", { className: "os-studio" }, /* @__PURE__ */ React.createElement("style", null, studio_default), /* @__PURE__ */ React.createElement("fieldset", { disabled: !!pending, "aria-busy": !!pending }, preset ? /* @__PURE__ */ React.createElement(PresetDesigner, { ...{ t, library, message }, busy: !!pending, source: preset, back: () => leave(reset), save: (input) => run("template", () => save(input), t("已保存模板")) }) : editor ? /* @__PURE__ */ React.createElement(
     Designer,
     {
       start: editor,
@@ -2290,20 +10043,21 @@ function Studio({ library, save, t, onClose, project, insert, applyPreset, initi
       busy: !!pending,
       back: () => leave(reset),
       message,
+      customFields: project?.fields || [],
       submit: (component) => run("save", () => save({ action: "component.save", component }), t("已保存组件"))
     }
-  ) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "os-line os-toolbar" }, /* @__PURE__ */ React.createElement("div", { className: "os-tabs" }, [["components", t("组件"), 4 + components.length], ["templates", t("面板模板"), templates.length]].map(([id, label, count]) => /* @__PURE__ */ React.createElement("button", { type: "button", key: id, "aria-pressed": tab === id, onClick: () => {
-    if (id !== tab) leave(() => {
+  ) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "os-line os-toolbar" }, /* @__PURE__ */ React.createElement("div", { className: "os-tabs" }, [["components", t("组件"), Object.keys(kinds3).length + components.length], ["templates", t("面板模板"), templates.length]].map(([id4, label2, count]) => /* @__PURE__ */ React.createElement("button", { className: "os-plain", type: "button", key: id4, "aria-pressed": tab === id4, onClick: () => {
+    if (id4 !== tab) leave(() => {
       reset();
-      setTab(id);
+      setTab(id4);
     });
-  } }, label, /* @__PURE__ */ React.createElement("span", { className: "os-count" }, count)))), tab === "components" && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", onClick: () => design() }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("新建组件"))), tab === "templates" ? /* @__PURE__ */ React.createElement(
+  } }, label2, /* @__PURE__ */ React.createElement("span", { className: "os-count" }, count)))), tab === "components" && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", onClick: () => design() }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("新建组件")), tab === "templates" && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", onClick: () => designPreset() }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("设计面板预设"))), tab === "templates" ? /* @__PURE__ */ React.createElement(
     Templates,
     {
-      ...{ t, project, remove, pending, reset },
+      ...{ t, project, remove, pending, reset, designPreset, leave },
       items: templates,
       message: !deleting && message,
-      apply: applyPreset && ((id, mode) => run("apply", () => applyPreset(id, mode))),
+      apply: applyPreset && ((id4, mode) => run("apply", () => applyPreset(id4, mode))),
       save: (title) => {
         confirm(null);
         return run("template", () => save({ action: "template.save", project: project.id, revision: project.revision, title }), t("已保存模板"));
@@ -2313,7 +10067,7 @@ function Studio({ library, save, t, onClose, project, insert, applyPreset, initi
     "button",
     {
       type: "button",
-      className: "os-customize",
+      className: "os-plain os-customize",
       title: t("复制为新组件"),
       "aria-label": `${t("自定义字段")} ${t(k.name)} · ${t("复制为新组件")}`,
       onClick: () => design({ kind, title: t(k.name), fields: k.fields, limit: k.limit, accent: false }, true)
@@ -2322,7 +10076,7 @@ function Studio({ library, save, t, onClose, project, insert, applyPreset, initi
     t("自定义字段")
   )), add(kind, t(k.name))))), /* @__PURE__ */ React.createElement("strong", null, t("我的组件"), " ", /* @__PURE__ */ React.createElement("span", { className: "os-count" }, components.length)), !components.length && /* @__PURE__ */ React.createElement("div", { className: "os-empty" }, /* @__PURE__ */ React.createElement(Icon, { name: "stack", size: 22 }), t("选择字段和排列方式，保存后可在其他工程中使用。")), !!components.length && /* @__PURE__ */ React.createElement("div", { className: "os-list" }, newest(components).map((item) => {
     const k = kinds3[item.kind];
-    return /* @__PURE__ */ React.createElement("div", { className: "os-line os-item", key: item.id }, /* @__PURE__ */ React.createElement("span", { className: "os-glyph" }, /* @__PURE__ */ React.createElement(Icon, { name: k.icon, size: 18 })), /* @__PURE__ */ React.createElement("div", { className: "os-desc" }, /* @__PURE__ */ React.createElement("strong", null, item.title), " ", /* @__PURE__ */ React.createElement("span", { className: "os-count" }, "v", item.version), /* @__PURE__ */ React.createElement("div", { className: "os-hint" }, t(k.name), " · ", item.fields.length, " ", t("个字段"), " · ", t("每页条数"), " ", item.limit)), deleting === item.id ? remove(item, "component") : /* @__PURE__ */ React.createElement("div", { className: "os-actions" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet os-edit", "aria-label": `${t("编辑字段")} ${item.title}`, onClick: () => design(item) }, /* @__PURE__ */ React.createElement(Icon, { name: "edit", size: 14 }), t("编辑字段")), /* @__PURE__ */ React.createElement(IconAction, { name: "copy", label: t("复制为新组件"), target: item.title, onClick: () => design(item, true) }), remove(item, "component"), add(item.id, item.title)));
+    return /* @__PURE__ */ React.createElement("div", { className: "os-line os-item", key: item.id }, /* @__PURE__ */ React.createElement("span", { className: "os-glyph" }, /* @__PURE__ */ React.createElement(Icon, { name: k.icon, size: 18 })), /* @__PURE__ */ React.createElement("div", { className: "os-desc" }, /* @__PURE__ */ React.createElement("strong", null, item.title), " ", /* @__PURE__ */ React.createElement("span", { className: "os-count" }, "v", item.version), /* @__PURE__ */ React.createElement("div", { className: "os-hint" }, t(k.name), " · ", item.fields.length, " ", t("个字段"), " · ", t("每页条数"), " ", item.limit)), deleting === item.id ? remove(item, "component") : /* @__PURE__ */ React.createElement("div", { className: "os-actions" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-quiet os-edit", "aria-label": `${t("编辑组件")} ${item.title}`, onClick: () => design(item) }, /* @__PURE__ */ React.createElement(Icon, { name: "edit", size: 14 }), t("编辑组件")), /* @__PURE__ */ React.createElement(IconAction, { name: "copy", label: t("复制为新组件"), target: item.title, onClick: () => design(item, true) }), remove(item, "component"), add(item.id, item.title)));
   }))))));
 }
 
@@ -2389,9 +10143,9 @@ function download(link, bundle) {
 }
 function Preview({ report, t }) {
   const { conflicts } = report;
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, ["类型", "文件内", "待新增", "跳过"].map((label) => /* @__PURE__ */ React.createElement("th", { key: label }, t(label))))), /* @__PURE__ */ React.createElement("tbody", null, groups.map(([key, label]) => {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, ["类型", "文件内", "待新增", "跳过"].map((label2) => /* @__PURE__ */ React.createElement("th", { key: label2 }, t(label2))))), /* @__PURE__ */ React.createElement("tbody", null, groups.map(([key, label2]) => {
     const { added, skipped } = report[key];
-    return /* @__PURE__ */ React.createElement("tr", { key }, /* @__PURE__ */ React.createElement("th", { scope: "row" }, t(label)), /* @__PURE__ */ React.createElement("td", null, added + skipped), /* @__PURE__ */ React.createElement("td", null, added), /* @__PURE__ */ React.createElement("td", null, skipped));
+    return /* @__PURE__ */ React.createElement("tr", { key }, /* @__PURE__ */ React.createElement("th", { scope: "row" }, t(label2)), /* @__PURE__ */ React.createElement("td", null, added + skipped), /* @__PURE__ */ React.createElement("td", null, added), /* @__PURE__ */ React.createElement("td", null, skipped));
   }))), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t(report.added ? "保留现有内容，跳过相同条目。同名副本依次加上 (2)、(3)…，长名称会缩短。" : "没有需要导入的新条目。")), conflicts.length > 0 && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, t("同名副本"), " · ", conflicts.length), /* @__PURE__ */ React.createElement("ul", { tabIndex: 0, "aria-label": t("同名副本") }, conflicts.map(({ kind, from, to }, i) => /* @__PURE__ */ React.createElement("li", { key: i }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t(kind === "component" ? "组件" : "模板")), " ", /* @__PURE__ */ React.createElement("bdi", null, from), " → ", /* @__PURE__ */ React.createElement("bdi", null, to))))));
 }
 function Transfer({ library, transfer, t }) {
@@ -2401,16 +10155,16 @@ function Transfer({ library, transfer, t }) {
   const [notice, show] = React.useState(null);
   const stale = preview && preview.revision !== library.revision;
   const canExport = groups.some(([key]) => include[key] && library[key].length);
-  async function run(action, file) {
+  async function run(action3, file) {
     if (busy) return;
     wait(true);
     show(null);
     try {
-      if (action === "export") {
+      if (action3 === "export") {
         const bundle = await transfer("export", void 0, include);
         download(link.current, bundle);
         show({ text: t("浏览器已收到下载请求") });
-      } else if (action === "review") {
+      } else if (action3 === "review") {
         const bundle = file ? await readBundle(file) : preview.bundle;
         const report = await transfer("review", bundle);
         setPreview({ name: file?.name ?? preview.name, bundle, report, revision: library.revision });
@@ -2428,7 +10182,7 @@ function Transfer({ library, transfer, t }) {
   return /* @__PURE__ */ React.createElement("section", { className: "ob-transfer", "aria-labelledby": heading, "aria-busy": busy }, /* @__PURE__ */ React.createElement("style", null, transfer_default), /* @__PURE__ */ React.createElement("h3", { id: heading, className: "ob-flex" }, /* @__PURE__ */ React.createElement(Icon, { name: preview ? "eye" : "stack" }), t(preview ? "导入预览" : "组件与模板文件")), preview ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("bdi", { className: "ob-meta" }, preview.name), stale ? /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("个人库已变化，请重新预览。")) : /* @__PURE__ */ React.createElement(Preview, { report: preview.report, t }), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: busy, onClick: () => {
     setPreview(null);
     show(null);
-  } }, t(preview.report.added || stale ? "取消" : "完成")), stale ? /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy, onClick: () => run("review") }, t("重新预览")) : preview.report.added > 0 && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy, onClick: () => run("import") }, /* @__PURE__ */ React.createElement(Icon, { name: "check" }), t("确认导入")))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("只含名称、布局、样式和组件定义。不会带上工程资料、笔记正文、对话或授权。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex", role: "group", "aria-label": t("选择导出内容") }, groups.map(([key, label]) => /* @__PURE__ */ React.createElement("label", { key }, /* @__PURE__ */ React.createElement(
+  } }, t(preview.report.added || stale ? "取消" : "完成")), stale ? /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy, onClick: () => run("review") }, t("重新预览")) : preview.report.added > 0 && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn ob-primary", disabled: busy, onClick: () => run("import") }, /* @__PURE__ */ React.createElement(Icon, { name: "check" }), t("确认导入")))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("只含名称、布局、样式和组件定义。不会带上工程资料、笔记正文、对话或授权。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex", role: "group", "aria-label": t("选择导出内容") }, groups.map(([key, label2]) => /* @__PURE__ */ React.createElement("label", { key }, /* @__PURE__ */ React.createElement(
     "input",
     {
       type: "checkbox",
@@ -2436,7 +10190,7 @@ function Transfer({ library, transfer, t }) {
       checked: include[key] && !!library[key].length,
       onChange: (e) => setInclude({ ...include, [key]: e.target.checked })
     }
-  ), t(label), " · ", library[key].length))), (!include.components || !library.components.length) && include.templates && library.templates.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("模板会保留所用组件的快照。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("a", { hidden: true, ref: link, download: "observatory-library.json" }), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: busy || !canExport, onClick: () => run("export") }, /* @__PURE__ */ React.createElement(Icon, { name: "backup" }), t("导出 JSON")), /* @__PURE__ */ React.createElement("input", { hidden: true, ref: input, type: "file", accept: ".json,application/json", onChange: (e) => {
+  ), t(label2), " · ", library[key].length))), (!include.components || !library.components.length) && include.templates && library.templates.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("模板会保留所用组件的快照。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("a", { hidden: true, ref: link, download: "observatory-library.json" }), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", disabled: busy || !canExport, onClick: () => run("export") }, /* @__PURE__ */ React.createElement(Icon, { name: "backup" }), t("导出 JSON")), /* @__PURE__ */ React.createElement("input", { hidden: true, ref: input, type: "file", accept: ".json,application/json", onChange: (e) => {
     const file = e.target.files[0];
     e.target.value = "";
     if (file) run("review", file);
@@ -2454,41 +10208,46 @@ var headings = {
   widgets: "组件与模板",
   templates: "面板模板",
   chat: "继续对话",
+  menu: "/ob",
   history: "运行与改版记录",
   more: "工程操作",
   backup: "数据与备份",
-  records: "全部资料",
-  archive: "归档工程"
+  archive: "归档工程",
+  rebind: "更改对话关联"
 };
 function Alert({ error, dismiss, refresh, t }) {
   if (!error) return null;
   return /* @__PURE__ */ React.createElement("div", { className: "ob-flex ob-error", role: "alert" }, /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, t(error)), /* @__PURE__ */ React.createElement(Action, { label: t("重新读取"), name: "refresh", onClick: refresh }), /* @__PURE__ */ React.createElement(Action, { label: t("关闭"), name: "close", onClick: dismiss }));
 }
 function History({ project: p, t, act, readOnly, dirty }) {
-  const reason = (value) => value?.match(/^(追加模板|应用模板)「.*」$/) ? t(value.slice(0, 4)) + value.slice(4) : t(value);
-  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("strong", { className: "ob-grow" }, t("排版历史")), !readOnly && /* @__PURE__ */ React.createElement("button", { disabled: dirty || !p.history.length, title: dirty ? t("先保存或取消笔记修改") : void 0, className: "ob-btn", onClick: () => act({ action: "undo" }).catch(() => {
-  }) }, /* @__PURE__ */ React.createElement(Icon, { name: "undo" }), t("撤销排版"))), p.history.length ? p.history.map((v, i) => /* @__PURE__ */ React.createElement("div", { className: "ob-log", key: i }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, stamp(v.time), " · ", v.by === "agent" ? "Agent" : t("手动")), /* @__PURE__ */ React.createElement("div", null, reason(v.reason)))) : /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("还没有排版改动")), /* @__PURE__ */ React.createElement("strong", null, t("运行记录")), p.runs.length ? p.runs.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "ob-log" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("b", { className: "ob-grow" }, t(statuses[r.status]), " · ", stamp(r.started)), r.status === "running" && !readOnly && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", title: t("只停止向本轮写入，Agent 可在对话中另行停止"), onClick: () => act({ action: "run.stop", runId: r.id }).catch(() => {
-  }) }, t("停止收录"))), /* @__PURE__ */ React.createElement("p", null, r.summary || r.prompt), /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("新增"), " ", r.added, " · ", t("更新"), " ", r.updated, " · ", t("跳过"), " ", r.skipped || 0, " · ", t("超出上限"), " ", r.limited || 0), Object.entries({ ...r.limits, ...r.counts }).map(([k]) => /* @__PURE__ */ React.createElement("span", { className: "ob-badge", key: k }, k, " ", r.counts[k] || 0, " / ", r.limits[k] ?? "∞")))) : /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("还没有运行记录")));
+  const [tab, setTab] = React.useState(p.runs.length ? "runs" : "layout");
+  const reason = (value) => {
+    const prefix = value?.match(/^(追加模板|应用模板|创建组件)(?=「.*」$)|^切换组件版本(?= v\d+$)/)?.[0];
+    return prefix ? t(prefix) + value.slice(prefix.length) : t(value);
+  };
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("div", { className: "ob-segments" }, [["runs", "运行记录", p.runs.length], ["layout", "排版历史", p.history.length]].map(([id4, title, count]) => /* @__PURE__ */ React.createElement("button", { type: "button", key: id4, className: "ob-btn ob-quiet", "aria-pressed": tab === id4, onClick: () => setTab(id4) }, t(title), " · ", count))), tab === "layout" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("strong", { className: "ob-grow" }, t("排版历史")), !readOnly && /* @__PURE__ */ React.createElement("button", { disabled: dirty || !p.history.length, title: dirty ? t("先保存或取消笔记修改") : void 0, className: "ob-btn", onClick: () => act({ action: "undo" }).catch(() => {
+  }) }, /* @__PURE__ */ React.createElement(Icon, { name: "undo" }), t("撤销排版"))), p.history.length ? p.history.map((v, i) => /* @__PURE__ */ React.createElement("div", { className: "ob-log", key: i }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, stamp2(v.time), " · ", v.by === "agent" ? "Agent" : t("手动")), /* @__PURE__ */ React.createElement("div", null, reason(v.reason)))) : /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("还没有排版改动"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, p.runs.length ? p.runs.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "ob-log" }, /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("b", { className: "ob-grow" }, r.task && `${t(taskName(r.task))} · `, t(r.status === "running" ? "任务进行中" : statuses[r.status]), " · ", stamp2(r.started)), r.status === "running" && !readOnly && /* @__PURE__ */ React.createElement("button", { type: "button", className: "ob-btn", title: t("只停止向本轮写入，Agent 可在对话中另行停止"), onClick: () => act({ action: "run.stop", runId: r.id }).catch(() => {
+  }) }, t("停止收录"))), /* @__PURE__ */ React.createElement("p", null, r.summary || r.prompt), r.summary && r.prompt && r.prompt !== r.summary && /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, t("本次任务要求")), r.prompt), (reportsCounts(r.task) || !!(r.added || r.updated || r.skipped || r.limited)) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("新增"), " ", r.added || 0, " · ", t("更新"), " ", r.updated || 0, " · ", t("跳过"), " ", r.skipped || 0, " · ", t("超出上限"), " ", r.limited || 0), Object.keys({ ...r.limits, ...r.counts }).map((k) => /* @__PURE__ */ React.createElement("span", { className: "ob-badge", key: k }, k, " ", r.counts?.[k] || 0, " / ", r.limits?.[k] ?? "∞"))))) : /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("还没有运行记录"))));
 }
-function Records2({ t, project, readOnly, act, open, onSelect }) {
-  const [q, setQ] = React.useState(""), [type, setType] = React.useState("all"), [limit, setLimit] = React.useState(30);
-  const results = project.records.filter((r) => (type === "all" || r[type]) && [r.title, r.text, r.channel, r.url, r.author].join(" ").toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => b.updated - a.updated);
-  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("input", { type: "search", className: "ob-field", value: q, onChange: (e) => setQ(e.target.value), placeholder: t("搜索工程资料"), "aria-label": t("搜索工程资料") }), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("div", { className: "ob-segments" }, [["all", "全部"], ["unread", "未读"], ["star", "已收藏"]].map(([key, title]) => /* @__PURE__ */ React.createElement("button", { key, className: "ob-btn ob-quiet", "aria-pressed": type === key, onClick: () => setType(key) }, t(title)))), !readOnly && type === "all" && !q.trim() && /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", disabled: !project.records.some((x) => x.unread), onClick: () => act({ action: "read" }).catch(() => {
-  }) }, t("全部已读"))), results.slice(0, limit).map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "ob-flex ob-log" }, /* @__PURE__ */ React.createElement("button", { className: "ob-record-link ob-grow", onClick: () => {
-    onSelect(r.id);
-    open("detail", r);
-  } }, r.unread && /* @__PURE__ */ React.createElement("span", { className: "ob-dot ob-live" }), " ", r.title, /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, r.channel, " · ", stamp(r.updated))), !readOnly && /* @__PURE__ */ React.createElement(Action, { label: t(r.star ? "取消收藏" : "收藏"), name: "star", "aria-pressed": !!r.star, onClick: () => act({ action: "star", record: r.id }).catch(() => {
-  }) }))), !results.length && /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, t("没有匹配的资料")), limit < results.length && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => setLimit(limit + 30) }, t("显示更多")));
-}
-function Options({ t, project: p, side, readOnly, preview, act, choose, open, close, path }) {
-  const option = (icon, label, cb) => /* @__PURE__ */ React.createElement(Action, { name: icon, label: t(label), onClick: cb }, t(label));
-  const change = (action) => act({ action }).then(close).catch(() => {
+function Options({ t, project: p, side, sessionId, readOnly, preview, act, choose, open, close, path }) {
+  const option2 = (icon, label2, cb) => /* @__PURE__ */ React.createElement(Action, { name: icon, label: t(label2), onClick: cb }, t(label2));
+  const change = (action3) => act({ action: action3 }).then(close).catch(() => {
   });
-  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack ob-options" }, option("book", "全部资料", () => open("records")), option("clock", "运行与改版记录", () => open("history")), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, option("pin", p.pinned ? "取消置顶" : "置顶", () => change("pin")), option("stack", "组件与模板", () => open("widgets")), option("chat", "继续对话", () => open("chat")), option("grid", "面板模板", () => open("templates")), option("settings", "工程设置", () => open("settings")), option("archive", "归档工程", () => open("archive"))), side && !preview && option("detach", "解除本对话关联", () => choose(null)), /* @__PURE__ */ React.createElement("div", { className: "ob-log" }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("工程目录"), " · ", t("版本"), " ", p.revision), /* @__PURE__ */ React.createElement("code", { className: "ob-path" }, path)));
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack ob-options" }, /* @__PURE__ */ React.createElement("div", { className: "ob-meta" }, p.title, " · ", p.code), option2("book", "全部资料", () => open("records")), option2("clock", "运行与改版记录", () => open("history")), !readOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, option2("pin", p.pinned ? "取消置顶" : "置顶", () => change("pin")), option2("stack", "组件与模板", () => open("widgets")), option2("chat", "继续对话", () => open("chat")), option2("grid", "面板模板", () => open("templates")), option2("settings", "工程设置", () => open("settings")), option2("archive", "归档工程", () => open("archive"))), side && !preview && p.routine?.sessionId !== sessionId && option2("detach", "解除本对话关联", () => choose(null)), /* @__PURE__ */ React.createElement("div", { className: "ob-log" }, /* @__PURE__ */ React.createElement("span", { className: "ob-meta" }, t("工程目录"), " · ", t("版本"), " ", p.revision), /* @__PURE__ */ React.createElement("code", { className: "ob-path" }, path)));
+}
+function ChangeBinding({ modal: { value: { previous, next, editing, menu } }, choose, t, busy, close }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack", "aria-busy": busy }, /* @__PURE__ */ React.createElement("div", { className: "ob-log" }, t("本对话当前关联"), /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement("strong", null, previous.title), " · ", /* @__PURE__ */ React.createElement("code", null, previous.code)), next && /* @__PURE__ */ React.createElement("div", { className: "ob-log" }, t("切换到"), /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement("strong", null, next.title), " · ", /* @__PURE__ */ React.createElement("code", null, next.code)), /* @__PURE__ */ React.createElement("div", null, t(next ? "切换后，原工程在本对话中的任务权限会撤销，草稿里的原工程引用也会失效。" : "解除后，本对话中的工程任务权限会撤销，草稿里的工程引用也会失效。")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: busy, onClick: close }, t("取消")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", disabled: busy, onClick: () => choose(next?.id ?? null, editing, menu, true) }, t(next ? "确认切换" : "解除本对话关联"))));
+}
+function Archive({ project: p, act, t, open, close, dirty }) {
+  const [working, setWorking] = React.useState(false);
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack", "aria-busy": working }, /* @__PURE__ */ React.createElement("div", { className: "ob-log" }, /* @__PURE__ */ React.createElement("strong", null, p.title), " · ", /* @__PURE__ */ React.createElement("code", null, p.code), " · ", p.records.length, " ", t("条资料")), p.routine ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, t("先移除关联的自动化任务，再归档工程。原有资料会保留。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => open("routine") }, t("自动跟进"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, t("归档会解除对话关联、停止本工程收录，所有资料与面板都会保留。")), dirty && /* @__PURE__ */ React.createElement("div", { role: "status" }, t("先保存或取消笔记修改")), /* @__PURE__ */ React.createElement("div", { className: "ob-flex" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: working, onClick: close }, t("取消")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: working || dirty, onClick: () => {
+    setWorking(true);
+    act({ action: "archive" }).then(close).catch(() => setWorking(false));
+  } }, t("确认归档")))));
 }
 function Backup({ root, backup, t, library, transfer }) {
   const [file, setFile] = React.useState(""), [busy, setBusy] = React.useState(false);
-  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement(Transfer, { ...{ t, library, transfer } }), /* @__PURE__ */ React.createElement("section", { className: "ob-snapshot ob-stack" }, /* @__PURE__ */ React.createElement("strong", null, t("本机工程快照")), /* @__PURE__ */ React.createElement("div", null, t("工程、组件与面板模板保存在本机。升级插件会保留这里的数据。")), /* @__PURE__ */ React.createElement("code", { className: "ob-path" }, root), /* @__PURE__ */ React.createElement("p", null, t("备份包含工程、对话关联和个人库。旧专题与 DSH 自动化任务单独保存。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: busy, onClick: async () => {
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement(Transfer, { ...{ t, library, transfer } }), /* @__PURE__ */ React.createElement("section", { className: "ob-snapshot ob-stack" }, /* @__PURE__ */ React.createElement("strong", null, t("本机工程快照")), /* @__PURE__ */ React.createElement("div", null, t("工程、组件与面板模板保存在本机。升级插件会保留这里的数据。")), /* @__PURE__ */ React.createElement("code", { className: "ob-path" }, root), /* @__PURE__ */ React.createElement("p", null, t("备份包含工程、对话关联和个人库。DSH 自动化任务单独保存。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: busy, onClick: async () => {
     setBusy(true);
     try {
       const r = await backup();
@@ -2500,20 +10259,27 @@ function Backup({ root, backup, t, library, transfer }) {
   } }, /* @__PURE__ */ React.createElement(Icon, { name: "backup" }), t("创建本地备份")), file && /* @__PURE__ */ React.createElement("div", { role: "status" }, t("备份已保存"), /* @__PURE__ */ React.createElement("code", { className: "ob-path" }, file))));
 }
 function Conflict({ conflict, modal, t, acceptLatest, library }) {
-  const { project, fields: fields2 } = conflict;
+  const { project, fields: fields3 } = conflict;
   const source = modal.mode === "record" ? project.records.find((x) => x.id === modal.value?.id) : project;
-  const labels2 = { title: modal.mode === "record" ? "标题" : "工程名称", text: "摘要或笔记", author: "作者", url: "原件链接", image: "图片链接", date: "发布日期", channel: "渠道", goal: "工程目标", group: "分组", instructions: "长期要求", limits: "每轮新增上限", allowed: "允许 Agent 使用" };
-  const components = new Map([["cards", t("资料卡")], ["table", t("对照表")], ["timeline", t("时间线")], ["notes", t("笔记")], ...library.components.map((c) => [c.id, c.title]), ...project.layout.widgets.filter((w) => w.component).map((w) => [w.type, w.title])]);
+  const labels6 = { title: modal.mode === "record" ? "标题" : "工程名称", text: "摘要或笔记", author: "作者", url: "原件链接", image: "图片链接", date: "发布日期", channel: "渠道", goal: "工程目标", group: "分组", instructions: "长期要求", limits: "每轮新增上限", allowed: "允许 Agent 使用" };
+  Object.assign(labels6, { allowAgentComponents: "允许 Agent 创建新组件", type: "类型", tags: "标签", values: "自定义字段", data: "结构化数据", file: "本地文档", table: "表格" });
+  const components = new Map([["cards", t("资料卡")], ["table", t("对照表")], ["timeline", t("时间线预设")], ["path", t("路径图")], ["notes", t("便签")], ...library.components.map((c) => [c.id, c.title]), ...project.layout.widgets.filter((w) => w.component).map((w) => [w.type, w.title])]);
   const content = (key) => {
     const v = source?.[key];
-    if (key === "allowed") return v?.map((id) => components.get(id) || t("已移除")).join(" · ");
+    if (key === "allowed") return v?.map((id4) => components.get(id4) || t("已移除")).join(" · ");
     if (key === "limits") return Object.entries(v || {}).map(([k, n]) => `${k} ${n}`).join(" · ");
+    if (key === "file") return v?.name;
+    if (key === "image" && v?.startsWith("data:")) return t("本地图片");
+    if (typeof v === "object" || typeof v === "boolean") return JSON.stringify(v)?.slice(0, 1500);
     return v;
   };
-  return /* @__PURE__ */ React.createElement("section", { className: "ob-stack ob-log ob-conflict" }, /* @__PURE__ */ React.createElement("strong", null, t("其他窗口保存了以下内容")), /* @__PURE__ */ React.createElement("dl", null, fields2.map((key) => /* @__PURE__ */ React.createElement("div", { key }, /* @__PURE__ */ React.createElement("dt", null, t(labels2[key])), /* @__PURE__ */ React.createElement("dd", null, content(key) || t("留空"))))), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("下方是你的草稿。请合并需要保留的内容，再确认保存。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: acceptLatest }, t("已对照新版，继续编辑我的草稿")));
+  return /* @__PURE__ */ React.createElement("section", { className: "ob-stack ob-log ob-conflict" }, /* @__PURE__ */ React.createElement("strong", null, t("其他窗口保存了以下内容")), /* @__PURE__ */ React.createElement("dl", null, fields3.map((key) => /* @__PURE__ */ React.createElement("div", { key }, /* @__PURE__ */ React.createElement("dt", null, t(labels6[key])), /* @__PURE__ */ React.createElement("dd", null, content(key) || t("留空"))))), /* @__PURE__ */ React.createElement("p", { className: "ob-meta" }, t("下方是你的草稿。请合并需要保留的内容，再确认保存。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: acceptLatest }, t("已对照新版，继续编辑我的草稿")));
 }
 function Chat({ sessions, t, ask, value, project, host, busy }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("p", null, t("新对话会预填草稿。确认内容后再发送。")), value && /* @__PURE__ */ React.createElement("div", { className: "ob-log" }, value.title), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", disabled: busy, onClick: () => ask(value, null) }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("新对话中继续")), sessions.length > 0 && /* @__PURE__ */ React.createElement("strong", null, t("关联对话")), sessions.map((id) => /* @__PURE__ */ React.createElement("button", { key: id, className: "ob-btn ob-chat-link", disabled: busy, onClick: () => ask(value, id) }, /* @__PURE__ */ React.createElement(Icon, { name: "chat" }), /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, host.sessionTitle(id)), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))));
+  return /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("p", null, t(value?.length ? "只插入引用，保留草稿。发送时才允许读取选中内容。" : "打开对话及 /ob 菜单，保留当前草稿。")), !!value?.length && /* @__PURE__ */ React.createElement("div", { className: "ob-log ow-ref-list" }, value.map((x, i) => {
+    const { title, source, excerpt } = referenceInfo(project, x, t);
+    return /* @__PURE__ */ React.createElement("div", { key: i }, /* @__PURE__ */ React.createElement("strong", null, title), " · ", source, excerpt && /* @__PURE__ */ React.createElement("div", { className: "ow-excerpt" }, excerpt));
+  })), /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-primary", disabled: busy, onClick: () => ask(value, null) }, /* @__PURE__ */ React.createElement(Icon, { name: "plus" }), t("新建观测站对话")), sessions.length > 0 && /* @__PURE__ */ React.createElement("strong", null, t("关联对话")), sessions.map((id4) => /* @__PURE__ */ React.createElement("button", { key: id4, className: "ob-btn ob-chat-link", disabled: busy, onClick: () => ask(value, id4) }, /* @__PURE__ */ React.createElement(Icon, { name: "chat" }), /* @__PURE__ */ React.createElement("span", { className: "ob-grow" }, host.sessionTitle(id4)), /* @__PURE__ */ React.createElement(Icon, { name: "arrow" }))));
 }
 function Dialog(props) {
   const { modal, t, close, open, error, dismiss, refresh, project, library, save, act, conflict, applyPreset } = props;
@@ -2521,15 +10287,30 @@ function Dialog(props) {
   const studio = ["library", "widgets", "templates"].includes(mode);
   const [confirm, setConfirm] = React.useState(null), original = React.useRef(), previousFocus = React.useRef();
   const track = ["manual", "record", "settings"].includes(mode);
-  const formValues = () => JSON.stringify([...new FormData(dialog.current.querySelector("form"))]);
+  const formValues = () => {
+    const form = dialog.current.querySelector("form");
+    return form ? JSON.stringify([...new FormData(form)]) : "";
+  };
   const leave = (callback) => {
     if (dialog.current.querySelector("[aria-busy=true]")) return;
-    if (track && original.current !== formValues() || studio && dialog.current.querySelector("[data-modified=true]")) {
+    if (track && original.current !== formValues() || dialog.current.querySelector("[data-modified=true]")) {
       previousFocus.current = document.activeElement;
       setConfirm(() => callback);
     } else callback();
   };
-  const requestClose = () => leave(close);
+  const done = mode === "settings" && modal.fromMenu ? () => open("menu", value) : close;
+  const requestClose = () => leave(done);
+  async function insert(type) {
+    const independent = !!((props.view.sideLayout ?? props.side) && project.layout.sideIndependent);
+    const canvas = props.view[cameraKey(independent)];
+    const frames = projectFrames(project.layout, independent), sheet = canvas?.board || "main";
+    const board = project.layout.boards?.some((b) => b.id === sheet) ? sheet : "main";
+    const active2 = frames.filter((x) => x.board === board);
+    const point2 = { x: 24, y: Math.max(0, ...active2.map((f) => f.y + f.height)) + 24 };
+    const add = placeWidgets(type, { point: point2, components: library.components, board, top: Math.max(0, ...active2.map((f) => f.z)), independent });
+    const saved = await act({ action: "layout", layout: { ...project.layout, widgets: [...project.layout.widgets, ...add] }, reason: t("添加组件") });
+    open("jump", { widgetId: saved.layout.widgets.at(-1).id, side: independent });
+  }
   const resume = () => {
     setConfirm(null);
     requestAnimationFrame(() => previousFocus.current?.focus());
@@ -2544,8 +10325,8 @@ function Dialog(props) {
   React.useLayoutEffect(() => {
     if (error || conflict || confirm) dialog.current?.querySelector(".ob-modal-scroll")?.scrollTo({ top: 0 });
   }, [error, conflict, confirm]);
-  const heading = mode === "record" && value ? "编辑资料" : headings[mode];
-  return /* @__PURE__ */ React.createElement("dialog", { ref: dialog, className: "ob-modal" + (studio ? " ob-modal-studio" : ""), "aria-labelledby": title, onCancel: (e) => {
+  const heading = mode === "record" && value ? "编辑资料" : mode === "chat" && value?.length ? "带入对话" : headings[mode];
+  return /* @__PURE__ */ React.createElement("dialog", { ref: dialog, className: "ob-modal" + (studio ? " ob-modal-studio" : mode === "menu" ? " ob-modal-menu" : ""), "aria-labelledby": title, onCancel: (e) => {
     e.preventDefault();
     if (confirm) resume();
     else requestClose();
@@ -2558,994 +10339,160 @@ function Dialog(props) {
       event.stopPropagation();
       event.currentTarget.scrollTo({ top: 0 });
     }
-  } }, conflict && /* @__PURE__ */ React.createElement(Conflict, { ...props }), studio ? /* @__PURE__ */ React.createElement(Studio, { ...{ library, save, t, project, applyPreset, leave }, parentAlerts: true, onClose: close, initial: mode === "templates" ? "templates" : "components", insert: async (type) => {
-    await act({ action: "widget.add", type });
-    close();
-  } }) : mode === "more" ? /* @__PURE__ */ React.createElement(Options, { ...props }) : mode === "chat" ? /* @__PURE__ */ React.createElement(Chat, { ...props, value }) : mode === "backup" ? /* @__PURE__ */ React.createElement(Backup, { ...props }) : mode === "archive" ? /* @__PURE__ */ React.createElement("div", { className: "ob-stack" }, /* @__PURE__ */ React.createElement("p", null, t("归档会解除对话关联、停止本工程收录，所有资料与面板都会保留。")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => act({ action: "archive" }).then(close).catch(() => {
-  }) }, t("确认归档"))) : mode === "history" ? /* @__PURE__ */ React.createElement(History, { ...props }) : mode === "records" ? /* @__PURE__ */ React.createElement(Records2, { ...props }) : /* @__PURE__ */ React.createElement(Forms, { ...props, ...{ mode, value, open } })));
-}
-
-// ui/editors.jsx
-function useOperation(t) {
-  const lock = React.useRef(false);
-  const [job, setJob] = React.useState({});
-  async function run(name2, work) {
-    if (lock.current) return;
-    lock.current = true;
-    setJob({ name: name2, busy: true });
-    try {
-      await work();
-      setJob({});
-    } catch (error) {
-      const message = name2 === "grant" ? t("授权失败，请检查令牌、仓库权限和 DSH 凭据服务。") : error?.message || t("操作失败，请重试。");
-      setJob({ name: name2, message });
-    } finally {
-      lock.current = false;
-    }
-  }
-  function feedback(...names2) {
-    if (!names2.includes(job.name)) return null;
-    return job.busy ? /* @__PURE__ */ React.createElement("div", { className: "row small muted", role: "status" }, /* @__PURE__ */ React.createElement("progress", { "aria-label": t("处理中…") }), t("处理中…")) : /* @__PURE__ */ React.createElement("div", { className: "error small", role: "alert" }, job.message);
-  }
-  return { run, feedback, busy: !!job.busy, clear: () => setJob({}) };
-}
-function useFields(initial, busy) {
-  const [values, setValues] = React.useState(initial);
-  const change = (patch) => setValues((previous) => ({ ...previous, ...patch }));
-  const field = (name2) => ({
-    name: name2,
-    disabled: busy,
-    value: values[name2] ?? "",
-    onChange: (event) => change({ [name2]: event.target.value })
-  });
-  return { values, change, field };
-}
-function topicFields(plan) {
-  return {
-    title: plan.title ?? "",
-    goal: plan.goal ?? "",
-    mode: plan.mode ?? "watch",
-    interval: plan.interval ?? 1440,
-    days: plan.days ?? 30,
-    exclude: plan.exclude ?? "",
-    notify: plan.notify ?? "",
-    group: plan.group ?? "",
-    instructions: plan.instructions ?? ""
-  };
-}
-function topicDefaults(topic, initial) {
-  if (!topic) return { goal: initial ?? "", auto: true, discoverOnRun: true, resident: false };
-  return {
-    ...topicFields(topic),
-    auto: topic.auto === true,
-    route: topic.route ?? null,
-    discoverOnRun: topic.auto === true && topic.discoverOnRun === true,
-    resident: topic.resident === true && Number(topic.interval) > 0
-  };
-}
-function topicRequest(topic, values, choices, manual) {
-  const fields2 = topicFields(values);
-  for (const key of ["title", "goal", "exclude", "notify", "instructions", "group"]) {
-    fields2[key] = fields2[key].trim();
-  }
-  fields2.days = Number(fields2.days);
-  fields2.interval = Number(fields2.interval);
-  fields2.auto = values.auto === true;
-  fields2.route = values.route ?? null;
-  fields2.discoverOnRun = fields2.auto && values.discoverOnRun === true;
-  fields2.resident = fields2.interval > 0 && values.resident === true;
-  if (topic) return { action: "update", topic: topic.id, ...fields2 };
-  const sources = /* @__PURE__ */ new Map();
-  for (const { selected, url, kind, title } of choices) {
-    if (selected) sources.set(url, { url, ...kind && { kind }, ...title && { title } });
-  }
-  for (const line of manual.split(/\r?\n/)) {
-    const url = line.trim();
-    if (url && !sources.has(url)) sources.set(url, { url });
-  }
-  return { action: "create", ...fields2, sources: [...sources.values()] };
-}
-function Interval({ values, field, change, busy, t }) {
-  const choices = [
-    [0, t("手动检查")],
-    [60, t("每小时")],
-    [360, t("每 6 小时")],
-    [720, t("每 12 小时")],
-    [1440, t("每天")],
-    [10080, t("每周")],
-    [43200, t("每 30 天")]
-  ];
-  const [custom, setCustom] = React.useState(() => !choices.some(([n]) => n === Number(values.interval)));
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("检查频率"), /* @__PURE__ */ React.createElement("select", { disabled: busy, value: custom ? "custom" : values.interval, onChange: (event) => {
-    const value = event.target.value;
-    setCustom(value === "custom");
-    change({ interval: value === "custom" ? "" : Number(value), ...value === "0" && { resident: false } });
-  } }, choices.map(([n, label]) => /* @__PURE__ */ React.createElement("option", { key: n, value: n }, label)), /* @__PURE__ */ React.createElement("option", { value: "custom" }, t("自定义")))), custom && /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("间隔（分钟）"), /* @__PURE__ */ React.createElement("input", { ...field("interval"), type: "number", required: true, min: "15", max: "525600", step: "1" })));
-}
-function ModelPicker({ model, route, onChange, call: call3, t }) {
-  const [catalog2, set] = React.useState(null), [error, fail] = React.useState(""), [tries, retry] = React.useState(0);
-  React.useEffect(() => {
-    let active = true;
-    fail("");
-    call3({ action: "models" }).then((result) => {
-      if (active) set(result);
-    }, (e) => {
-      if (active) fail(e.message);
-    });
-    return () => {
-      active = false;
-    };
-  }, [tries, call3]);
-  const groups2 = catalog2?.groups || [];
-  const option = groups2.find((g) => g.id === route?.provider)?.models.find((m) => m.id === route?.model);
-  const identity = [model?.provider, model?.model, model?.effort].filter(Boolean).join(" · ");
-  const key = route ? JSON.stringify([route.provider, route.model]) : "";
-  return /* @__PURE__ */ React.createElement("div", { className: "stack picker" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("专题模型"), /* @__PURE__ */ React.createElement("select", { "aria-label": t("专题模型"), value: key, onChange: (e) => {
-    if (!e.target.value) return onChange(null);
-    const [provider, model2] = JSON.parse(e.target.value);
-    onChange({ provider, model: model2 });
-  } }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("跟随 DSH 默认"), " · ", identity || t("未配置")), route && !option && /* @__PURE__ */ React.createElement("option", { value: key }, route.provider, " · ", route.model), groups2.map((g) => /* @__PURE__ */ React.createElement("optgroup", { key: g.id, label: g.name || g.id }, g.models.map((m) => /* @__PURE__ */ React.createElement("option", { key: m.id, value: JSON.stringify([g.id, m.id]) }, g.name || g.id, " · ", m.name || m.id)))))), option?.efforts?.length > 0 && /* @__PURE__ */ React.createElement("label", null, t("推理强度"), /* @__PURE__ */ React.createElement("select", { value: route?.effort || "", onChange: (e) => onChange({ provider: route.provider, model: route.model, ...e.target.value ? { effort: e.target.value } : {} }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("模型默认"), " ", option.defaultEffort), option.efforts.map((e) => /* @__PURE__ */ React.createElement("option", { key: e.id, value: e.id }, e.name || e.id))))), !catalog2 && !error && /* @__PURE__ */ React.createElement("progress", { "aria-label": t("读取模型列表") }), (error || catalog2?.failures > 0 || catalog2 && !groups2.length || route && catalog2 && !option) && /* @__PURE__ */ React.createElement("div", { className: "row small warn" }, error || (route && !option ? "之前选择的模型当前不可用。" : "部分服务商没有返回可选模型。"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => retry(tries + 1) }, t("重试"))), /* @__PURE__ */ React.createElement("div", { className: "muted small" }, t("用于检索规划、整理和追问。仅对本专题生效，不会改动 DSH 默认模型。")));
-}
-function ModelConsent({ model, values, change, busy, t }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "box" }, /* @__PURE__ */ React.createElement("label", { className: "row" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: values.auto, disabled: busy, onChange: (event) => {
-    const auto = event.target.checked;
-    change({ auto, discoverOnRun: auto && values.discoverOnRun });
-  } }), t("用所选模型自动整理新证据")), /* @__PURE__ */ React.createElement("label", { className: "row" }, /* @__PURE__ */ React.createElement(
-    "input",
+  } }, conflict && /* @__PURE__ */ React.createElement(Conflict, { ...props }), studio ? /* @__PURE__ */ React.createElement(Studio, { ...{ library, save, t, project, applyPreset, leave, insert }, parentAlerts: true, onClose: close, initial: mode === "templates" ? "templates" : "components" }) : mode === "more" ? /* @__PURE__ */ React.createElement(Options, { ...props }) : mode === "menu" ? /* @__PURE__ */ React.createElement(TaskMenu, { ...props, initial: value, close: requestClose }) : mode === "chat" ? /* @__PURE__ */ React.createElement(Chat, { ...props, value }) : mode === "backup" ? /* @__PURE__ */ React.createElement(Backup, { ...props }) : mode === "record" ? /* @__PURE__ */ React.createElement(MaterialEditor, { ...props, record: value, selected: props.refs }) : mode === "detail" && project ? /* @__PURE__ */ React.createElement(
+    MaterialDetail,
     {
-      type: "checkbox",
-      checked: values.discoverOnRun,
-      disabled: busy || !values.auto,
-      onChange: (event) => change({ discoverOnRun: event.target.checked })
+      ...props,
+      record: project.records.find((r) => r.id === value.id) ?? value,
+      selected: props.refs,
+      citation: modal.citation,
+      open: (...args) => leave(() => open(...args)),
+      place: (ids) => leave(() => props.place(ids)),
+      bring: (items) => leave(() => props.bring(items))
     }
-  ), t("每轮联网找源"), /* @__PURE__ */ React.createElement("span", { className: "small muted" }, values.discoverOnRun ? t("模型拟定检索词，最多再读前 3 个公开信源。") : t("仅检查指定信源。"))), values.auto && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "small muted" }, t("专题问题、整理指令和公开正文摘录会发送给所选模型。不继承会话设置、上下文或工具权限。")), /* @__PURE__ */ React.createElement("div", { className: "small warn" }, values.discoverOnRun ? t("检索词会发送给搜索服务商。每轮最多调用模型 2 次、检索 1 次，可能收费。") : t("每轮最多调用模型 1 次，可能收费。")), !model?.available && !values.route && /* @__PURE__ */ React.createElement("div", { className: "small warn" }, t("默认模型当前不可用。")), values.discoverOnRun && !model?.search && /* @__PURE__ */ React.createElement("div", { className: "small warn" }, t("DSH 检索当前不可用。"))));
-}
-function Candidates({ choices, setChoices, manual, setManual, busy, t }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "stack" }, choices.length > 0 && /* @__PURE__ */ React.createElement("details", { className: "box", open: true }, /* @__PURE__ */ React.createElement("summary", null, t("候选信源"), " · ", t("已选"), " ", choices.filter((item) => item.selected).length, " / ", choices.length), /* @__PURE__ */ React.createElement("div", { className: "stack" }, choices.map((item) => /* @__PURE__ */ React.createElement("label", { key: item.url, className: "row" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", disabled: busy, checked: !!item.selected, onChange: (event) => {
-    const selected = event.target.checked;
-    setChoices((list) => list.map((entry) => entry.url === item.url ? { ...entry, selected } : entry));
-  } }), /* @__PURE__ */ React.createElement("span", { className: "grow" }, /* @__PURE__ */ React.createElement("bdi", null, item.title || item.url), item.title && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement("bdi", { dir: "ltr", className: "small muted" }, item.url)), item.reason && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement("bdi", { className: "small muted" }, item.reason))))))), /* @__PURE__ */ React.createElement("label", null, t("手动添加信源"), /* @__PURE__ */ React.createElement(
-    "textarea",
-    {
-      disabled: busy,
-      rows: 2,
-      dir: "ltr",
-      spellCheck: false,
-      value: manual,
-      placeholder: t("每行一个网址，自动识别类型"),
-      onChange: (event) => setManual(event.target.value)
-    }
-  )));
-}
-function TopicForm({ topic, initial, model, call: call3, done, t }) {
-  const { run, feedback, busy } = useOperation(t);
-  const { values, change, field } = useFields(() => topicDefaults(topic, initial), busy);
-  const [choices, setChoices] = React.useState(null);
-  const [manual, setManual] = React.useState("");
-  const [searchNote, setSearchNote] = React.useState("");
-  const ready = !!topic || choices !== null;
-  const question = values.goal.trim();
-  const scheduled = Number(values.interval) > 0;
-  function plan(discover) {
-    if (!question || discover && !model?.search) return;
-    run("plan", async () => {
-      setSearchNote("");
-      const result = await call3({ action: "plan", question, ...discover && { discover: true, route: values.route ?? null } });
-      const next = new Map((choices || []).map((item) => [item.url, item]));
-      const previous = next.size;
-      for (const item of result.sources) if (!next.has(item.url)) next.set(item.url, item);
-      if (!ready) change(topicFields(result));
-      setChoices([...next.values()]);
-      if (discover) setSearchNote(next.size === previous ? t("没有新的候选信源") : `${t("新增候选信源")} ${next.size - previous}`);
-    });
-  }
-  function submit(event) {
-    event.preventDefault();
-    if (!ready) return plan(false);
-    run("save", async () => {
-      const request = topicRequest(topic, values, choices, manual);
-      if (!request.goal || !request.title) throw new Error(t("请填写专题名称和关注问题。"));
-      if (!topic && !request.discoverOnRun && !request.sources.length) {
-        throw new Error(t("请指定至少一个信源，或开启每轮联网找源。"));
-      }
-      await done(await call3(request));
-    });
-  }
-  return /* @__PURE__ */ React.createElement("form", { className: "stack", onSubmit: submit, "aria-busy": busy }, ready && /* @__PURE__ */ React.createElement("label", null, t("专题名称"), /* @__PURE__ */ React.createElement("input", { ...field("title"), required: true, maxLength: 200 })), /* @__PURE__ */ React.createElement("label", null, t("关注问题"), /* @__PURE__ */ React.createElement(
-    "textarea",
-    {
-      ...field("goal"),
-      rows: ready ? 2 : 4,
-      required: true,
-      maxLength: 4e3,
-      placeholder: t("例如，跟踪这个仓库的 Windows 离线支持，每天检查一次")
-    }
-  )), ready && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(ModelPicker, { model, route: values.route, onChange: (route) => change({ route }), call: call3, t }), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("专题模式"), /* @__PURE__ */ React.createElement("select", { ...field("mode") }, /* @__PURE__ */ React.createElement("option", { value: "watch" }, t("跟踪进展")), /* @__PURE__ */ React.createElement("option", { value: "study" }, t("深入学习")))), /* @__PURE__ */ React.createElement(Interval, { ...{ values, field, change, busy, t } }), /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("回看天数"), /* @__PURE__ */ React.createElement("input", { ...field("days"), type: "number", min: "1", max: "3650", step: "1", required: true }))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "row" }, /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      type: "checkbox",
-      disabled: busy || !scheduled,
-      checked: scheduled && values.resident,
-      onChange: (event) => change({ resident: event.target.checked })
-    }
-  ), t("DSH 在线期间也按频率运行")), /* @__PURE__ */ React.createElement("div", { className: "small muted" }, values.interval === "" ? t("请填写 15 到 525600 分钟的间隔。") : !scheduled ? topic ? t("仅手动运行。") : t("首次运行后仅手动运行。") : values.resident ? t("打开或重连时检查到期专题，在线期间继续按期运行。") : t("仅在打开或重连 DSH 时运行到期专题，也可随时手动运行。"))), /* @__PURE__ */ React.createElement(ModelConsent, { ...{ model, values, change, busy, t } })), !topic && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "row" }, !ready && /* @__PURE__ */ React.createElement("button", { className: "primary", type: "submit", disabled: busy || !question }, t("生成计划（免费）")), /* @__PURE__ */ React.createElement("button", { type: "button", disabled: busy || !question || !model?.search, onClick: () => plan(true) }, t("DSH 联网找源（本次）")), searchNote && /* @__PURE__ */ React.createElement("span", { role: "status", className: "muted small" }, searchNote)), /* @__PURE__ */ React.createElement("div", { className: "muted small" }, model?.search ? t("本次找源会将问题发送给 DSH 配置的检索服务，可能计费。") : t("DSH 检索不可用，可手动添加信源。")), feedback("plan"), ready && /* @__PURE__ */ React.createElement(Candidates, { ...{ choices, setChoices, manual, setManual, busy, t } })), ready && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("排除关键词"), /* @__PURE__ */ React.createElement("input", { ...field("exclude"), maxLength: 500 })), /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("站内提醒关键词"), /* @__PURE__ */ React.createElement("input", { ...field("notify"), maxLength: 500 }))), /* @__PURE__ */ React.createElement("div", { className: "small muted" }, t("逗号分隔，命中任一词即生效，留空关闭。提醒只匹配文字，不核实事实。")), /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, t("高级选项 · 分组与整理指令")), /* @__PURE__ */ React.createElement("div", { className: "stack" }, /* @__PURE__ */ React.createElement("label", null, t("分组"), /* @__PURE__ */ React.createElement("input", { ...field("group"), maxLength: 80 })), /* @__PURE__ */ React.createElement("label", null, t("专题整理指令"), /* @__PURE__ */ React.createElement(
-    "textarea",
-    {
-      ...field("instructions"),
-      rows: 3,
-      maxLength: 4e3,
-      placeholder: t("例如，将官方声明和实际测试分开列出")
-    }
-  )))), feedback("save"), /* @__PURE__ */ React.createElement("div", { className: "row submit-strip" }, /* @__PURE__ */ React.createElement("span", { className: "grow small muted" }, values.auto ? values.discoverOnRun ? "模型与检索 · 可能计费" : "模型整理 · 可能计费" : "只在本机比对"), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "primary", disabled: busy }, topic ? t("保存修改") : t("创建并立即运行")))));
-}
-var maxBytes = 1024 * 1024;
-function checkText(content, t) {
-  if (content.length > maxBytes || new TextEncoder().encode(content).byteLength > maxBytes) {
-    throw new Error(t("文本超过 1 MiB，请分批导入。"));
-  }
-  if (!content.trim()) throw new Error(t("请先粘贴或选择文本。"));
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(content)) throw new Error(t("只支持 UTF-8 字幕或纯文本文件。"));
-}
-function detectText(content) {
-  if (/^\s*WEBVTT(?:\s|$)/.test(content)) return "vtt";
-  if (/^\s*(?:\d+[ \t]*\r?\n)?\d{2,3}:\d\d:\d\d[,.]\d{3}\s+-->/.test(content)) return "srt";
-  return "text";
-}
-async function readTextFile(file, previousFormat, t) {
-  const ext = file.name.split(".").pop().toLowerCase();
-  if (!["srt", "vtt", "txt"].includes(ext) && file.type !== "text/plain") {
-    throw new Error(t("只支持 UTF-8 字幕或纯文本文件。"));
-  }
-  if (file.size > maxBytes) throw new Error(t("文本超过 1 MiB，请分批导入。"));
-  let content;
-  try {
-    content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-  } catch {
-    throw new Error(t("只支持 UTF-8 字幕或纯文本文件。"));
-  }
-  checkText(content, t);
-  const format = ext === "vtt" || ext === "srt" ? ext : previousFormat === "pdf" || previousFormat === "frame" ? previousFormat : detectText(content);
-  return { content, format };
-}
-function sourceRequest(topic, source, importing, values, t) {
-  const url = source?.url ?? values.url.trim();
-  const title = values.title.trim();
-  const base = { topic: topic.id, url, ...title && { title } };
-  if (!importing) return {
-    action: "source",
-    ...base,
-    priority: Number(values.priority),
-    ...values.kind && { kind: values.kind }
-  };
-  const { content, format } = values;
-  checkText(content, t);
-  const author = values.author.trim();
-  const input = {
-    action: "import",
-    ...base,
-    ...source && { source: source.id },
-    content,
-    format: format === "pdf" ? "text" : format,
-    ...author && { author }
-  };
-  const positions = format === "pdf" ? ["page"] : format === "srt" || format === "vtt" ? ["part"] : ["part", "start", "end"];
-  for (const name2 of positions) {
-    if (values[name2] != null && values[name2] !== "") input[name2] = Number(values[name2]);
-  }
-  if (input.end != null && (input.start == null || input.end <= input.start)) {
-    throw new Error(t("请填写起始秒数，结束时间应晚于起始时间。"));
-  }
-  return input;
-}
-function ImportFields({ values, field, change, operation, t }) {
-  const { run, busy, feedback } = operation;
-  const { format, content } = values;
-  const subtitle = format === "srt" || format === "vtt";
-  function selectFile(event) {
-    const input = event.target;
-    const file = input.files?.[0];
-    if (!file) return;
-    run("read", async () => {
-      try {
-        change(await readTextFile(file, format, t));
-      } catch (error) {
-        input.value = "";
-        throw error;
-      }
-    });
-  }
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("资料类型"), /* @__PURE__ */ React.createElement("select", { ...field("format") }, /* @__PURE__ */ React.createElement("option", { value: "text" }, t("纯文本摘录")), /* @__PURE__ */ React.createElement("option", { value: "pdf" }, t("PDF 摘录")), /* @__PURE__ */ React.createElement("option", { value: "srt" }, t("SRT 字幕")), /* @__PURE__ */ React.createElement("option", { value: "vtt" }, t("VTT 字幕")), /* @__PURE__ */ React.createElement("option", { value: "frame" }, t("人工画面记录")))), /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("选择文本文件（选填）"), /* @__PURE__ */ React.createElement("input", { type: "file", accept: ".txt,.srt,.vtt,text/plain,text/vtt", disabled: busy, onChange: selectFile }))), feedback("read"), /* @__PURE__ */ React.createElement("label", null, t("内容"), /* @__PURE__ */ React.createElement(
-    "textarea",
-    {
-      rows: 6,
-      value: content,
-      disabled: busy,
-      required: true,
-      placeholder: format === "frame" ? t("写下你在这段画面中直接看到的内容") : t("粘贴文本，或选择 SRT、VTT、TXT 文件填入"),
-      onChange: (event) => {
-        const text = event.target.value;
-        change({ content: text, ...!content && format === "text" && { format: detectText(text) } });
-      }
-    }
-  ), /* @__PURE__ */ React.createElement("span", { className: "small muted" }, subtitle ? t("最多 1 MiB、5000 段。沿用字幕时间码。") : t("仅导入文本，单条摘录或画面记录最多 8000 字。"), " ", t("导入正文不发给模型。"))), /* @__PURE__ */ React.createElement("div", { className: "row" }, format === "pdf" ? /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("PDF 文件页序（从 1 开始）"), /* @__PURE__ */ React.createElement("input", { ...field("page"), type: "number", required: true, min: "1", max: "1000000", step: "1" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("分集 / 分 P（选填）"), /* @__PURE__ */ React.createElement("input", { ...field("part"), type: "number", min: "1", max: "1000000", step: "1" })), !subtitle && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { className: "grow" }, format === "frame" ? t("起始秒数（必填）") : t("起始秒数（选填）"), /* @__PURE__ */ React.createElement("input", { ...field("start"), type: "number", min: "0", step: "any", required: format === "frame" || !!values.end })), /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("结束秒数（选填）"), /* @__PURE__ */ React.createElement("input", { ...field("end"), type: "number", min: "0", step: "any" }))))));
-}
-function GitHubAccess({ topic, source, call: call3, done, operation, t }) {
-  const input = React.useRef(null);
-  const { run, busy, feedback } = operation;
-  const action = source.authorized ? "revoke" : "grant";
-  function submit(event) {
-    event.preventDefault();
-    run(action, async () => {
-      const request = { action, topic: topic.id, source: source.id };
-      if (action === "grant") {
-        request.token = input.current.value.trim();
-        input.current.value = "";
-        if (!request.token) throw new Error();
-      }
-      await done(await call3(request));
-    });
-  }
-  return /* @__PURE__ */ React.createElement("details", { className: "box", open: !!source.authorized, onToggle: (event) => {
-    if (!event.currentTarget.open && input.current) input.current.value = "";
-  } }, /* @__PURE__ */ React.createElement("summary", null, t("GitHub 只读授权"), " · ", source.authorized ? t("已连接") : t("未连接")), /* @__PURE__ */ React.createElement("form", { className: "stack", autoComplete: "off", onSubmit: submit }, /* @__PURE__ */ React.createElement("div", { className: "small muted" }, /* @__PURE__ */ React.createElement("bdi", null, topic.title), " · ", /* @__PURE__ */ React.createElement("bdi", { dir: "ltr" }, source.url), /* @__PURE__ */ React.createElement("br", null), t("仅本专题可读取该仓库的发布说明。授权内容不发给模型。令牌由 DSH 凭据服务保管。")), source.authorized ? /* @__PURE__ */ React.createElement("div", { className: "warn small" }, t("已授权的仓库不能补录资料。"), " ", t("撤销后停止授权读取。此前通过授权读取的历史保留在本地，标记为受限。")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "small" }, t("请在 GitHub 自行创建 fine-grained PAT，仅选此仓库，权限设为 Contents: read。不要发到聊天中。")), /* @__PURE__ */ React.createElement("label", null, t("GitHub 个人访问令牌"), /* @__PURE__ */ React.createElement("input", { ref: input, type: "password", required: true, autoComplete: "off", spellCheck: false, disabled: busy }))), feedback("grant", "revoke"), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { type: "submit", disabled: busy }, source.authorized ? t("撤销本专题授权") : t("连接仓库")))));
-}
-function SourceForm({ topic, source, call: call3, done, t }) {
-  const operation = useOperation(t);
-  const { busy, run, feedback, clear } = operation;
-  const [importing, setImporting] = React.useState(!!source);
-  const { values, field, change } = useFields({
-    url: source?.url ?? "",
-    title: "",
-    kind: "",
-    priority: 1,
-    author: "",
-    content: "",
-    format: "text"
-  }, busy);
-  function submit(event) {
-    event.preventDefault();
-    run("save", async () => {
-      const request = sourceRequest(topic, source, importing, values, t);
-      await done(await call3(request));
-    });
-  }
-  return /* @__PURE__ */ React.createElement("div", { className: "stack", "aria-busy": busy }, !source && /* @__PURE__ */ React.createElement("div", { className: "row", role: "group", "aria-label": t("添加方式") }, [false, true].map((mode) => /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      key: String(mode),
-      type: "button",
-      disabled: busy,
-      "aria-pressed": mode === importing,
-      className: mode === importing ? "" : "quiet",
-      onClick: () => {
-        clear();
-        setImporting(mode);
-      }
-    },
-    mode ? t("导入字幕或摘录") : t("添加网址")
-  ))), source?.kind === "github" && /* @__PURE__ */ React.createElement(GitHubAccess, { key: `${topic.id}:${source.id}`, ...{ topic, source, call: call3, done, operation, t } }), !source?.authorized && /* @__PURE__ */ React.createElement("form", { className: "stack", onSubmit: submit }, /* @__PURE__ */ React.createElement("label", null, t("原件网址"), /* @__PURE__ */ React.createElement("input", { ...field("url"), type: "url", dir: "ltr", required: true, readOnly: !!source, spellCheck: false, placeholder: "https://" })), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("标题（选填）"), /* @__PURE__ */ React.createElement("input", { ...field("title"), maxLength: 500, placeholder: source?.title })), importing && /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("作者（选填）"), /* @__PURE__ */ React.createElement("input", { ...field("author"), maxLength: 200 }))), importing ? /* @__PURE__ */ React.createElement(ImportFields, { ...{ values, field, change, operation, t } }) : /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("信源类型"), /* @__PURE__ */ React.createElement("select", { ...field("kind") }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("自动识别")), /* @__PURE__ */ React.createElement("option", { value: "web" }, t("网页")), /* @__PURE__ */ React.createElement("option", { value: "feed" }, t("RSS / Atom 订阅")), /* @__PURE__ */ React.createElement("option", { value: "github" }, t("GitHub 版本发布")), /* @__PURE__ */ React.createElement("option", { value: "link" }, t("仅保存链接")))), /* @__PURE__ */ React.createElement("label", { className: "grow" }, t("优先级"), /* @__PURE__ */ React.createElement("select", { ...field("priority") }, /* @__PURE__ */ React.createElement("option", { value: "2" }, t("高")), /* @__PURE__ */ React.createElement("option", { value: "1" }, t("普通")), /* @__PURE__ */ React.createElement("option", { value: "0" }, t("低"))))), feedback("save"), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { type: "submit", className: "primary", disabled: busy }, importing ? t("导入资料") : t("添加信源")))));
-}
-var english = {
-  "专题模型": "Topic model",
-  "跟随 DSH 默认": "Follow DSH default",
-  "模型默认": "Model default",
-  "推理强度": "Reasoning effort",
-  "未配置": "Not configured",
-  "读取模型列表": "Loading models",
-  "用所选模型自动整理新证据": "Use this model to analyze new evidence",
-  "用于检索规划、整理和追问。仅对本专题生效，不会改动 DSH 默认模型。": "Used for planning searches, analysis and follow-ups. Only affects this topic.",
-  "专题问题、整理指令和公开正文摘录会发送给所选模型。不继承会话设置、上下文或工具权限。": "The selected model receives your question, instructions and public excerpts. Session settings, context and tools are excluded.",
-  "授权失败，请检查令牌、仓库权限和 DSH 凭据服务。": "Could not connect. Check the token, repository permissions and DSH credential service.",
-  "操作失败，请重试。": "Something went wrong. Please try again.",
-  "处理中…": "Working…",
-  "手动检查": "Manual",
-  "每小时": "Hourly",
-  "每 6 小时": "Every 6 hours",
-  "每 12 小时": "Every 12 hours",
-  "每天": "Daily",
-  "每周": "Weekly",
-  "每 30 天": "Every 30 days",
-  "检查频率": "Check frequency",
-  "自定义": "Custom",
-  "间隔（分钟）": "Interval (min)",
-  "DSH 在线期间也按频率运行": "Also run on schedule while DSH is online",
-  "请填写 15 到 525600 分钟的间隔。": "Enter an interval of 15 to 525,600 minutes.",
-  "仅手动运行。": "Run manually only.",
-  "首次运行后仅手动运行。": "Run manually after the initial check.",
-  "打开或重连时检查到期专题，在线期间继续按期运行。": "Check due topics when DSH opens or reconnects and continue on schedule while online.",
-  "仅在打开或重连 DSH 时运行到期专题，也可随时手动运行。": "Due topics run when you open or reconnect to DSH. You can also run them manually at any time.",
-  "每轮用 DSH 默认模型整理": "Summarize each run with the default DSH model",
-  "每轮联网找源": "Search for sources on every run",
-  "模型拟定检索词，最多再读前 3 个公开信源。": "The model selects search terms. Up to three top public results are read.",
-  "仅检查指定信源。": "Check specified sources only.",
-  "专题问题、整理指令和公开正文摘录会发送给默认模型。不继承会话设置、上下文或工具权限。": "The default model receives your question, instructions and excerpts of public content. Session settings, context and tool permissions do not carry over.",
-  "检索词会发送给搜索服务商。每轮最多调用模型 2 次、检索 1 次，可能收费。": "The search provider receives search terms. Up to two model calls and one search per run may incur charges.",
-  "每轮最多调用模型 1 次，可能收费。": "Up to one model call per run. Charges may apply.",
-  "默认模型当前不可用。": "The default model is currently unavailable.",
-  "DSH 检索当前不可用。": "DSH search is currently unavailable.",
-  "候选信源": "Suggested sources",
-  "已选": "Selected",
-  "手动添加信源": "Add sources manually",
-  "每行一个网址，自动识别类型": "One URL per line. Source types are detected automatically.",
-  "没有新的候选信源": "No new suggestions",
-  "新增候选信源": "New suggestions",
-  "请填写专题名称和关注问题。": "Enter a topic name and a question.",
-  "请指定至少一个信源，或开启每轮联网找源。": "Specify at least one source or turn on search for each run.",
-  "专题名称": "Topic name",
-  "关注问题": "Question to follow",
-  "例如，跟踪这个仓库的 Windows 离线支持，每天检查一次": "For example, check this repository daily for offline support on Windows.",
-  "生成计划（免费）": "Create plan (free)",
-  "DSH 联网找源（本次）": "Search online once with DSH",
-  "本次找源会将问题发送给 DSH 配置的检索服务，可能计费。": "This search sends your question to the service configured in DSH. Charges may apply.",
-  "DSH 检索不可用，可手动添加信源。": "DSH search is unavailable. You can add sources manually.",
-  "专题模式": "Topic mode",
-  "跟踪进展": "Track updates",
-  "深入学习": "Study in depth",
-  "回看天数": "Lookback (days)",
-  "排除关键词": "Keywords to exclude",
-  "站内提醒关键词": "In-app alert keywords",
-  "逗号分隔，命中任一词即生效，留空关闭。提醒只匹配文字，不核实事实。": "Separate keywords with commas. Any match counts. Leave blank to disable. Alerts match text without verifying claims.",
-  "高级选项 · 分组与整理指令": "Advanced · Group and instructions",
-  "分组": "Group",
-  "专题整理指令": "Topic instructions",
-  "例如，将官方声明和实际测试分开列出": "For example, list official statements and test results separately.",
-  "保存修改": "Save changes",
-  "创建并立即运行": "Create and run now",
-  "文本超过 1 MiB，请分批导入。": "Text exceeds 1 MiB. Split it into smaller batches.",
-  "请先粘贴或选择文本。": "Paste text or choose a text file first.",
-  "只支持 UTF-8 字幕或纯文本文件。": "Use UTF-8 subtitles or plain text files only.",
-  "请填写起始秒数，结束时间应晚于起始时间。": "Enter a start time and make sure the end time is later.",
-  "资料类型": "Material type",
-  "纯文本摘录": "Plain text excerpt",
-  "PDF 摘录": "PDF excerpt",
-  "SRT 字幕": "SRT subtitles",
-  "VTT 字幕": "VTT subtitles",
-  "人工画面记录": "Manual visual observation",
-  "选择文本文件（选填）": "Text file (optional)",
-  "内容": "Content",
-  "写下你在这段画面中直接看到的内容": "Describe what you saw in this part of the video.",
-  "粘贴文本，或选择 SRT、VTT、TXT 文件填入": "Paste text or choose an SRT, VTT or TXT file.",
-  "最多 1 MiB、5000 段。沿用字幕时间码。": "Up to 1 MiB and 5,000 cues. Original timestamps are preserved.",
-  "仅导入文本，单条摘录或画面记录最多 8000 字。": "Text only. Up to 8,000 characters per excerpt or observation.",
-  "导入正文不发给模型。": "Imported text stays out of model requests.",
-  "PDF 文件页序（从 1 开始）": "Page in the PDF (starting at 1)",
-  "分集 / 分 P（选填）": "Episode or part (optional)",
-  "起始秒数（必填）": "Start in seconds (required)",
-  "起始秒数（选填）": "Start in seconds (optional)",
-  "结束秒数（选填）": "End in seconds (optional)",
-  "GitHub 只读授权": "Read-only GitHub access",
-  "已连接": "Connected",
-  "未连接": "Disconnected",
-  "仅本专题可读取该仓库的发布说明。授权内容不发给模型。令牌由 DSH 凭据服务保管。": "Only this topic may read release notes from this repository. Authorized content stays out of model requests. The DSH credential service stores the token.",
-  "已授权的仓库不能补录资料。": "Manual imports are disabled while this repository is connected.",
-  "撤销后停止授权读取。此前通过授权读取的历史保留在本地，标记为受限。": "Revoking access stops further authorized reads. Previously retrieved history stays local and is marked restricted.",
-  "请在 GitHub 自行创建 fine-grained PAT，仅选此仓库，权限设为 Contents: read。不要发到聊天中。": "Create a fine-grained PAT on GitHub. Select only this repository and grant read-only access to Contents. Never share the token in chat.",
-  "GitHub 个人访问令牌": "GitHub personal access token",
-  "撤销本专题授权": "Revoke access for this topic",
-  "连接仓库": "Connect repository",
-  "添加方式": "Add a source by",
-  "导入字幕或摘录": "Import subtitles or excerpts",
-  "添加网址": "Add URL",
-  "原件网址": "Original URL",
-  "标题（选填）": "Title (optional)",
-  "作者（选填）": "Author (optional)",
-  "信源类型": "Source type",
-  "自动识别": "Detect automatically",
-  "网页": "Web page",
-  "RSS / Atom 订阅": "RSS / Atom feed",
-  "GitHub 版本发布": "GitHub releases",
-  "仅保存链接": "Save link only",
-  "优先级": "Priority",
-  "高": "High",
-  "普通": "Normal",
-  "低": "Low",
-  "导入资料": "Import material",
-  "添加信源": "Add source"
-};
-
-// ui/shared.jsx
-var catalog = {
-  "观测站": "Observatory",
-  "全部专题": "All topics",
-  "长期跟进一个问题，随时回到原件。": "Follow a question over time and return to its sources.",
-  "新建专题": "New topic",
-  "你想持续关注什么？": "What would you like to follow?",
-  "说出目标，或贴一个网址。先确认信源和频率，再开始第一次检查。": "Describe a goal or paste a link. Review the sources and schedule before the first check.",
-  "创建第一个专题": "Create your first topic",
-  "也可以从这些问题开始": "Try a question",
-  "搜索专题": "Search topics",
-  "未读": "Unread",
-  "已归档": "Archived",
-  "需留意": "Needs attention",
-  "全部分组": "All groups",
-  "稍后看": "Read later",
-  "待核线索": "Leads",
-  "条未读": "unread",
-  "个专题": "topics",
-  "暂停": "Pause",
-  "恢复": "Resume",
-  "立即运行": "Run now",
-  "已暂停": "Paused",
-  "正在检查": "Checking",
-  "置顶": "Pin",
-  "取消置顶": "Unpin",
-  "这里暂时没有专题": "No topics here",
-  "清除筛选": "Reset filters",
-  "读取中": "Loading",
-  "重试": "Retry",
-  "证据": "Evidence",
-  "复制链接": "Copy link",
-  "复制摘录": "Copy excerpt",
-  "已复制": "Copied",
-  "当前": "Current",
-  "历史": "History",
-  "已整理": "Analyzed",
-  "添加信源或资料": "Add a source or material",
-  "补充资料与授权": "Add material or manage access",
-  "调整专题": "Edit topic",
-  "有更新": "Updated",
-  "无变化": "Unchanged",
-  "检查不完整": "Partial check",
-  "检查失败": "Check failed",
-  "上次中断": "Interrupted",
-  "手动资料": "Manual sources",
-  "等待检查": "Awaiting check",
-  "暂无可读正文": "No readable text",
-  "总览": "Overview",
-  "资料": "Records",
-  "追问": "Ask",
-  "信源与任务": "Sources and runs",
-  "布局与笔记": "Layout and notes",
-  "标为已读": "Mark as read",
-  "全部已读": "Mark all read",
-  "全部": "All",
-  "星标": "Starred",
-  "上页": "Previous",
-  "下页": "Next",
-  "查看全部": "View all",
-  "最近变化": "Recent changes",
-  "当前答案": "Current answer",
-  "学习路径": "Study guide",
-  "信源": "Sources",
-  "记录": "Records",
-  "我的笔记": "My notes",
-  "保存": "Save",
-  "撤销": "Undo",
-  "取消": "Cancel",
-  "关闭": "Close",
-  "归档": "Archive",
-  "阅读原件": "Read original",
-  "关键词提醒": "Keyword alerts",
-  "证据检索": "Search excerpts",
-  "用模型回答": "Ask model",
-  "智能整理": "Analyze",
-  "阅读清单": "Reading list",
-  "其他出处": "Other sources",
-  "来源": "Source",
-  "时间线": "Timeline",
-  "对照表": "Table",
-  "分布": "Distribution",
-  "筛选": "Filter",
-  "采集": "Captured",
-  "发布": "Published",
-  "版本": "Version",
-  "补充资料": "Add material"
-};
-function useMemory(key, fallback) {
-  const slot = "observatory:" + key;
-  const load = () => {
-    try {
-      return JSON.parse(sessionStorage.getItem(slot)) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  };
-  const [value, setValue] = React.useState(() => ({ slot, data: load() }));
-  let data = value.data;
-  if (value.slot !== slot) {
-    data = load();
-    setValue({ slot, data });
-  }
-  return [data, (next) => {
-    const updated = typeof next === "function" ? next(data) : next;
-    try {
-      sessionStorage.setItem(slot, JSON.stringify(updated));
-    } catch {
-    }
-    setValue({ slot, data: updated });
-  }];
-}
-var paths2 = {
-  scope: "M4 12l-1 0 1 3 3-1M6 10l12-6 3 7-13 4zM17 4l3.5 8M12 14l-5 7m5-7 5 7",
-  arrow: "M5 12h14m-6-6 6 6-6 6",
-  back: "M19 12H5m6-6-6 6 6 6",
-  link: "M14 4h6v6m0-6L10 14m9-1v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5",
-  add: "M5 12h14M12 5v14",
-  close: "M5 5l14 14M5 19 19 5",
-  check: "M5 12l4 4L20 5",
-  release: "M3 4h8L21 14l-7 7L3 11zM8 8h.1",
-  book: "M12 6Q7 3 3 5v14q4-2 9 1 5-3 9-1V5q-4-2-9 1v14",
-  rss: "M5 19h.1M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16",
-  play: "M7 4v16l13-8z",
-  edit: "M4 16 16 4l4 4L8 20H4zm10-10 4 4",
-  evidence: "M4 6h16M4 12h16M4 18h10"
-};
-function Glyph({ name: name2, size = 16 }) {
-  return /* @__PURE__ */ React.createElement("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("path", { d: paths2[name2] }));
-}
-var stamp2 = (value) => value ? new Date(value).toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
-var stateName = (k) => ({ updated: "有更新", analyzed: "已整理", unchanged: "无变化", partial: "检查不完整", failed: "检查失败", running: "正在检查", manual: "手动资料", interrupted: "上次中断", noMaterial: "暂无可读正文" })[k] || "等待检查";
-var scopeName = (k) => ({ link: "仅链接", summary: "仅摘要", title: "仅标题", subtitle: "导入字幕", frame: "用户画面核对", manual: "手动摘录", transcript: "文字稿", excerpt: "正文摘录" })[k] || k;
-function Modal({ children, title, close, side }) {
-  const ref = React.useRef();
-  React.useEffect(() => {
-    const dialog = ref.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return /* @__PURE__ */ React.createElement(
-    "dialog",
-    {
-      ref,
-      className: side ? "drawer" : "",
-      "aria-label": title,
-      onCancel: (e) => {
-        e.preventDefault();
-        close();
-      },
-      onClick: (e) => {
-        if (e.target === ref.current) close();
-      }
-    },
-    /* @__PURE__ */ React.createElement("div", { className: "dialog-inner" }, /* @__PURE__ */ React.createElement("div", { className: "row dialog-head" }, /* @__PURE__ */ React.createElement("h2", { className: "grow" }, title), /* @__PURE__ */ React.createElement("button", { className: "quiet", "aria-label": "关闭", onClick: close }, /* @__PURE__ */ React.createElement(Glyph, { name: "close" }))), /* @__PURE__ */ React.createElement("div", { className: "dialog-body" }, children))
-  );
-}
-function Original2({ value: r }) {
-  return /* @__PURE__ */ React.createElement("a", { className: "ref", href: r.href, title: r.hint || r.href, target: "_blank", rel: "noreferrer noopener" }, r.label, /* @__PURE__ */ React.createElement(Glyph, { name: "link", size: 13 }));
-}
-function Cite({ value, open, t, count }) {
-  if (!value) return null;
-  return /* @__PURE__ */ React.createElement("span", { className: "row citations" }, /* @__PURE__ */ React.createElement(Original2, { value }), /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => open(value) }, /* @__PURE__ */ React.createElement(Glyph, { name: "evidence", size: 14 }), t("证据"), count > 1 ? ` ${count}` : ""));
-}
-function Copy({ label, text, t }) {
-  const [done, set] = React.useState("");
-  return /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      set(t("已复制"));
-    } catch {
-      set("请选中文字复制");
-    }
-  } }, done || t(label));
-}
-function Highlight({ text, range }) {
-  if (!range) return text;
-  const [start, end] = range, value = text.trim();
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, value.slice(0, start), /* @__PURE__ */ React.createElement("mark", null, value.slice(start, end)), value.slice(end));
-}
-function Evidence({ target, call: call3, close, t }) {
-  const [versions, set] = React.useState([]), [more, setMore] = React.useState(false), [err, fail] = React.useState("");
-  const [next, setNext] = React.useState(0);
-  const [busy, setBusy] = React.useState(false);
-  async function load(offset = 0) {
-    setBusy(true);
-    fail("");
-    try {
-      const result = await call3({ action: "evidence", topic: target.topic, event: target.event, version: target.version, offset });
-      if (!offset && !result.versions.some((v) => v.refs.some((r) => r.id === target.ref))) throw new Error("此版本没有找到所引片段");
-      set((prev) => offset ? [...prev, ...result.versions.filter((v) => !prev.some((row) => row.id === v.id))] : result.versions);
-      setNext(result.nextOffset);
-      setMore(result.more);
-    } catch (e) {
-      fail(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  React.useEffect(() => {
-    void load();
-  }, [target]);
-  return /* @__PURE__ */ React.createElement(Modal, { title: t("证据"), close, side: true }, /* @__PURE__ */ React.createElement("div", { className: "stack" }, err && /* @__PURE__ */ React.createElement("div", { className: "error" }, err), [...versions].sort((a, b) => Number(b.id === target.version) - Number(a.id === target.version)).map((v) => {
-    const r = v.refs[0];
-    return /* @__PURE__ */ React.createElement("section", { className: "stack version", key: v.id }, /* @__PURE__ */ React.createElement("div", { className: "row small muted" }, /* @__PURE__ */ React.createElement("span", { className: v.current ? "pill" : "" }, t(v.current ? "当前" : "历史"), " · #", v.id), r.reason, " · ", scopeName(r.scope), r.private ? " · 本机保留" : ""), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h3", null, r.title), /* @__PURE__ */ React.createElement("div", { className: "muted small" }, r.author || new URL(r.url).hostname, " · ", r.sourceTitle)), r.invalid && /* @__PURE__ */ React.createElement("p", { className: "warn" }, r.invalid), /* @__PURE__ */ React.createElement("div", { className: "muted small" }, r.published ? `发布 ${stamp2(r.published)} · ` : r.updated ? `原件更新 ${stamp2(r.updated)} · ` : "", t("采集"), " ", stamp2(r.captured), /* @__PURE__ */ React.createElement("br", null), v.method, " · ", /* @__PURE__ */ React.createElement("a", { href: v.sourceUrl, rel: "noreferrer", target: "_blank" }, new URL(v.sourceUrl).hostname)), r.origin && /* @__PURE__ */ React.createElement("span", null, "此材料标注了", /* @__PURE__ */ React.createElement("a", { href: r.origin, rel: "noreferrer", target: "_blank" }, "转载来源"), "，不计独立依据。"), [...v.refs].sort((a, b) => Number(b.id === target.ref) - Number(a.id === target.ref)).map((q) => /* @__PURE__ */ React.createElement("div", { className: "stack passage" + (q.id === target.ref ? " chosen" : ""), key: q.id }, q.quote.section && /* @__PURE__ */ React.createElement("b", null, q.quote.section), q.quote.start != null && /* @__PURE__ */ React.createElement("div", { className: "small muted" }, q.quote.part ? `P${q.quote.part} · ` : "", q.quote.start, "s ", q.quote.end != null ? `– ${q.quote.end}s` : ""), q.quote.text && /* @__PURE__ */ React.createElement("blockquote", null, /* @__PURE__ */ React.createElement("span", { className: "muted" }, q.quote.prefix, " "), /* @__PURE__ */ React.createElement(Highlight, { text: q.quote.text, range: q.id === target.ref && target.highlight }), /* @__PURE__ */ React.createElement("span", { className: "muted" }, " ", q.quote.suffix)), /* @__PURE__ */ React.createElement("div", { className: "row small" }, /* @__PURE__ */ React.createElement(Original2, { value: q }), /* @__PURE__ */ React.createElement(Copy, { label: "复制链接", text: q.href, t }), q.quote.text && /* @__PURE__ */ React.createElement(Copy, { label: "复制摘录", text: q.quote.text, t })), q.hint && /* @__PURE__ */ React.createElement("small", { className: "muted" }, q.hint))));
-  }), busy && /* @__PURE__ */ React.createElement("progress", null), more && /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => load(next) }, "更早版本")));
-}
-
-// ui/panel.jsx
-var tabs = { home: "总览", records: "资料", ask: "追问", sources: "信源与任务", settings: "布局与笔记" };
-var section = { summary: "当前答案", changes: "最近变化", alerts: "关键词提醒", records: "阅读清单", notes: "我的笔记" };
-var interval = (n) => !n ? "仅手动" : n % 1440 === 0 ? `每 ${n / 1440} 天` : n % 60 === 0 ? `每 ${n / 60} 小时` : `每 ${n} 分钟`;
-function Entry3({ item, ctx, compact = false }) {
-  const { ref: r, before } = item, { mutate, evidence, t, choose, selected } = ctx;
-  const mark = (patch) => mutate({ action: "mark", event: item.id, through: ctx.page.stats.through, ...patch });
-  return /* @__PURE__ */ React.createElement("article", { className: "entry" }, /* @__PURE__ */ React.createElement("div", { className: "row small muted" }, item.unread && /* @__PURE__ */ React.createElement("span", { className: "dot", title: t("未读") }), r.private && /* @__PURE__ */ React.createElement("span", { className: "pill" }, "本机"), /* @__PURE__ */ React.createElement("span", null, r.sourceTitle), "· ", scopeName(r.scope), " · ", r.reason, " ", r.clue && /* @__PURE__ */ React.createElement("span", { className: "warn" }, t("待核线索")), /* @__PURE__ */ React.createElement("span", { className: "grow" }), /* @__PURE__ */ React.createElement("time", { title: `发现 ${stamp2(item.first)}` }, r.published ? `发布 ${stamp2(r.published)}` : r.updated ? `更新 ${stamp2(r.updated)}` : `采集 ${stamp2(r.captured)}`)), /* @__PURE__ */ React.createElement("h3", null, r.title), r.invalid && /* @__PURE__ */ React.createElement("p", { className: "warn" }, r.invalid), before && /* @__PURE__ */ React.createElement("div", { className: "previous" }, /* @__PURE__ */ React.createElement("p", { className: "clamp" }, "之前 · ", before.quote.text || before.title), /* @__PURE__ */ React.createElement(Cite, { value: before, t, open: evidence })), r.quote.text && /* @__PURE__ */ React.createElement("p", { className: compact ? "clamp" : "" }, before ? "现在 · " : "", r.quote.text), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement(Cite, { value: r, t, count: item.count, open: evidence }), item.copies > 0 && /* @__PURE__ */ React.createElement("span", { className: "muted small" }, item.origins, " 份直接原件 · ", item.copies, " 份转载"), /* @__PURE__ */ React.createElement("span", { className: "grow" }), !compact && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "quiet", "aria-pressed": selected.includes(item.id), onClick: () => choose(item.id) }, selected.includes(item.id) ? "已选" : "选入追问"), /* @__PURE__ */ React.createElement("button", { className: "quiet", "aria-label": "星标", "aria-pressed": item.star, onClick: () => mark({ star: !item.star }) }, item.star ? "★" : "☆")), /* @__PURE__ */ React.createElement("button", { className: "quiet", "aria-pressed": item.later, onClick: () => mark({ later: !item.later }) }, t(item.later ? "取消稍后看" : "稍后看")), /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => mark({ read: item.unread }) }, t(item.unread ? "标为已读" : "标为未读"))), !compact && item.passages?.length > 1 && /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, "展开章节 · ", item.passages.length, " 段"), /* @__PURE__ */ React.createElement(Passages, { refs: item.passages, ctx })));
-}
-function Passages({ refs, ctx }) {
-  return refs.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "passage" }, /* @__PURE__ */ React.createElement("div", { className: "muted small" }, r.quote.section || r.title, " · ", scopeName(r.scope)), r.invalid && /* @__PURE__ */ React.createElement("span", { className: "warn" }, r.invalid), /* @__PURE__ */ React.createElement("p", null, r.quote.text), /* @__PURE__ */ React.createElement(Cite, { value: r, open: ctx.evidence, t: ctx.t })));
-}
-function Answer({ answer, ctx }) {
-  return /* @__PURE__ */ React.createElement("div", { className: "stack" }, /* @__PURE__ */ React.createElement("div", { className: "muted small" }, answer.provider, " / ", answer.model, " ", answer.effort, " · 依据 ", answer.count, " 段公开摘录整理 ", stamp2(answer.created)), answer.lines.map((line, i) => /* @__PURE__ */ React.createElement("div", { key: i, className: line.stale ? "previous" : "" }, line.stale && /* @__PURE__ */ React.createElement("div", { className: "warn" }, "引用已变化，此条仅供回看"), /* @__PURE__ */ React.createElement("p", null, line.text), /* @__PURE__ */ React.createElement("div", { className: "row" }, line.refs.map((ref) => /* @__PURE__ */ React.createElement(Cite, { key: ref.id, value: ref, open: ctx.evidence, t: ctx.t }))))), answer.unknown && /* @__PURE__ */ React.createElement("p", { className: "box" }, "待查 · ", answer.unknown));
-}
-function Summary({ ctx }) {
-  const { page, t, call: call3, mutate, busy, model } = ctx, { topic, latest, summary } = page;
-  const [older, setOlder] = React.useState(), [error, fail] = React.useState("");
-  const shown = older || summary;
-  const go = async (offset) => {
-    try {
-      setOlder(offset ? await call3({ action: "summary", topic: topic.id, offset }) : null);
-    } catch (e) {
-      fail(e.message);
-    }
-  };
-  const study = topic.mode === "study";
-  return /* @__PURE__ */ React.createElement("section", { className: "summary stack" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("h2", { className: "grow" }, older ? `历史答案 · ${stamp2(older.created)}` : t(study ? "学习路径" : "当前答案")), older && /* @__PURE__ */ React.createElement("button", { onClick: () => go(0) }, "返回最新"), shown?.more && /* @__PURE__ */ React.createElement("button", { onClick: () => go(shown.offset + 1) }, "上一版"), older && /* @__PURE__ */ React.createElement("button", { onClick: () => go(shown.offset - 1) }, "下一版"), /* @__PURE__ */ React.createElement("button", { disabled: busy || topic.running || topic.archived || !model.available, title: `发送专题问题、指令与公开正文到 ${model.provider} / ${model.model}，可能计费`, onClick: () => mutate({ action: "analyze" }) }, t("智能整理"))), !page.runs[0]?.analyzing && (error || topic.analysisError) && /* @__PURE__ */ React.createElement("div", { className: "warn" }, "整理未完成 · ", error || topic.analysisError, "。可重试，已有摘录仍可查看。"), topic.pending > 0 && shown && /* @__PURE__ */ React.createElement("div", { className: "warn" }, "有待整理的新证据，以下保留上次结果。"), shown ? /* @__PURE__ */ React.createElement(Answer, { answer: shown, ctx }) : !latest.length ? /* @__PURE__ */ React.createElement("p", { className: "muted" }, topic.running ? "正在核对材料…" : "还没有可以支持判断的正文。可从信源与任务补充原件，或在资料中查看待核线索。") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "muted small" }, study ? "按原文章节阅读，展开资料可看其余段落。" : "以下是原件摘录，尚未作综合判断。"), study ? /* @__PURE__ */ React.createElement(Passages, { refs: studyPath(latest), ctx }) : latest.slice(0, 2).map(({ ref: r }) => /* @__PURE__ */ React.createElement("div", { key: r.id }, /* @__PURE__ */ React.createElement("b", null, r.title), /* @__PURE__ */ React.createElement("p", null, r.quote.text), /* @__PURE__ */ React.createElement(Cite, { value: r, open: ctx.evidence, t })))));
-}
-function studyPath(records) {
-  const refs = records.flatMap((r) => r.passages || [r.ref]), chosen = /* @__PURE__ */ new Set();
-  for (const re of [/条件|定义|定理|definition|theorem/i, /证明|证明一|proof|demonstration/i, /例题|例子|例如|example|举例/i]) {
-    const hit = refs.find((r) => !chosen.has(r) && re.test(r.quote.section || "")) || refs.find((r) => !chosen.has(r) && re.test(r.quote.text));
-    if (hit) chosen.add(hit);
-  }
-  return [.../* @__PURE__ */ new Set([...chosen, ...refs])].slice(0, 4);
-}
-function Overview({ ctx }) {
-  const { page, t, go } = ctx, { topic } = page;
-  if (topic.running && !page.stats.total) return /* @__PURE__ */ React.createElement("div", { className: "placeholder" }, "首次检查中。原件读取完成后，会在这里显示摘录与出处。");
-  if (topic.blocks.every((k) => topic.hidden.includes(k))) return /* @__PURE__ */ React.createElement("button", { onClick: () => go("settings") }, "所有区块已隐藏，调整布局");
-  return topic.blocks.filter((k) => !topic.hidden.includes(k)).map((k) => {
-    if (k === "summary") return /* @__PURE__ */ React.createElement(Summary, { key: k, ctx });
-    if (k === "notes") return topic.note ? /* @__PURE__ */ React.createElement("section", { key: k }, /* @__PURE__ */ React.createElement("h2", null, t(section[k])), /* @__PURE__ */ React.createElement("p", { className: "box" }, topic.note)) : null;
-    const entries = k === "changes" ? page.changes : k === "alerts" ? page.alerts : page.records;
-    if (k === "alerts" && !entries.length) return null;
-    if (k === "records" && entries.length && entries.slice(0, 3).every((r) => page.changes.some((c) => c.id === r.id))) return null;
-    if (!entries.length && !page.stats.total) return null;
-    return /* @__PURE__ */ React.createElement("section", { key: k }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("h2", { className: "grow" }, t(section[k]), " ", k === "changes" ? page.stats.unread : k === "alerts" ? page.stats.alerts : page.stats.total), /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => go("records", { filter: k === "changes" ? "unread" : k === "alerts" ? "alerts" : "" }) }, t("查看全部"), " ", /* @__PURE__ */ React.createElement(Glyph, { name: "arrow" }))), k === "alerts" && /* @__PURE__ */ React.createElement("p", { className: "muted small" }, "命中关键词，需核实是否符合条件。"), entries.length ? entries.slice(0, 3).map((r) => /* @__PURE__ */ React.createElement(Entry3, { key: r.id, item: r, ctx, compact: true })) : /* @__PURE__ */ React.createElement("p", { className: "muted" }, k === "changes" ? "没有未读资料。" : "还没有资料。"));
-  });
-}
-function Records3({ ctx }) {
-  const { page, filter: f, setFilter, t, busy, mutate, selected, go, evidence } = ctx;
-  const [q, setQ] = React.useState(f.query || "");
-  const set = (change) => setFilter({ ...f, offset: 0, ...change });
-  return /* @__PURE__ */ React.createElement("section", { className: "stack" }, /* @__PURE__ */ React.createElement("form", { className: "row options", onSubmit: (e) => {
-    e.preventDefault();
-    set({ query: q });
-  } }, /* @__PURE__ */ React.createElement("input", { "aria-label": "检索资料", type: "search", className: "grow", placeholder: "查找标题、原句或作者", value: q, onChange: (e) => setQ(e.target.value) }), /* @__PURE__ */ React.createElement("select", { "aria-label": "状态", value: f.filter || "", onChange: (e) => set({ filter: e.target.value }) }, Object.entries({ "": "全部", unread: "未读", later: "稍后看", star: "星标", alerts: "关键词提醒", leads: "待核线索", confirmed: "有正文" }).map(([k, s]) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, t(s)))), /* @__PURE__ */ React.createElement("select", { "aria-label": "来源", value: f.source || "", onChange: (e) => set({ source: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "全部信源"), page.sources.map((s) => /* @__PURE__ */ React.createElement("option", { key: s.id, value: s.id }, s.title))), /* @__PURE__ */ React.createElement("select", { "aria-label": "媒介", value: f.medium || "", onChange: (e) => set({ medium: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "全部媒介"), Object.entries({ web: "网页", post: "帖子", release: "发布", video: "音视频", pdf: "PDF" }).map(([k, s]) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, s))), /* @__PURE__ */ React.createElement("input", { type: "date", "aria-label": "发现日期起", value: f.date || "", onChange: (e) => set({ date: e.target.value, from: e.target.value ? (/* @__PURE__ */ new Date(e.target.value + "T00:00")).getTime() : void 0 }) }), /* @__PURE__ */ React.createElement("button", null, t("筛选")), /* @__PURE__ */ React.createElement("button", { className: "quiet", type: "button", onClick: () => {
-    setQ("");
-    go("records");
-  } }, t("清除筛选"))), /* @__PURE__ */ React.createElement("div", { className: "row small muted" }, /* @__PURE__ */ React.createElement("span", { className: "grow" }, "共 ", page.total, " 条 · 按发现与修订时间"), ["时间线", "对照表", "分布"].map((view) => /* @__PURE__ */ React.createElement("button", { key: view, "aria-pressed": (f.view || "时间线") === view, onClick: () => set({ view }) }, t(view))), !!selected.length && /* @__PURE__ */ React.createElement("button", { className: "primary", onClick: () => go("ask") }, t("追问"), " (", selected.length, ")")), !page.records.length && /* @__PURE__ */ React.createElement("div", { className: "placeholder" }, "没有符合条件的资料"), f.view === "对照表" ? /* @__PURE__ */ React.createElement("div", { className: "scroll-table" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "来源 / 阅读范围"), /* @__PURE__ */ React.createElement("th", null, "原件摘录"), /* @__PURE__ */ React.createElement("th", null, "发现时间"))), /* @__PURE__ */ React.createElement("tbody", null, page.records.map((r) => /* @__PURE__ */ React.createElement("tr", { key: r.id }, /* @__PURE__ */ React.createElement("td", null, r.ref.title, /* @__PURE__ */ React.createElement("br", null), scopeName(r.ref.scope), /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement(Original2, { value: r.ref })), /* @__PURE__ */ React.createElement("td", null, r.ref.invalid || r.ref.quote.text || "待读", /* @__PURE__ */ React.createElement(Cite, { value: r.ref, count: r.count, open: evidence, t })), /* @__PURE__ */ React.createElement("td", null, stamp2(r.first))))))) : f.view === "分布" ? /* @__PURE__ */ React.createElement(Chart, { entries: page.records, ctx }) : /* @__PURE__ */ React.createElement("div", null, page.records.map((r) => /* @__PURE__ */ React.createElement(Entry3, { key: r.id, item: r, ctx }))), /* @__PURE__ */ React.createElement("div", { className: "row" }, page.offset > 0 && /* @__PURE__ */ React.createElement("button", { onClick: () => set({ offset: Math.max(0, page.offset - 24) }) }, t("上页")), page.more && /* @__PURE__ */ React.createElement("button", { onClick: () => set({ offset: page.offset + 24 }) }, t("下页")), /* @__PURE__ */ React.createElement("span", { className: "grow" }), /* @__PURE__ */ React.createElement("button", { disabled: busy || !page.stats.unread, onClick: () => mutate({ action: "mark", read: true, all: true, through: page.stats.through }) }, "整个专题标为已读")));
-}
-function Chart({ entries, ctx }) {
-  const groups2 = Object.groupBy(entries, (x) => stamp2(x.first).slice(0, 10));
-  return /* @__PURE__ */ React.createElement("div", { className: "stack" }, /* @__PURE__ */ React.createElement("div", { className: "small muted" }, "本页按本地首次发现日期分组。每块代表一条合并后的资料，点击直接打开原件。"), Object.entries(groups2).map(([date, list]) => /* @__PURE__ */ React.createElement("div", { className: "row", key: date }, /* @__PURE__ */ React.createElement("time", null, date), /* @__PURE__ */ React.createElement("b", null, list.length), /* @__PURE__ */ React.createElement("div", { className: "row bars" }, list.map((r) => /* @__PURE__ */ React.createElement("a", { key: r.id, href: r.ref.href, rel: "noreferrer", target: "_blank", title: r.ref.title, "aria-label": r.ref.title }))), /* @__PURE__ */ React.createElement("details", null, /* @__PURE__ */ React.createElement("summary", null, "核对输入"), list.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id }, r.ref.title, /* @__PURE__ */ React.createElement(Cite, { value: r.ref, open: ctx.evidence, t: ctx.t })))))));
-}
-function Ask({ ctx }) {
-  const { selected, choose, page, call: call3, go, t, model } = ctx;
-  const [question, setQ] = React.useState(""), [result, setResult] = React.useState(null), [error, fail] = React.useState(""), [busy, setBusy] = React.useState(false);
-  const ask = async (ai) => {
-    setBusy(true);
-    fail("");
-    setResult(null);
-    try {
-      setResult(await call3({ action: "ask", question, events: selected, topic: page.topic.id, ai }));
-    } catch (e) {
-      fail(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return /* @__PURE__ */ React.createElement("section", { className: "stack" }, /* @__PURE__ */ React.createElement("h2", null, "根据已有材料追问"), /* @__PURE__ */ React.createElement("div", { className: "row small" }, selected.length ? selected.map((id) => /* @__PURE__ */ React.createElement("button", { key: id, onClick: () => choose(id) }, "资料 #", id, " ×")) : "当前专题的有效证据", /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => go("records") }, "选择资料")), /* @__PURE__ */ React.createElement("textarea", { value: question, rows: 3, placeholder: "这些材料能说明什么？还缺哪个条件？", onChange: (e) => setQ(e.target.value) }), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { disabled: busy || !question.trim(), onClick: () => ask(false) }, t("证据检索")), /* @__PURE__ */ React.createElement("button", { className: "primary", onClick: () => ask(true), disabled: !model.available || busy || !question.trim() }, t("用模型回答"))), /* @__PURE__ */ React.createElement("small", { className: "muted" }, "本机检索匹配原文。模型回答会将问题、专题指令和选出的公开摘录发给 ", model.provider, " / ", model.model || "未配置模型", "，可能计费。授权资料与手动导入内容留在本机。"), error && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "error" }, error), busy && /* @__PURE__ */ React.createElement("progress", null), result && (result.local ? result.refs.length ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "muted small" }, "相关摘录 · ", result.refs.length, " 段，未调用模型"), /* @__PURE__ */ React.createElement(Passages, { refs: result.refs, ctx })) : /* @__PURE__ */ React.createElement("p", null, "没有可用的正文摘录。") : /* @__PURE__ */ React.createElement(Answer, { answer: result, ctx })));
-}
-function Sources({ ctx }) {
-  const { page, mutate, edit, t, model, busy } = ctx, { topic, runs, sources } = page;
-  return /* @__PURE__ */ React.createElement("section", { className: "stack" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("h2", { className: "grow" }, t("信源"), " · ", sources.length), /* @__PURE__ */ React.createElement("button", { className: "primary", disabled: topic.running, onClick: () => edit("source") }, /* @__PURE__ */ React.createElement(Glyph, { name: "add" }), t("添加信源或资料"))), /* @__PURE__ */ React.createElement("div", { className: "box small stack" }, /* @__PURE__ */ React.createElement("span", null, "每轮 ", topic.discoverOnRun ? "模型规划检索词、搜索并读取候选、检查指定信源" : "只检查指定信源", " · ", topic.auto ? "根据新证据整理" : "本机比对"), /* @__PURE__ */ React.createElement("span", null, "下次使用", topic.route ? "专题模型" : " DSH 默认模型", " · ", model.provider, " / ", model.model || "未配置", " ", model.effort, " · 检索", model.search ? "可用" : "未就绪", "。专题使用独立指令，不读取聊天临时配置、会话预设或工作区文件。")), sources.map((s) => {
-    const change = (p) => mutate({ action: "source", source: s.id, ...p });
-    const check = ["web", "feed", "github"].includes(s.kind);
-    return /* @__PURE__ */ React.createElement("div", { key: s.id, className: "source stack" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("a", { href: s.url, target: "_blank", rel: "noreferrer", className: "grow" }, s.title, " ", /* @__PURE__ */ React.createElement(Glyph, { name: "link", size: 13 })), /* @__PURE__ */ React.createElement("span", { className: s.info ? "warn" : "muted" }, s.disabled ? "已停用" : s.discovered ? "搜索发现" : s.authorized ? "仓库授权" : s.kind)), /* @__PURE__ */ React.createElement("div", { className: "small muted" }, s.capabilities.join(" · "), s.discovered ? " · 再次命中才检查" : "", /* @__PURE__ */ React.createElement("br", null), s.success ? `上次读取 ${stamp2(s.success)} ${s.count != null ? ` · ${s.count} 条` : ""}` : check ? "尚未成功读取" : "手动提供原件", s.since && ` · 已检查至 ${stamp2(s.since)}`, s.retry && !s.disabled && !topic.paused && ` · 重试 ${stamp2(s.retry)}`), s.info && /* @__PURE__ */ React.createElement("div", { className: "warn small" }, s.info, s.status !== "ok" && ` · 待查起点 ${stamp2(s.since ?? s.startAt)}`), /* @__PURE__ */ React.createElement("div", { className: "row small" }, check && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { disabled: topic.running || busy || s.disabled || topic.archived, onClick: () => mutate({ action: "refresh", source: s.id }) }, "单独检查"), /* @__PURE__ */ React.createElement("select", { disabled: topic.running, "aria-label": "优先级", value: s.priority, onChange: (e) => change({ priority: +e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "2" }, "优先"), /* @__PURE__ */ React.createElement("option", { value: "1" }, "常规"), /* @__PURE__ */ React.createElement("option", { value: "0" }, "参考")), s.discovered && /* @__PURE__ */ React.createElement("button", { onClick: () => change({ discovered: false }) }, "固定跟进"), /* @__PURE__ */ React.createElement("button", { disabled: topic.running, onClick: () => change({ disabled: !s.disabled }) }, s.disabled ? "启用" : "停用")), /* @__PURE__ */ React.createElement("button", { onClick: () => edit("source", s) }, s.kind === "github" ? s.authorized ? "管理授权" : "连接账号" : "补充资料")));
-  }), /* @__PURE__ */ React.createElement("h2", null, "运行记录"), runs.map((r) => /* @__PURE__ */ React.createElement("details", { key: r.id }, /* @__PURE__ */ React.createElement("summary", null, stamp2(r.started), " · ", t(stateName(r.status)), " · ", r.trigger === "analysis" ? "已有摘录" : `${r.rows.length}/${r.total}`, " ", r.model && `· ${r.model}`), /* @__PURE__ */ React.createElement("div", { className: "stack box small" }, /* @__PURE__ */ React.createElement("span", null, { initial: "首次整理", manual: "立即运行", retry: "失败重试", scheduled: "到期检查", single: "指定来源", analysis: "单独整理" }[r.trigger], " · ", r.ended ? `完成于 ${stamp2(r.ended)}` : "尚未结束"), r.search && /* @__PURE__ */ React.createElement("span", null, r.search.provider, " / ", r.search.model, " ", r.search.effort, " · 检索「", r.search.query, "」返回 ", r.search.count, " 个候选，本次纳入 ", r.search.found.length, " 个"), r.model && /* @__PURE__ */ React.createElement("span", null, "整理 · ", r.provider, " / ", r.model, " ", r.effort), r.searchError && /* @__PURE__ */ React.createElement("span", { className: "warn" }, "搜索 · ", r.searchError), r.rows.map((a) => /* @__PURE__ */ React.createElement("div", { key: a.id }, a.title, " · ", a.failed ? "失败" : `新增 ${a.added}，修订 ${a.revised}，补充 ${a.related}，排除 ${a.ignored}，提醒 ${a.alerts}`, " ", a.info)), r.analysisError && /* @__PURE__ */ React.createElement("span", { className: "warn" }, "整理 · ", r.analysisError)))));
-}
-function Settings2({ ctx }) {
-  const { page, mutate, t, edit } = ctx, { topic: top } = page;
-  const [note, setNote] = React.useState(top.note), [confirm, setConfirm] = React.useState(false), [name2, setName] = React.useState("");
-  React.useEffect(() => setNote(top.note), [top.note]);
-  const update = (patch) => mutate({ action: "update", ...patch });
-  const move = (i, j) => {
-    const blocks = [...top.blocks];
-    blocks.splice(j, 0, blocks.splice(i, 1)[0]);
-    return update({ blocks });
-  };
-  return /* @__PURE__ */ React.createElement("section", { className: "stack" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("h2", { className: "grow" }, t("布局与笔记")), /* @__PURE__ */ React.createElement("button", { onClick: () => edit("settings") }, t("调整专题")), /* @__PURE__ */ React.createElement("button", { disabled: !page.canUndo || top.running, onClick: () => mutate({ action: "undo" }) }, t("撤销"))), /* @__PURE__ */ React.createElement("div", { className: "box stack" }, top.blocks.map((k, i) => /* @__PURE__ */ React.createElement("div", { key: k, className: "row" }, /* @__PURE__ */ React.createElement("label", { className: "grow row" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: !top.hidden.includes(k), onChange: (e) => update({ hidden: e.target.checked ? top.hidden.filter((x) => x !== k) : [...top.hidden, k] }) }), t(section[k])), /* @__PURE__ */ React.createElement("button", { "aria-label": "上移", disabled: !i, onClick: () => move(i, i - 1) }, "↑"), /* @__PURE__ */ React.createElement("button", { "aria-label": "下移", disabled: i === top.blocks.length - 1, onClick: () => move(i, i + 1) }, "↓")))), /* @__PURE__ */ React.createElement("label", null, t("我的笔记"), /* @__PURE__ */ React.createElement("textarea", { value: note, rows: 5, onChange: (e) => setNote(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { className: "primary", disabled: note === top.note, onClick: () => update({ note }) }, t("保存")), /* @__PURE__ */ React.createElement("span", { className: "muted small" }, "仅保存在本机，不随刷新改写。")), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => update({ archived: !top.archived }) }, t(top.archived ? "恢复" : "归档")), top.archived && /* @__PURE__ */ React.createElement("button", { className: "error", onClick: () => setConfirm(true) }, "永久删除专题")), confirm && /* @__PURE__ */ React.createElement(Modal, { title: "永久删除专题", close: () => setConfirm(false) }, /* @__PURE__ */ React.createElement("div", { className: "stack" }, /* @__PURE__ */ React.createElement("label", null, "包括本机摘录、历史、笔记和授权记录。输入「", top.title, "」确认。", /* @__PURE__ */ React.createElement("input", { value: name2, onChange: (e) => setName(e.target.value) })), /* @__PURE__ */ React.createElement("button", { disabled: name2 !== top.title, className: "error", onClick: () => mutate({ action: "remove", confirm: name2 }) }, "确认永久删除"))));
-}
-function ModelDialog({ ctx, close, model }) {
-  const [route, set] = React.useState(ctx.page.topic.route ?? null);
-  const [busy, wait] = React.useState(false), [error, fail] = React.useState("");
-  return /* @__PURE__ */ React.createElement(Modal, { title: "选择专题模型", close }, /* @__PURE__ */ React.createElement("form", { className: "stack", onSubmit: async (e) => {
-    e.preventDefault();
-    wait(true);
-    fail("");
-    try {
-      const result = await ctx.mutate({ action: "update", route });
-      if (result) close();
-      else fail("未保存，请核对模型和当前运行状态。");
-    } finally {
-      wait(false);
-    }
-  } }, /* @__PURE__ */ React.createElement(ModelPicker, { model, route, onChange: set, call: ctx.call, t: ctx.t }), error && /* @__PURE__ */ React.createElement("div", { className: "error" }, error), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("span", { className: "muted small grow" }, "保存不会立即运行或计费。"), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "primary", disabled: busy }, "保存选择"))));
-}
-function Panel(props) {
-  const { page, t, select, filter, setFilter, mutate, edit, busy } = props, { topic, stats } = page, run = page.runs[0];
-  const [selected, setSelected] = React.useState([]);
-  const choose = (id) => setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id].slice(-40));
-  const go = (tab2, extra = {}) => setFilter({ tab: tab2, ...extra });
-  const tab = filter.tab || "home";
-  const [picking, pick] = React.useState(false);
-  const model = topic.route ? { ...topic.route, available: true, search: props.model.search } : props.model;
-  const ctx = { ...props, selected, choose, go, model };
-  const Component = { home: Overview, records: Records3, ask: Ask, sources: Sources, settings: Settings2 }[tab] || Overview;
-  const gaps = page.sources.filter((s) => !s.disabled && !["waiting", "link", "import", "ok"].includes(s.status)).length;
-  return /* @__PURE__ */ React.createElement("div", { className: "stack" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => select("") }, /* @__PURE__ */ React.createElement(Glyph, { name: "back" }), t("全部专题")), /* @__PURE__ */ React.createElement("span", { className: "grow" }), !!stats.unread && /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => mutate({ action: "mark", all: true, read: true, through: stats.through }) }, t("全部已读")), /* @__PURE__ */ React.createElement("button", { onClick: () => edit("settings") }, /* @__PURE__ */ React.createElement(Glyph, { name: "edit" }), t("调整专题")), /* @__PURE__ */ React.createElement("button", { onClick: () => mutate({ action: "update", ...topic.archived ? { archived: false } : { paused: !topic.paused } }) }, t(topic.paused || topic.archived ? "恢复" : "暂停")), /* @__PURE__ */ React.createElement("button", { className: "primary", disabled: topic.running || topic.archived || busy, onClick: () => mutate({ action: "refresh" }) }, /* @__PURE__ */ React.createElement(Glyph, { name: "play" }), t("立即运行"))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", null, topic.title), topic.title !== topic.goal && /* @__PURE__ */ React.createElement("p", { className: "muted" }, topic.goal)), /* @__PURE__ */ React.createElement("div", { className: "row small" }, /* @__PURE__ */ React.createElement("button", { disabled: topic.running, title: "选择专题模型", onClick: () => pick(true) }, topic.route ? "专题模型" : "跟随 DSH 默认", " · ", model.provider, " / ", model.model || "未配置", " ", model.effort, " ", /* @__PURE__ */ React.createElement(Glyph, { name: "edit", size: 12 })), /* @__PURE__ */ React.createElement("span", { className: "muted" }, topic.discoverOnRun ? "联网查找 · 自动整理" : topic.auto ? "指定信源 · 自动整理" : "指定信源 · 本机比对")), picking && /* @__PURE__ */ React.createElement(ModelDialog, { ctx, close: () => pick(false), model: props.model }), /* @__PURE__ */ React.createElement("div", { className: "row small muted" }, /* @__PURE__ */ React.createElement("span", null, topic.archived ? "已归档" : topic.paused ? "已暂停" : interval(topic.interval)), topic.due && !topic.paused && /* @__PURE__ */ React.createElement("span", null, "· ", topic.resident ? "下次计划" : "下次到期", " ", stamp2(topic.due), " ", topic.resident ? "" : "打开或重连时检查"), /* @__PURE__ */ React.createElement("span", { className: "grow" }), /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => go("sources") }, t(stateName(run?.status)), " ", stamp2(run?.ended))), topic.running && /* @__PURE__ */ React.createElement("div", { role: "status", className: "row small" }, /* @__PURE__ */ React.createElement("progress", { className: "grow", value: run?.analyzing || run?.searching ? void 0 : run?.rows.length, max: run?.total || 1 }), run?.searching ? "正在规划检索与查找资料" : run?.analyzing ? "正在核对证据并整理" : `检查信源 ${run?.rows.length || 0} / ${run?.total || 0}`, /* @__PURE__ */ React.createElement("button", { onClick: () => mutate({ action: "stop" }) }, "停止本轮")), (gaps > 0 || run?.searchError || run?.status === "interrupted") && /* @__PURE__ */ React.createElement("div", { className: "row box warn small" }, /* @__PURE__ */ React.createElement("span", { className: "grow" }, gaps ? `${gaps} 个信源有待补查。` : "", run?.searchError || "", run?.status === "interrupted" ? "上次检查中断。" : ""), /* @__PURE__ */ React.createElement("button", { onClick: () => go("sources") }, "查看原因")), /* @__PURE__ */ React.createElement("nav", { className: "tabs row" }, Object.entries(tabs).map(([k, label]) => /* @__PURE__ */ React.createElement("button", { key: k, "aria-pressed": tab === k, onClick: () => go(k) }, t(label), k === "records" ? ` ${stats.total}` : k === "ask" && selected.length ? ` (${selected.length})` : ""))), /* @__PURE__ */ React.createElement(Component, { ctx }));
-}
-
-// ui/style.css
-var style_default = ".obs {\n  --bg:var(--dsw-alias-bg-base);--tile:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);\n  --ink:var(--dsw-alias-label-primary);--dim:var(--dsw-alias-label-secondary);--line:var(--dsw-alias-border-l1);\n  --border:var(--dsw-alias-border-l2);--blue:var(--dsw-alias-brand-primary);\n  --tint:color-mix(in srgb,var(--blue) 8%,var(--bg));--faint:color-mix(in srgb,var(--dim) 6%,var(--bg));\n  color:var(--ink);background:var(--bg);width:100%;height:100%;flex:1;min-width:0;min-height:0;\n  position:relative;display:flex;flex-direction:column;font:inherit;font-size:14px;line-height:1.62;\n  overflow-wrap:anywhere;text-align:left;container:observatory / inline-size;\n}\n.obs * {box-sizing:border-box}\n.obs .obs-scroll {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}\n.obs .obs-page {max-width:1050px;margin:auto;padding:34px clamp(16px,4cqw,54px) 88px}\n.obs h1,.obs h2,.obs h3,.obs p,.obs blockquote {margin:0;white-space:pre-wrap}\n.obs h1,.obs h2,.obs h3 {font-weight:600;line-height:1.38;letter-spacing:-.015em}\n.obs h1 {font-size:24px;margin:0 0 5px}.obs h2 {font-size:17px}.obs h3 {font-size:15px}\n.obs b,.obs strong {font-weight:600}.obs svg {flex-shrink:0;vertical-align:middle}\n.obs a {color:var(--blue);text-decoration:none}.obs a:hover {text-decoration:underline;text-underline-offset:3px}\n.obs .row {display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex-direction:row}\n.obs .grow {flex:1;min-width:0}.obs .stack,.obs form:not(.row) {display:flex;flex-direction:column;gap:14px;min-width:0}\n.obs .stack>.stack {min-width:0}.obs .small,.obs small {font-size:12px;line-height:1.6}.obs .muted {color:var(--dim)}\n.obs .warn {color:var(--dsw-alias-state-warn-primary)}.obs .error {color:var(--dsw-alias-state-error-primary)}\n.obs .box,.obs .placeholder {background:var(--faint);padding:12px 14px;border-radius:12px}.obs .placeholder {text-align:center;padding:40px 10px}\n.obs button,.obs input,.obs textarea,.obs select {font:inherit;font-size:13px;line-height:1.5;color:var(--ink);border-radius:9px;border:1px solid var(--border);background:var(--bg);min-width:0;max-width:100%;padding:7px 10px;margin:0}\n.obs button {display:inline-flex;gap:6px;align-items:center;justify-content:center;cursor:pointer;font-weight:500;border-color:var(--line);padding:6px 11px;transition:background .14s,border-color .14s;line-height:1.45}\n.obs .small button,.obs .small select {font-size:12px;padding:4px 8px}.obs button svg {color:inherit}\n.obs button:hover:not(:disabled) {background:var(--soft);border-color:var(--border)}\n.obs button:disabled {opacity:.48;cursor:default}.obs :is(button,a,input,textarea,select,summary):focus-visible {outline:2px solid var(--blue);outline-offset:2px}\n.obs .primary {background:var(--blue);color:var(--bg);border-color:transparent;padding:7px 14px;font-weight:600}\n.obs button.primary:hover:not(:disabled) {border-color:transparent;background:color-mix(in srgb,var(--blue) 88%,var(--ink))}\n.obs button.quiet,.obs .tabs button {background:transparent;border-color:transparent;color:var(--dim);padding:4px 6px}\n.obs button.quiet:hover:not(:disabled),.obs .tabs button:hover:not(:disabled) {background:var(--faint);color:var(--ink);border-color:transparent}\n.obs button[aria-pressed=true],.obs button.quiet[aria-pressed=true],.obs .tabs button[aria-pressed=true] {color:var(--blue);background:var(--tint);border-color:transparent}\n.obs input,.obs textarea {width:100%}.obs textarea {resize:vertical;min-height:72px}.obs input::placeholder,.obs textarea::placeholder {color:var(--dim)}\n.obs label {font-size:13px;display:flex;flex-direction:column;gap:6px;min-width:0}\n.obs input:is([type=checkbox],[type=radio]) {width:auto;accent-color:var(--blue);flex-shrink:0;cursor:pointer}\n.obs select {cursor:pointer;max-width:100%}.obs summary {cursor:pointer;color:var(--dim);font-size:13px;padding:6px 0}\n.obs summary:hover {color:var(--ink)}.obs progress {height:5px;max-width:100%;accent-color:var(--blue)}.obs .obs-busy{position:absolute;top:1px;left:0;width:100%}\n.obs .welcome {align-items:center;max-width:540px;margin:clamp(36px,10vh,130px) auto 0;text-align:center}\n.obs .welcome h2 {font-size:22px}.obs .welcome .primary {margin-top:6px}.obs .obs-sky {height:82px;width:82px;display:grid;place-items:center;background:var(--tint);border-radius:50%;color:var(--blue);margin-bottom:4px}\n.obs .samples {width:100%;text-align:left;margin-top:24px;gap:8px}.obs .samples button {gap:12px;padding:13px;text-align:left;border-radius:12px;font-weight:400}\n.obs .samples svg,.obs button.topic-title svg {color:var(--blue)}.obs .samples svg:last-child {color:var(--dim)}\n.obs .options {margin:10px 0}.obs .obs-home header {margin-bottom:24px}.obs .options :is(input[type=search],select) {max-width:190px;width:auto}\n.obs .options input.grow {min-width:150px;max-width:none}.obs .options input[type=date] {width:140px}\n.obs .tabs {gap:4px;min-width:220px}.obs .tabs button {padding:7px 11px;font-weight:500}\n.obs nav.tabs {border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:6px}\n.obs .topic-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(355px,100%),1fr));gap:16px;margin-top:20px}\n.obs .tile {border:1px solid var(--line);border-radius:16px;padding:18px;justify-content:space-between;align-items:stretch}\n.obs .tile:hover {border-color:var(--border)}.obs button.topic-title {color:var(--ink);font-weight:600;font-size:16px;text-align:left;justify-content:flex-start;gap:9px;padding-left:0}\n.obs .clamp {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;white-space:normal}\n.obs .pill {display:inline-block;font-size:12px;background:var(--tint);color:var(--blue);padding:2px 8px;border-radius:8px;font-variant-numeric:tabular-nums}\n.obs .dot {width:7px;height:7px;background:var(--blue);border-radius:50%}\n.obs .entry,.obs .source {border-bottom:1px solid var(--line);padding:16px 0}.obs .entry>*+* {margin-top:7px}.obs .entry:last-child {border:0}\n.obs .entry p,.obs .passage p,.obs blockquote {line-height:1.8}.obs .entry h3 {font-size:16px}.obs .source.stack,.obs .passage.stack {gap:7px}\n.obs .summary {border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:8px;background:linear-gradient(135deg,color-mix(in srgb,var(--blue) 4%,var(--bg)),var(--bg) 80%)}\n.obs .citations {display:inline-flex;margin-top:3px;gap:5px}.obs .ref {display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:500}\n.obs .previous {border-left:2px solid var(--border);padding:4px 12px;color:var(--dim)}\n.obs .passage {padding:12px 0}.obs .passage.chosen {background:var(--tint);padding:12px;border-radius:10px}\n.obs blockquote mark {color:var(--ink);background:color-mix(in srgb,var(--blue) 20%,var(--tile));text-decoration:underline;text-decoration-color:var(--blue);text-underline-offset:3px}\n.obs .version+.version {border-top:1px solid var(--border);padding-top:22px}\n.obs .scroll-table {overflow:auto}.obs table {border-collapse:collapse;min-width:470px;width:100%;text-align:left;font-size:13px}\n.obs th,.obs td {padding:10px;border-bottom:1px solid var(--line);vertical-align:top}.obs td:first-child {width:25%}\n.obs .bars {gap:3px}.obs .bars a {width:15px;height:22px;border-radius:3px;background:var(--blue)}.obs .bars a:hover {opacity:.7}\n.obs dialog {color:var(--ink);background:var(--bg);border:1px solid var(--line);width:min(600px,96vw);max-width:none;max-height:90dvh;padding:0;margin:auto;border-radius:18px;overflow:hidden;box-shadow:0 16px 70px color-mix(in srgb,var(--ink) 10%,transparent)}\n.obs dialog::backdrop {background:color-mix(in srgb,var(--dim) 30%,transparent);backdrop-filter:blur(2px)}\n.obs .dialog-inner {display:flex;flex-direction:column;max-height:89dvh}.obs .dialog-body {overflow:auto;min-height:0;padding:20px 24px 26px;overscroll-behavior:contain}\n.obs .dialog-head {border-bottom:1px solid var(--line);padding:15px 20px}.obs .drawer {margin:0 0 0 auto;border-radius:0;height:100dvh;max-height:none;width:min(520px,100vw)}\n.obs .drawer .dialog-inner {max-height:100dvh}.obs .dialog-body label.row {align-items:flex-start}.obs .dialog-body input[type=checkbox] {margin-top:3px}\n.obs .submit-strip {position:sticky;bottom:-26px;margin:0 -4px -16px;background:var(--bg);padding:12px 4px;border-top:1px solid var(--line);z-index:1}\n.obs .picker.stack {gap:5px}.obs .picker .row {align-items:flex-end}.obs .picker label.grow {min-width:min(240px,100%)}\n@container observatory (max-width:590px) {\n  .obs .obs-page {padding-top:20px}.obs h1 {font-size:20px}.obs .options .tabs {min-width:100%}\n  .obs .tabs button {padding:6px}.obs .summary {padding:14px}.obs .dialog-body {padding:16px}\n  .obs .welcome {margin-top:24px}.obs .welcome h2 {font-size:19px}.obs .tabs {gap:0}\n}\n";
-
-// ui/legacy.jsx
-var legacyEnglish = { ...catalog, ...english };
-async function call(payload) {
-  let result;
-  try {
-    const response = await fetch("/observatory/action", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "content-type": "application/json", "x-observatory": "workbench" },
-      body: JSON.stringify(payload)
-    });
-    result = await response.json();
-  } catch {
-    throw new Error("暂时无法连接观测站，请检查 DSH 后重试");
-  }
-  if (result.error) throw new Error(result.error);
-  return result.value;
-}
-function wakeLegacy(ctx) {
-  const wake = () => call({ action: "wake" }).catch(() => {
-  });
-  ctx.on("connection/reset", wake);
-  void wake();
-}
-var examples = [["release", "跟踪 astral-sh/uv 的发布，每天一次"], ["book", "学习费马小定理的证明和例题"], ["rss", "每周关注 https://www.rfc-editor.org/rfcrss.xml"]];
-function Home2({ topics, t, select, edit, mutate, evidence }) {
-  const [search, setSearch] = useMemory("search", ""), [filter, setFilter] = useMemory("homeFilter", "全部专题");
-  const [group, setGroup] = useMemory("homeGroup", "");
-  const groups2 = [...new Set(topics.map((x) => x.group).filter(Boolean))];
-  const unread = topics.filter((x) => !x.archived).reduce((n, x) => n + x.unread, 0);
-  const shown = topics.filter((x) => {
-    if (!`${x.title} ${x.goal} ${x.group}`.toLowerCase().includes(search.toLowerCase()) || groups2.includes(group) && x.group !== group) return false;
-    if (filter === "已归档") return x.archived;
-    return !x.archived && (filter === "未读" ? x.unread : filter === "稍后看" ? x.later : filter === "需留意" ? x.errors || ["partial", "failed", "interrupted"].includes(x.run?.status) : true);
-  });
-  return /* @__PURE__ */ React.createElement("div", { className: "obs-home" }, /* @__PURE__ */ React.createElement("header", { className: "row" }, /* @__PURE__ */ React.createElement("div", { className: "grow" }, /* @__PURE__ */ React.createElement("h1", null, t("观测站")), /* @__PURE__ */ React.createElement("div", { className: "muted" }, topics.length ? `${unread} ${t("条未读")} · ${topics.filter((x) => !x.archived).length} ${t("个专题")}` : t("长期跟进一个问题，随时回到原件。"))), /* @__PURE__ */ React.createElement("button", { className: "primary", onClick: () => edit("new") }, /* @__PURE__ */ React.createElement(Glyph, { name: "add" }), t("新建专题"))), !topics.length ? /* @__PURE__ */ React.createElement("section", { className: "welcome stack" }, /* @__PURE__ */ React.createElement("div", { className: "obs-sky" }, /* @__PURE__ */ React.createElement(Glyph, { name: "scope", size: 44 })), /* @__PURE__ */ React.createElement("h2", null, t("你想持续关注什么？")), /* @__PURE__ */ React.createElement("p", { className: "muted" }, t("说出目标，或贴一个网址。先确认信源和频率，再开始第一次检查。")), /* @__PURE__ */ React.createElement("button", { className: "primary", onClick: () => edit("new") }, t("创建第一个专题"), " ", /* @__PURE__ */ React.createElement(Glyph, { name: "arrow" })), /* @__PURE__ */ React.createElement("div", { className: "samples stack" }, /* @__PURE__ */ React.createElement("div", { className: "small muted" }, t("也可以从这些问题开始")), examples.map(([icon, q]) => /* @__PURE__ */ React.createElement("button", { key: q, onClick: () => edit("new", q) }, /* @__PURE__ */ React.createElement(Glyph, { name: icon }), /* @__PURE__ */ React.createElement("span", { className: "grow" }, q), /* @__PURE__ */ React.createElement(Glyph, { name: "arrow" }))))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "row options" }, /* @__PURE__ */ React.createElement("div", { className: "row grow tabs" }, ["全部专题", "未读", "稍后看", "需留意", "已归档"].map((k) => /* @__PURE__ */ React.createElement("button", { key: k, "aria-pressed": k === filter, onClick: () => setFilter(k) }, t(k)))), groups2.length > 0 && /* @__PURE__ */ React.createElement("select", { "aria-label": t("分组"), value: group, onChange: (e) => setGroup(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("全部分组")), groups2.map((g) => /* @__PURE__ */ React.createElement("option", { key: g }, g))), /* @__PURE__ */ React.createElement("input", { type: "search", placeholder: t("搜索专题"), "aria-label": t("搜索专题"), value: search, onChange: (e) => setSearch(e.target.value) })), !shown.length && /* @__PURE__ */ React.createElement("div", { className: "placeholder" }, t("这里暂时没有专题"), " ", /* @__PURE__ */ React.createElement("button", { onClick: () => {
-    setGroup("");
-    setSearch("");
-    setFilter("全部专题");
-  } }, t("清除筛选"))), /* @__PURE__ */ React.createElement("div", { className: "topic-list" }, shown.map((x) => /* @__PURE__ */ React.createElement("article", { key: x.id, className: "tile stack" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { className: "quiet grow topic-title", onClick: () => select(x.id) }, /* @__PURE__ */ React.createElement(Glyph, { name: x.mode === "study" ? "book" : "scope" }), x.pinned ? "★ " : "", x.title), x.unread > 0 && /* @__PURE__ */ React.createElement("span", { className: "pill" }, x.unread, " ", t("未读"))), x.peek ? /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("p", { className: "clamp" }, x.peek.invalid && /* @__PURE__ */ React.createElement("span", { className: "warn" }, x.peek.invalid, " · "), x.peek.clue ? t("待核线索") + " · " : "", x.peek.title, " ", x.peek.quote.text), /* @__PURE__ */ React.createElement(Cite, { value: x.peek, open: evidence, t })) : /* @__PURE__ */ React.createElement("p", { className: "muted clamp" }, x.goal), /* @__PURE__ */ React.createElement("div", { className: "row small muted" }, x.group && /* @__PURE__ */ React.createElement("span", null, x.group, " · "), /* @__PURE__ */ React.createElement("span", { className: x.errors || ["failed", "partial", "interrupted"].includes(x.run?.status) ? "warn" : "" }, x.archived ? t("已归档") : x.paused ? t("已暂停") : x.running ? t("正在检查") : t(stateName(x.run?.status))), /* @__PURE__ */ React.createElement("span", { className: "grow" }, stamp2(x.run?.ended))), /* @__PURE__ */ React.createElement("div", { className: "row small muted" }, /* @__PURE__ */ React.createElement("span", { className: "grow" }, x.due ? `${x.due <= Date.now() ? "已到期" : "到期"} ${stamp2(x.due)}` : !x.interval ? "仅手动" : ""), !x.archived && /* @__PURE__ */ React.createElement("button", { disabled: x.running, onClick: () => mutate({ action: "refresh", topic: x.id }) }, t("立即运行")), /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => mutate({ action: "update", topic: x.id, pinned: !x.pinned }) }, t(x.pinned ? "取消置顶" : "置顶")), /* @__PURE__ */ React.createElement("button", { className: "quiet", onClick: () => mutate({ action: "update", topic: x.id, ...x.archived ? { archived: false } : { paused: !x.paused } }) }, t(x.archived || x.paused ? "恢复" : "暂停"))))))));
-}
-function Legacy({ t }) {
-  const [id, selectId] = useMemory("active", ""), [filter, setFilter] = useMemory(`filter-${id}`, {});
-  const [cache, setCache] = React.useState(null), [page, setPage] = React.useState(null);
-  const [modal, setModal] = React.useState(null), [err, setErr] = React.useState(""), [busy, setBusy] = React.useState(false);
-  const [peek, setPeek] = useMemory(`peek-${id}`, null);
-  const body = React.useRef(), seq = React.useRef(0);
-  const loading = React.useRef(false);
-  const select = (key) => {
-    setErr("");
-    setPage(null);
-    selectId(key);
-  };
-  const edit = (type, value) => setModal({ type, value });
-  const reload = React.useCallback(async (background = false) => {
-    if (background && loading.current) return;
-    loading.current = true;
-    const rev = ++seq.current;
-    try {
-      const [list, detail] = await Promise.all([call({ action: "list" }), id ? call({ action: "show", topic: id, ...filter }) : null]);
-      if (rev !== seq.current) return;
-      setCache(list);
-      setPage(detail);
-      setErr((previous) => previous.startsWith("读取失败") ? "" : previous);
-    } catch (error) {
-      if (rev !== seq.current) return;
-      if (id && error.message === "找不到这个专题") {
-        setPeek(null);
-        setModal(null);
-        select("");
-      } else setErr("读取失败 · " + error.message);
-    } finally {
-      if (rev === seq.current) loading.current = false;
-    }
-  }, [id, filter]);
-  React.useEffect(() => {
-    void reload();
-    return () => {
-      seq.current++;
-    };
-  }, [reload]);
-  const running = cache?.topics.some((x) => x.running);
-  React.useEffect(() => {
-    const timer = setInterval(() => {
-      if (!document.hidden) void reload(true);
-    }, running ? 1600 : 45e3);
-    const focus = () => {
-      if (!document.hidden) void reload(true);
-    };
-    window.addEventListener("focus", focus);
-    document.addEventListener("visibilitychange", focus);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", focus);
-      document.removeEventListener("visibilitychange", focus);
-    };
-  }, [running, reload]);
-  const ready = !!cache && (!id || page?.topic.id === id);
-  React.useLayoutEffect(() => {
-    if (!ready) return;
-    const el = body.current, key = `observatory:scroll-${id}-${filter.tab || ""}`;
-    try {
-      el.scrollTop = Number(sessionStorage.getItem(key)) || 0;
-    } catch {
-    }
-    const save = () => {
-      try {
-        sessionStorage.setItem(key, String(el.scrollTop));
-      } catch {
-      }
-    };
-    el.addEventListener("scroll", save);
-    return () => el.removeEventListener("scroll", save);
-  }, [ready, id, filter.tab]);
-  const done = async (result) => {
-    setModal(null);
-    setErr("");
-    if (result?.removed) select("");
-    else if (modal?.type === "new") select(result.id);
-    else await reload();
-  };
-  const mutate = async (payload) => {
-    setBusy(true);
-    setErr("");
-    try {
-      const result = await call({ topic: id, ...payload });
-      await done(result);
-      return result;
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const evidence = (ref) => setPeek({ event: ref.event, source: ref.source, version: ref.version, ref: ref.id, highlight: ref.highlight, topic: id || cache.topics.find((x) => x.peek?.id === ref.id)?.id });
-  const props = { t, call, select, edit, mutate, evidence, model: cache?.model, busy };
-  return /* @__PURE__ */ React.createElement("div", { className: "obs" }, /* @__PURE__ */ React.createElement("style", null, style_default), /* @__PURE__ */ React.createElement("div", { className: "obs-scroll", ref: body }, /* @__PURE__ */ React.createElement("div", { className: "obs-page" }, err && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "row error box" }, /* @__PURE__ */ React.createElement("span", { className: "grow" }, err), /* @__PURE__ */ React.createElement("button", { onClick: () => {
-    setErr("");
-    void reload();
-  } }, "刷新状态"), /* @__PURE__ */ React.createElement("button", { onClick: () => select("") }, t("全部专题"))), busy && /* @__PURE__ */ React.createElement("progress", { className: "obs-busy" }), !ready ? !err && /* @__PURE__ */ React.createElement("progress", { "aria-label": t("读取中") }) : id ? /* @__PURE__ */ React.createElement(Panel, { ...props, filter, setFilter, page, key: id }) : /* @__PURE__ */ React.createElement(Home2, { ...props, topics: cache.topics }))), modal && /* @__PURE__ */ React.createElement(Modal, { title: t({ new: "新建专题", settings: "调整专题", source: modal.value ? "补充资料与授权" : "添加信源或资料" }[modal.type]), close: () => setModal(null) }, modal.type === "source" ? /* @__PURE__ */ React.createElement(SourceForm, { topic: page.topic, source: modal.value, call, done, t }) : /* @__PURE__ */ React.createElement(TopicForm, { topic: modal.type === "settings" ? page.topic : null, initial: modal.value, model: cache.model, call, done, t })), peek && /* @__PURE__ */ React.createElement(Evidence, { target: peek, close: () => setPeek(null), call, t }));
+  ) : mode === "rebind" ? /* @__PURE__ */ React.createElement(ChangeBinding, { ...props }) : mode === "archive" ? /* @__PURE__ */ React.createElement(Archive, { ...props }) : mode === "history" ? /* @__PURE__ */ React.createElement(History, { ...props, ...{ mode, value, open } }) : /* @__PURE__ */ React.createElement(Forms, { ...props, ...{ mode, value, open }, close: done })));
 }
 
 // ui/messages.js
 var workbenchEnglish = {
+  "新建对话并开启连续模式": "Create chat and enable continuous mode",
+  "其他窗口已修改工程。请复制需要保留的输入，取消编辑后重新读取。": "Another window changed this project. Copy your edits, cancel editing and reload.",
+  "任务进行中": "Task in progress",
+  "先选择一项任务": "Choose a task first",
+  "请先在工程设置中允许创建组件": "Enable widget creation in project settings first",
+  "请填写本次任务要求": "Enter instructions for this task",
+  "提交时将新建对话": "Submitting will create a new chat",
+  "将在所选对话中排队": "Will queue in the selected chat",
+  "已确认提交，请查看运行记录": "Submission confirmed. See the run history.",
+  "上一次任务已停止或失败，请查看运行记录后重试。": "The previous task stopped or failed. Check the run history before retrying.",
+  "暂时没收到提交结果。可原样重试，系统会核对这次任务，避免重复排队。": "No receipt yet. Retry the same request to check whether it was queued.",
+  "清除搜索": "Clear search",
+  "查看匹配的归档工程": "View matching archived projects",
+  "模板已移除，请重新选择。": "This template was removed. Choose another one.",
+  "创建并切换工程": "Create and switch projects",
+  "本对话当前关联": "Currently linked to",
+  "切换到": "Switch to",
+  "更改对话关联": "Change linked project",
+  "确认切换": "Confirm switch",
+  "切换后，原工程在本对话中的任务权限会撤销，草稿里的原工程引用也会失效。": "Switching revokes task access to the previous project in this chat and invalidates references to it in the draft.",
+  "解除后，本对话中的工程任务权限会撤销，草稿里的工程引用也会失效。": "Unlinking revokes project task access in this chat and invalidates project references in the draft.",
+  "侧栏排版": "Sidebar layout",
+  "侧栏单独排版": "Separate sidebar layout",
+  "专注画板": "Focus board",
+  "退出专注": "Exit focus",
+  "已清除画板筛选，方便查看放入的资料。": "Board filters cleared so you can see the records you place.",
+  "已移至回收站": "Moved to trash",
+  "撤销删除": "Undo deletion",
+  "已恢复资料": "Records restored",
+  "关闭提示": "Dismiss message",
+  "资料已变更，请重新选择": "Records changed. Select them again.",
+  "核对选中内容": "Review selection",
+  "移除此引用": "Remove this reference",
+  "清除失效引用": "Remove invalid references",
+  "将从工程中移除整条资料。": "This removes entire records from the project.",
+  "仅带入选中的字段或片段": "Insert only selected fields or excerpts",
+  "整条资料": "Entire record",
+  "文字片段": "Excerpt",
+  // Board presets and widgets
+  "暂时无法核对连续模式": "Cannot check continuous mode right now",
+  "预设只保存标签和日期的位置。": "Presets keep only the positions of labels and dates.",
+  "双击空白处添加节点。": "Double-click an empty area to add a node.",
+  "按原坐标追加": "Append at saved positions",
+  "保留当前组件。预设与现有组件可能重叠，可在图层中定位。": "Keep existing widgets. Use Layers to find any overlapping widgets.",
+  "张画板": "boards",
+  "组件清单": "Widget list",
+  "请先保存或取消当前编辑。": "Save or cancel your current edit first.",
+  "编辑为新预设": "Edit as a new preset",
+  "设计面板预设": "Design a panel preset",
+  "从资料库拖入": "Drag from library",
+  "这里只保存排版和样式，不会带入工程资料或便签正文。": "Only layout and styles are saved. Project records and note text stay out of the preset.",
+  "预设仅保存布局": "Presets save only the layout.",
+  "金色": "Gold",
+  "中性": "Neutral",
+  "阅读模式": "Reading mode",
+  "显示方式": "View mode",
+  "为这个工程的侧栏单独排版": "Use a separate sidebar layout for this project",
+  "侧栏沿用主区排版": "Use the main layout in the sidebar",
+  "在预设里为侧栏另存一套排版": "Include a separate sidebar layout in this preset",
+  "正在查看主区排版": "Viewing the main layout",
+  "正在查看侧栏排版": "Viewing the sidebar layout",
+  "切到主区排版": "Show main layout",
+  "切到侧栏排版": "Show sidebar layout",
+  "主区和侧栏共用资料，组件位置、大小和路径连线分开保存。": "Records are shared. Widget positions, sizes and path connections are saved separately.",
+  "侧栏沿用主区排版。勾选后，可以在侧栏单独移动和缩放组件。": "The sidebar uses the main layout. Enable this to move and zoom widgets separately in the sidebar.",
+  "画板暂无可见组件": "No visible widgets on this board",
+  "另存为预设": "Save as preset",
+  "聚焦组件": "Focus on a widget",
+  "停用交互": "Disable interactions",
+  "组件版本": "Widget version",
+  "显示一键已读": "Show “Mark all read”",
+  "一键已读": "Mark all read",
+  "从组件移除": "Remove from widget",
+  "显示全部资料": "Show all records",
+  "从资料库添加": "Add from library",
+  "包括其他页的匹配资料": "Includes matches on other pages",
+  "选中字段": "Select field",
+  "拖入画板": "Drag to board",
+  "编辑路径图": "Edit path",
+  "放入画板": "Place on board",
+  "组件设置": "Widget settings",
+  "个引用": "references",
+  "收录时间": "Added",
+  "更新时间": "Updated",
+  // Project creation and task menu
+  "填入工程目标": "Use project goal",
+  "本次任务要求": "Task instructions",
+  "这次想让 Agent 做什么？": "What should the Agent do this time?",
+  "第一次搜集资料并安排画板": "Collect the first records and arrange the board",
+  "调整画板上组件的位置和大小": "Move and resize widgets on the board",
+  "在哪个对话中执行": "Run in conversation",
+  "这个对话中的后续消息也可以操作工程。": "Later messages in this conversation can also access the project.",
+  "Agent 只在本次任务中访问工程。": "The Agent can access your project only during this task.",
   "没有已归档的工程": "No archived projects",
   "没有未读资料": "No unread records",
   "还没有置顶工程": "No pinned projects yet",
-  "目标会填入新对话，确认发送后才开始搜集。": "Review your goal in a new chat. Collection starts when you send it.",
+  "输入名称或目标，回车进入画板。需要 Agent 时，在 /ob 菜单选择任务。": "Enter a name or goal and press Enter to open the board. To use the Agent, choose a task from the /ob menu.",
+  "输入工程名称或目标…": "Enter a project name or goal…",
+  "创建并打开 /ob 菜单": "Create and open the /ob menu",
+  "创建并编辑": "Create and edit",
+  "先选择或创建工程。只有提交任务后才会调用 Agent。": "Choose or create a project. The Agent starts only when you submit a task.",
+  "新建工程": "New project",
+  "任务菜单": "Task menu",
+  "启动工程": "Start project",
+  "搜集": "Collect",
+  "查找并保存相关原件": "Find and save relevant sources",
+  "阅读": "Read",
+  "只读现有资料并给出摘要": "Summarize existing records without changing them",
+  "整理": "Organize",
+  "按主题组织资料与组件": "Arrange records and widgets by topic",
+  "比较资料": "Compare",
+  "只读资料并对比差异": "Compare records without changing them",
+  "排版": "Arrange",
+  "设计组件": "Design widget",
+  "在本工程试用并存入个人库": "Try the widget in this project and save it to your library",
+  "更新画板": "Update",
+  "搜集新内容并更新画板": "Collect new records and update the board",
+  "在工程设置中允许 Agent 创建新组件": "Allow the Agent to create widgets in project settings",
+  "新建观测站对话": "New Observatory chat",
+  "已开启本对话连续模式": "Continuous mode is on in this chat",
+  "立即关闭": "Turn off",
+  "开启连续模式": "Enable continuous mode",
+  "提交任务": "Run task",
+  "允许 Agent 创建新组件": "Allow the Agent to create widgets",
+  "授权任务中可直接在本工程试用新设计，并存入个人库。组件交互无法访问网络或本地文件。": "During authorized tasks the Agent can try new designs and save them to your library. Widget interactions have no network or file access.",
+  "对话已开启连续模式": "Continuous mode enabled",
+  "已关闭连续模式": "Continuous mode off",
+  "任务已排队": "Task queued",
+  "打开关联对话": "Open linked conversation",
+  "只插入引用，保留草稿。发送时才允许读取选中内容。": "Add references and keep your draft. The Agent can read the selection only when you send the message.",
+  "打开对话及 /ob 菜单，保留当前草稿。": "Open the conversation and /ob menu with the existing draft intact.",
   "试试资料卡和时间线怎样联动": "Explore how cards and the timeline work together",
   "查看示例": "View sample",
   "本对话还没有工程": "No project in this chat yet",
-  "手动创建后可直接编辑面板。也可以在输入框里补充目标，发送后让 Agent 搜集。": "Create a panel to edit it directly, or type a goal and send it to let the agent collect records.",
   "查看已归档工程": "View archived projects",
   "本机工程快照": "Local project snapshot",
   "已移除": "Removed",
   "其他窗口保存了以下内容": "Changes saved in another window",
-  "留空": "Empty",
   "下方是你的草稿。请合并需要保留的内容，再确认保存。": "Review the draft below and include any changes you want to keep before saving.",
   "还有内容未保存": "You have unsaved changes",
   "继续编辑": "Keep editing",
@@ -3554,12 +10501,11 @@ var workbenchEnglish = {
   "工程设置已保存": "Project settings saved",
   "组件已添加": "Widget added",
   "已撤销排版": "Layout change undone",
+  "已重做排版": "Layout change redone",
   "模板已应用，可撤销": "Template applied. You can undo this change.",
   "已恢复工程": "Project restored",
   "跳到组件": "Jump to widget",
-  "选中的资料": "Selected record",
-  "追加模板": "Appended template",
-  "应用模板": "Apply template",
+  "选中的资料": "Selected records",
   "还没有收藏的资料": "No starred records yet",
   "选中项不在筛选结果中": "Selection outside current filters",
   "显示选中项": "Show selection",
@@ -3572,53 +10518,37 @@ var workbenchEnglish = {
   "请选择导出内容": "Choose items to export.",
   "另存为新组件": "Save as a new widget",
   "组件已被其他窗口修改，请另存为新组件": "This widget changed in another window. Save as a new widget.",
-  "创建后在本对话使用，直接进入面板编辑。不会调用 Agent。": "This conversation will use the new project. Edit the panel without starting the agent.",
+  "创建后在本对话使用，直接进入面板编辑。不会调用 Agent。": "Use the new project in this chat and start editing the panel. The Agent stays idle.",
   "示例图已展开，实际图片按需加载": "Example expanded. Load real images on demand.",
   "原笔记已移除或锁定，请保留这份草稿。": "The note was removed or locked. Keep a copy of your draft.",
   "另存为新笔记": "Save as a new note",
-  "放弃草稿": "Discard draft",
   "对话": "Conversation",
   "进入编辑": "Enable editing",
-  "已保存双栏布局。窄栏内按顺序单列显示。": "Two columns saved. This narrow view shows one column.",
   // Home and project picker
-  "观测站": "Observatory",
-  "选择工程": "Choose a project",
-  "旧专题": "Legacy topics",
+  "你想持续关注什么？": "What would you like to follow?",
+  "查看全部": "View all",
   "个人库": "My library",
   "数据与备份": "Data and backups",
-  "新建目标工程": "Start a project",
-  "从一个想持续关注的问题开始。": "Start with a question you want to follow.",
-  "工程目标": "Project goal",
-  "输入目标或一段完整的提示词…": "Enter a goal or a full prompt…",
+  "新建目标工程": "Create a project",
   "手动创建": "Create manually",
   "Shift + Enter 换行": "Shift + Enter for a new line",
-  "新对话中继续": "Continue in a new chat",
-  "在本对话新建": "Create in this chat",
   "搜集勾股定理的几种拼图证明": "Find dissection proofs of the Pythagorean theorem",
   "跟进最近的开源模型发布": "Track new open-source model releases",
   "对比三款适合旅行的相机": "Compare three travel cameras",
   "我的工程": "My projects",
   "搜索工程或编号": "Search by project or ID",
-  "分组": "Group",
   "所有分组": "All groups",
   "网格": "Grid",
   "列表": "List",
   "全部": "All",
   "已置顶": "Pinned",
-  "未读": "Unread",
   "已归档": "Archived",
   "没有匹配的工程": "No matching projects",
-  "这里会显示你保存的面板": "Your saved panels will appear here",
   "试试其他关键词或筛选条件。": "Try another search or filter.",
-  "可以先手动建一个工程，随时再交给 Agent。": "Create a project manually and ask the Agent for help anytime.",
-  "清除筛选": "Reset filter",
   // Project tiles and run status
-  "当前工程": "Current project",
-  "条资料": "records",
   "取消置顶": "Unpin",
   "置顶": "Pin",
   "恢复工程": "Restore project",
-  "预览": "Preview",
   "打开面板": "Open panel",
   "在本对话使用": "Use in this chat",
   "继续对话": "Continue chat",
@@ -3636,12 +10566,10 @@ var workbenchEnglish = {
   "展开到主区": "Open in main area",
   "工程操作": "Project actions",
   "只读预览": "Read-only preview",
-  "添加资料": "Add record",
   "带入对话": "Add to chat",
   "交给 Agent": "Ask the Agent",
   "本轮进展": "Run progress",
   "最近一轮": "Latest run",
-  "新增": "Added",
   "更新": "Updated",
   "查看记录": "View history",
   "搜索工程资料": "Search project records",
@@ -3651,25 +10579,18 @@ var workbenchEnglish = {
   "改为单栏": "One column",
   "改为双栏": "Two columns",
   "撤销排版": "Undo layout change",
-  "保存模板": "Save template",
-  "资料卡": "Cards",
-  "时间线": "Timeline",
-  "对照表": "Table",
-  "笔记": "Notes",
   "点按添加或拖入面板": "Click to add or drag onto the panel",
-  "取消选中": "Deselect",
   // Dialogs and history
-  "资料详情": "Record details",
-  "编辑资料": "Edit record",
-  "面板模板": "Panel template",
   "运行与改版记录": "Run and layout history",
   "全部资料": "All records",
   "归档工程": "Archive project",
   "重新读取": "Reload",
-  "关闭": "Close",
   "新版内容": "Latest version",
   "已对照新版，继续编辑我的草稿": "I’ve reviewed the changes. Keep editing my draft",
   "排版历史": "Layout history",
+  "追加模板": "Append template",
+  "创建组件": "Create widget",
+  "切换组件版本": "Switch widget version",
   "调整面板": "Change panel layout",
   "还没有排版改动": "No layout changes yet",
   "运行记录": "Run history",
@@ -3679,30 +10600,36 @@ var workbenchEnglish = {
   "超出上限": "Over limit",
   "还没有运行记录": "No runs yet",
   "已收藏": "Starred",
-  "全部已读": "Mark all read",
-  "取消收藏": "Unstar",
-  "收藏": "Star",
-  "没有匹配的资料": "No matching records",
   "显示更多": "Show more",
   "解除本对话关联": "Unlink this chat",
   "工程目录": "Project folder",
   "版本": "Version",
   // Backups, linked chats and archiving
   "工程、组件与面板模板保存在本机。升级插件会保留这里的数据。": "Projects, widgets and panel templates stay on this device through plugin updates.",
-  "备份包含工程、对话关联和个人库。旧专题与 DSH 自动化任务单独保存。": "Backups include projects, chat links and your library. Legacy topics and DSH automations are stored separately.",
+  "备份包含工程、对话关联和个人库。DSH 自动化任务单独保存。": "Backups include projects, chat links and your library. DSH automations are stored separately.",
   "创建本地备份": "Create local backup",
   "备份已保存": "Backup saved",
-  "新对话会预填草稿。确认内容后再发送。": "Review the draft in the new chat before sending it.",
   "关联对话": "Linked chats",
   "归档会解除对话关联、停止本工程收录，所有资料与面板都会保留。": "Archiving unlinks chats and stops collection. All records and panels are kept.",
   "确认归档": "Confirm archive",
-  // Navigation and chat drafts
-  "返回工程首页": "Back to projects",
+  // Navigation and chat links
   "读取中": "Loading",
-  "已保存工程。": "Project saved. ",
-  "请结合这条观测站资料继续整理": "Continue organizing the project using this Observatory record ",
-  "资料编号": "Record ID",
   "对话关联已变更，请重新选择": "The chat link changed. Choose a chat again.",
+  "引用已过期或资料已变化，请重新选择资料": "The reference expired or the record changed. Select the record again.",
+  // Task menu errors
+  "任务参数不完整，请重新打开 /ob 菜单": "Some task details are missing. Reopen the /ob menu.",
+  "当前对话的关联工程已变化，请重新选择": "This chat is linked to a different project. Select the project again.",
+  "请先在当前对话选择这个工程": "Select this project in the current chat first.",
+  "请先关联未归档的普通工程": "First link an active project in a regular chat.",
+  "工程已归档或对话关联已变化": "The project was archived or the chat link changed.",
+  "当前对话无法给 Agent 排队": "This chat cannot queue a task for the Agent.",
+  "这是专用定时对话，请在普通对话中提交任务。": "This chat is for scheduled runs. Submit the task in a regular chat.",
+  "引用只能随普通消息发送，本次没有提交工程任务。": "Send references in a regular message. No project task was submitted.",
+  "请从真实的 DSH 对话执行命令": "Run the command from an active DSH chat.",
+  "子 Agent 不继承观测站权限": "Subagents do not inherit access to Observatory.",
+  "请使用 DSH 原生 /ob 命令提交任务": "Use the native DSH /ob command to submit a task.",
+  "此请求已用于另一项操作，请重新提交。": "This request was already used for another action. Submit it again.",
+  "命令已取消。": "Command canceled.",
   // Alerts from project requests
   "暂时无法连接观测站，请检查 DSH 后重试": "Could not reach Observatory. Check DSH and try again.",
   "请从已登录的本机 DSH 访问观测站": "Sign in to DSH on this device to open Observatory.",
@@ -3728,19 +10655,45 @@ var workbenchEnglish = {
   "不支持的个人库操作": "Unsupported library action.",
   "组件已发生变化": "The widgets have changed.",
   "没有可以撤销的排版": "No layout changes to undo.",
+  "没有可以重做的排版": "No layout changes to redo.",
   "撤销会超出组件上限，请先保存笔记并移出其他组件": "Undo would exceed the widget limit. Save your notes and remove other widgets first.",
   "请选择组件类型": "Choose a widget type.",
   "请保留标题、原件入口，并去掉重复字段": "Keep the title and source link. Remove duplicate fields.",
   "请选择组件样式": "Choose a widget style.",
   "展示数量应在 1 到 50 之间": "Show between 1 and 50 records.",
   "组件已移出个人库，请重新选择": "Widget removed from your library. Choose another widget.",
+  "无法识别组件版本，请升级观测站": "Unsupported widget version. Update Observatory.",
+  "组件版本无效，请另存为新组件": "Invalid widget version. Save it as a new widget.",
+  "请选择未锁定的个人组件": "Select an unlocked widget from your library.",
+  "未找到组件版本": "Widget version not found.",
+  "找不到可复制的组件": "Could not find the widget to copy.",
   "模板不存在，请重新选择": "Template not found. Choose another template.",
+  "请重新选择模板中的组件": "Select the widget in the template again.",
+  "模板组件版本已变化，请重新选择": "The widget version in the template changed. Select it again.",
+  "请选择应用方式": "Choose how to apply the template.",
+  "无法识别布局版本，请升级观测站": "Unsupported layout version. Update Observatory.",
   "每个面板可放置 32 个组件，选择一列或两列": "Use up to 32 widgets in one or two columns.",
   "组件格式不正确": "Invalid widget format.",
   "该组件未获授权": "This widget is not allowed.",
   "面板已变化，请刷新后重试": "The panel changed. Refresh and try again.",
   "笔记请控制在 20000 字以内": "Notes can contain up to 20,000 characters.",
   "请保留锁定或未授权组件的位置": "Keep locked or restricted widgets in place.",
+  // Board and widget validation
+  "请保留 1 至 32 张画板": "Keep between 1 and 32 boards.",
+  "画板编号无效或重复": "Invalid or duplicate board ID.",
+  "请填写 64 字以内的画板名称": "Enter a board name of up to 64 characters.",
+  "请保留主画板": "Keep the main board.",
+  "请检查侧栏设置": "Check the sidebar settings.",
+  "请先将组件移到已有画板": "Move the widget to an existing board first.",
+  "请检查组件的位置、尺寸和层级": "Check the widget’s position, size and layer.",
+  "请检查组件的显示设置": "Check the widget’s display settings.",
+  "请检查组件分组和画板编号": "Check the widget group and board ID.",
+  "请检查组件设置": "Check the widget settings.",
+  "请检查组件绑定的工程资料": "Check the project records linked to the widget.",
+  "只有路径图可以设置节点和连线": "Only paths support nodes and connections.",
+  "路径节点引用了其他工程资料": "A path node references a record from another project.",
+  "请检查便签样式": "Check the note style.",
+  "便签引用了其他工程资料": "A note references a record from another project.",
   // Record and form validation
   "请检查输入内容": "Check your entries.",
   "请填写必填项": "Fill in all required fields.",
@@ -3751,6 +10704,13 @@ var workbenchEnglish = {
   "请填写 240 字以内的文字": "Enter up to 240 characters.",
   "请填写 4000 字以内的文字": "Enter up to 4,000 characters.",
   "请填写 16000 字以内的文字": "Enter up to 16,000 characters.",
+  "请填写 18000 字以内的文字": "Enter up to 18,000 characters.",
+  "文件名请填写 1 至 255 个字符": "Enter a file name of 1 to 255 characters.",
+  "资料必须是对象": "A record must be an object.",
+  "资料操作参数无效": "Invalid record action parameters.",
+  "未知的资料操作": "Unknown record action.",
+  "未知的批量操作": "Unknown bulk action.",
+  "批量操作状态无效": "Invalid bulk action state.",
   "渠道名称不能超过 256 个字符": "Channel names can contain up to 256 characters.",
   "发布日期不能超过 64 个字符": "Publication dates can contain up to 64 characters.",
   "资料编号不能超过 128 个字符": "Record IDs can contain up to 128 characters.",
@@ -3818,12 +10778,24 @@ var workbenchEnglish = {
 };
 
 // ui/workbench.css
-var workbench_default = ".obv {\n  --ob-bg: var(--dsw-alias-bg-base);\n  --ob-card: var(--dsw-alias-bg-layer-1);\n  --ob-soft: var(--dsw-alias-bg-layer-2);\n  --ob-ink: var(--dsw-alias-label-primary);\n  --ob-muted: var(--dsw-alias-label-secondary);\n  --ob-line: var(--dsw-alias-border-l1);\n  --ob-border: var(--dsw-alias-border-l2);\n  --ob-brand: var(--dsw-alias-brand-primary);\n  --ob-bad: var(--dsw-alias-state-error-primary);\n  --ob-accent: color-mix(in srgb, var(--ob-brand) 74%, var(--ob-ink));\n  --ob-tint: color-mix(in srgb, var(--ob-brand) 9%, var(--ob-bg));\n  --ob-subtle: color-mix(in srgb, var(--ob-ink) 4%, var(--ob-bg));\n  --ob-shadow: color-mix(in srgb, var(--ob-ink) 6%, transparent);\n  background:var(--ob-bg);color:var(--ob-ink);width:100%;height:100%;min-width:0;min-height:0;flex:1;\n  display:flex;flex-direction:column;position:relative;isolation:isolate;container:obv / inline-size;\n  font:inherit;font-size:14px;line-height:1.6;text-align:start;overflow-wrap:anywhere;\n}\n.obv :where(*, *::before, *::after){box-sizing:border-box}\n.obv :where(h1,h2,h3,p,pre,form){margin:0}\n.obv :where(h1,h2,h3){font-weight:600;line-height:1.4;letter-spacing:-.02em}\n.obv :where(h1){font-size:22px}.obv :where(h2){font-size:18px}.obv :where(h3){font-size:16px}\n.obv :where(svg){flex:none;vertical-align:middle}\n.obv :where(button,input,select,textarea){font:inherit;color:inherit;margin:0;min-width:0;max-width:100%;line-height:1.45}\n.obv :where(button,select,summary){cursor:pointer}\n.obv :where(input,textarea)::placeholder{color:var(--ob-muted);opacity:.78}\n.obv :where(button,input,select,summary,textarea,a):focus-visible{outline:2px solid var(--ob-brand);outline-offset:2px}\n.obv :where(button):disabled{cursor:default;opacity:.5}\n.obv .ob-scroll{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}\n.obv .ob-scroll>progress{display:block;margin:50px auto;accent-color:var(--ob-brand);max-width:60%}\n.obv .ob-page{width:100%;max-width:1170px;margin:0 auto;padding:26px clamp(20px,5cqw,60px) 72px}\n.obv .ob-flex{display:flex;flex-flow:row wrap;align-items:center;gap:8px;min-width:0}\n.obv .ob-grow{flex:1;min-width:0}.obv .ob-stack{display:flex;flex-direction:column;gap:14px;min-width:0}\n.obv .ob-meta{font-size:12px;color:var(--ob-muted);line-height:1.6;font-weight:400}\n.obv .ob-btn,.obv .ob-field,.obv .ob-search{background:var(--ob-bg);color:var(--ob-ink);border:1px solid var(--ob-border);border-radius:9px;font:inherit;font-size:13px;line-height:1.45;min-width:0;max-width:100%;padding:7px 11px}\n.obv .ob-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:6px 11px;font-weight:500;transition:background .14s,border-color .14s,color .14s}\n.obv .ob-field{width:100%;resize:vertical}.obv .ob-field:focus{border-color:var(--ob-brand);outline:none;box-shadow:0 0 0 2px var(--ob-tint)}\n.obv .ob-quiet{background:transparent;border-color:transparent;color:var(--ob-muted);padding:5px 8px}\n.obv .ob-quiet:has(>svg:only-child){padding:6px}\n.obv .ob-btn:not(:disabled):hover{background:var(--ob-subtle);color:var(--ob-ink)}\n.obv .ob-btn[aria-pressed=true]{background:var(--ob-tint);color:var(--ob-accent)}\n.obv .ob-primary{color:var(--ob-bg);background:var(--ob-ink);border-color:var(--ob-ink);padding-inline:14px}\n.obv .ob-btn.ob-primary:not(:disabled):hover{background:color-mix(in srgb,var(--ob-ink) 82%,var(--ob-bg));border-color:transparent;color:var(--ob-bg)}\n.obv .ob-primary:disabled{opacity:.58}\n.obv .ob-top{min-height:36px;gap:4px}.obv .ob-top h1{font-size:17px;letter-spacing:.01em;font-weight:600;gap:9px;flex-wrap:nowrap}\n.obv .ob-top h1 svg{color:var(--ob-accent)}\n.obv .ob-start{max-width:830px;margin:clamp(12px,2cqw,25px) auto 36px}\n.obv .ob-first .ob-start{margin:clamp(24px,5cqw,54px) auto 32px}\n.obv .ob-home:not(.ob-first) .ob-sky{max-width:182px}\n.obv .ob-home:not(.ob-first) .ob-hero h2{font-size:20px}\n.obv .ob-home:not(.ob-first) .ob-compose textarea{min-height:62px}\n.obv .ob-hero{display:flex;align-items:center;justify-content:space-between;position:relative;margin:0 4px 14px}\n.obv .ob-hero h2{font-size:clamp(24px,3.2cqw,31px);letter-spacing:-.03em;font-weight:600}\n.obv .ob-hero p{color:var(--ob-muted);margin-top:7px;font-size:14px}\n.obv .ob-sky{width:35%;max-width:285px;min-width:0;color:var(--ob-accent)}\n.obv .ob-compose{background:var(--ob-card);padding:16px 14px 13px;border-radius:19px;border:1px solid var(--ob-border);box-shadow:0 8px 26px var(--ob-shadow),0 1px 3px var(--ob-shadow);transition:border-color .18s,box-shadow .18s}\n.obv .ob-compose:focus-within{border-color:color-mix(in srgb,var(--ob-brand) 70%,var(--ob-border));box-shadow:0 0 0 3px var(--ob-tint),0 8px 26px var(--ob-shadow)}\n.obv .ob-compose textarea{width:100%;display:block;background:none;border:0;outline:none;resize:vertical;padding:4px 6px 10px;min-height:82px;max-height:38vh;line-height:1.7;font-size:16px;field-sizing:content;box-shadow:none}\n.obv .ob-compose .ob-primary{min-height:36px;border-radius:11px}\n.obv .ob-compose .ob-quiet{color:var(--ob-ink)}.obv .ob-hint{text-align:end;margin-inline-end:6px}\n.obv .ob-examples{margin-top:16px;gap:8px}.obv .ob-examples .ob-btn{font-size:12px;color:var(--ob-muted);border-color:var(--ob-line);border-radius:18px;font-weight:400;padding:5px 12px}\n.obv .ob-onboard{max-width:830px;margin-inline:auto}\n.obv .ob-tour{display:flex;width:100%;align-items:center;text-align:start;gap:clamp(14px,3.5cqw,40px);padding:19px clamp(14px,3cqw,32px);border-radius:16px;border:1px solid var(--ob-line);background:linear-gradient(112deg,var(--ob-tint),var(--ob-subtle) 82%)}\n.obv .ob-tour:hover,.obv .ob-tour:focus-visible{border-color:var(--ob-accent)}\n.obv .ob-phase-strip{display:flex;justify-content:space-between;align-items:center;position:relative;flex:0 0 33%;color:var(--ob-accent);min-width:0;isolation:isolate}\n.obv .ob-phase-strip:before{content:'';position:absolute;z-index:-1;inset:22% 11%;border-block-start:1px dashed currentColor;border-radius:50%;opacity:.35}\n.obv .ob-phase-strip .ob-moon{width:21%;max-width:48px;aspect-ratio:1}\n.obv .ob-phase-strip .ob-moon:is(:nth-child(2),:nth-child(3)){transform:translateY(-16%)}\n.obv .ob-tour-info{display:grid;gap:4px;font-size:13px;color:var(--ob-muted);flex:1;min-width:0}\n.obv .ob-tour-info span:first-child{color:var(--ob-accent);font-size:12px;font-weight:500;letter-spacing:.06em}\n.obv .ob-tour-info strong{font-size:17px;color:var(--ob-ink);font-weight:600}\n.obv .ob-tour-go{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500}\n.obv .ob-archive-link{display:flex;margin:12px auto;font-size:12px}\n.obv .ob-side-hint{display:grid;justify-items:center;gap:10px;padding:28px 12px;text-align:center;color:var(--ob-muted);font-size:13px}\n.obv .ob-side-hint svg{color:var(--ob-accent)}.obv .ob-side-hint strong{color:var(--ob-ink);font-size:15px}\n.obv .ob-sample-label{gap:12px;margin:3px 0 6px}.obv .ob-sample-intro{margin:0 0 21px;color:var(--ob-muted);font-size:13px}\n.obv .ob-sketch{width:100%;height:136px;position:relative;overflow:hidden;display:grid;place-items:center;border-radius:9px;color:var(--ob-accent);background:linear-gradient(160deg,var(--ob-tint),var(--ob-subtle))}\n.obv .ob-sketch svg:first-child{position:absolute;inset:0;width:100%;height:100%}\n.obv .ob-sketch .ob-moon{width:min(40%,80px);max-height:80px;margin-block-end:16px}\n.obv .ob-sketch span{position:absolute;inset:9px auto auto 11px;font-size:11px;color:var(--ob-muted)}\n.obv .ob-count{font-size:11px;color:var(--ob-muted);font-variant-numeric:tabular-nums}\n.obv .ob-tour-mini,.obv .ob-reset{margin-inline-start:auto}\n.obv .ob-tools h3{font-size:18px;display:flex;align-items:center;gap:10px;min-width:100px}\n.obv .ob-tools .ob-field{width:auto;max-width:160px;padding:6px 8px}\n.obv .ob-search{flex-wrap:nowrap;gap:7px;max-width:min(100%,234px);color:var(--ob-muted);border-color:var(--ob-line);padding:6px 10px}\n.obv .ob-search input{width:100%;background:none;padding:0;border:0;box-shadow:none;outline:none;color:var(--ob-ink);font:inherit}\n.obv .ob-search:focus-within{border-color:var(--ob-brand)}\n.obv .ob-segments{display:inline-flex;border:1px solid var(--ob-line);border-radius:9px;padding:2px;gap:2px;max-width:100%}\n.obv .ob-segments .ob-btn{min-height:26px;border-radius:6px;padding-block:4px}\n.obv .ob-segments .ob-btn:has(>svg:only-child){padding:5px 7px}\n.obv .ob-tabs{gap:4px;margin:12px 0 17px}.obv .ob-tabs .ob-btn{border-radius:16px;font-size:12px;padding:4px 12px;min-height:28px}\n.obv .ob-tabs .ob-btn[aria-pressed=true]{background:var(--ob-subtle);color:var(--ob-ink);font-weight:600}\n.obv .ob-tiles{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}\n.obv .ob-tile{position:relative;min-width:0;display:flex;flex-direction:column;border:1px solid var(--ob-line);border-radius:15px;overflow:hidden;transition:border-color .18s,box-shadow .18s}\n.obv .ob-tile:hover,.obv .ob-tile:focus-within{border-color:var(--ob-border);box-shadow:0 4px 15px var(--ob-shadow)}\n.obv .ob-visit{flex:1;display:flex;flex-direction:column;text-align:start;color:var(--ob-ink);background:none;border:0;padding:0;min-width:0;align-items:stretch}\n.obv .ob-visit:focus-visible{outline-offset:-3px;border-radius:12px}\n.obv .ob-thumb{height:107px;border-bottom:1px solid var(--ob-line);background:linear-gradient(118deg,var(--ob-subtle),var(--ob-tint));display:flex;align-items:center;justify-content:center;gap:6px;color:var(--ob-accent);padding:20px 14%}\n.obv .ob-mini{height:100%;max-width:172px;min-width:0;flex:1;display:flex;flex-direction:column;gap:5px;padding:8px;border-radius:7px;border:1px solid var(--ob-line);background:var(--ob-card);box-shadow:0 3px 7px var(--ob-shadow);overflow:hidden}\n.obv .ob-mini-head{display:flex;align-items:center;gap:4px;min-width:0;font-size:10px;font-weight:500}\n.obv .ob-mini-head span,.obv .ob-mini-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.obv .ob-mini-title{color:var(--ob-muted);font-size:10px}\n.obv .ob-list .ob-mini:nth-child(2){display:none}\n.obv .ob-mini:first-child{flex:1.4}.obv .ob-mini i{height:3px;background:var(--ob-border);border-radius:4px;flex:none}.obv .ob-mini i:last-child{width:62%}\n.obv .ob-mini-cards i:nth-child(2){background:var(--ob-tint);height:14px}.obv .ob-mini-timeline i{margin-left:5px;position:relative}.obv .ob-mini-timeline i:before{content:'';position:absolute;left:-6px;width:3px;height:3px;border-radius:50%;background:var(--ob-brand)}\n.obv .ob-mini-table i{border-radius:1px;height:6px;background:repeating-linear-gradient(90deg,var(--ob-line) 0 29%,transparent 29% 33%)}\n.obv .ob-tile-info{display:flex;flex-direction:column;width:100%;min-width:0;gap:5px;padding:16px 17px 9px}\n.obv .ob-tile-title{font-size:16px;font-weight:600}.obv .ob-snippet,.obv .ob-tile-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}\n.obv .ob-snippet{font-size:13px;line-height:1.65;color:var(--ob-muted);margin-top:2px}\n.obv .ob-badge{font-size:11px;color:var(--ob-accent);background:var(--ob-tint);border-radius:6px;padding:2px 6px;display:inline-block;margin-inline-end:3px}\n.obv .ob-tile-foot{justify-content:space-between;padding:5px 9px 8px;gap:3px}.obv .ob-tile-foot .ob-btn{font-size:12px}\n.obv .ob-dot{display:inline-block;background:var(--ob-muted);width:6px;height:6px;border-radius:50%;opacity:.55;flex:none}\n.obv .ob-dot.ob-live{background:var(--ob-brand);opacity:1}\n.obv .ob-pin{position:absolute;right:10px;top:10px;min-height:28px;padding:6px;border-color:transparent;border-radius:50%;color:var(--ob-muted)}\n.obv .ob-pin.is-on{color:var(--ob-accent);background:var(--ob-tint)}\n.obv .ob-list{grid-template-columns:minmax(0,1fr);gap:10px}\n.obv .ob-list .ob-tile{flex-direction:row;align-items:center}.obv .ob-list .ob-visit{justify-content:flex-start;flex-direction:row;align-items:center;min-width:0}\n.obv .ob-list .ob-tile-info{padding:15px 16px}.obv .ob-list .ob-snippet{-webkit-line-clamp:1}\n.obv .ob-list .ob-thumb{padding:14px;flex:none;width:142px;height:98px;border:0;border-radius:10px;margin:8px}\n.obv .ob-list .ob-pin{position:static}.obv .ob-list .ob-tile-foot{padding:8px 12px 8px 4px;max-width:32%}\n.obv .ob-zero{min-height:156px;padding:26px;border:1px dashed var(--ob-border);background:var(--ob-subtle);border-radius:15px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:18px;font-size:13px}\n.obv .ob-zero>svg{color:var(--ob-muted)}.obv .ob-zero p{margin-top:3px;color:var(--ob-muted)}\n.obv .ob-project{max-width:1380px;padding-inline:clamp(16px,3.8cqw,56px)}\n.obv .ob-crumb{margin:0 -6px 24px;gap:3px}.obv .ob-crumb .ob-meta{margin-inline:4px}\n.obv .ob-title-row{display:flex;gap:14px;align-items:flex-start;margin:0 0 16px}\n.obv .ob-title-row h1{font-size:clamp(20px,2.8cqw,27px);letter-spacing:-.02em;text-wrap:pretty}\n.obv .ob-goal{color:var(--ob-muted);margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}\n.obv .ob-goal summary{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;list-style-position:inside}\n.obv .ob-goal:not([open]) summary span+span,.obv .ob-goal[open] summary span:first-child{display:none}\n.obv .ob-goal[open] div{margin-top:4px;max-height:13em;overflow:auto;user-select:text}\n.obv .ob-controls{margin-top:3px}.obv .ob-controls .ob-btn{min-height:35px}\n.obv .ob-info{margin:5px 0 0 -6px;gap:3px}.obv .ob-info .ob-btn{font-size:12px;padding:4px 6px;min-height:26px}\n.obv .ob-brief,.obv .ob-strip,.obv .ob-selection{background:var(--ob-tint);padding:10px 14px;margin-bottom:14px;border-radius:10px;font-size:13px;white-space:pre-wrap}\n.obv .ob-brief summary{color:var(--ob-accent);font-weight:500}.obv .ob-brief summary span{margin-left:12px;font-size:12px;font-weight:400}.obv .ob-brief[open] summary{margin-bottom:6px}\n.obv .ob-toolbar{padding-top:15px;border-top:1px solid var(--ob-line);margin-bottom:15px;gap:5px}\n.obv .ob-toolbar .ob-search{margin-right:auto}.obv .ob-toolbar .ob-btn{color:var(--ob-ink)}\n.obv .ob-toolbar:has(+.ob-facets){margin-bottom:9px}\n.obv .ob-jump{width:auto;max-width:min(100%,136px);padding:6px 8px;color:var(--ob-muted);border-color:var(--ob-line);text-overflow:ellipsis}\n.obv .ob-project .ob-facets{margin-top:0;gap:2px}\n.obv .ob-project .ob-facets .ob-btn[aria-pressed=true]{background:var(--ob-tint);color:var(--ob-accent)}\n.obv .ob-project [data-widget-id]{scroll-margin-block:14px 78px}\n.obv .ob-scroll:has(.ob-selection){scroll-padding-bottom:72px}\n.obv .ob-editor{padding:9px 11px 13px;margin-bottom:16px;border-radius:13px;background:var(--ob-subtle)}\n.obv .ob-editor>.ob-flex{gap:1px}.obv .ob-editor .ob-palette{gap:6px;margin:6px 0 0}\n.obv .ob-palette .ob-btn{font-size:12px;cursor:grab;padding:5px 8px;border-color:var(--ob-line)}\n.obv .ob-selection{position:sticky;bottom:10px;z-index:3;flex-wrap:nowrap;max-width:650px;gap:5px;padding:6px;margin:18px auto 0;background:var(--ob-card);border:1px solid var(--ob-border);border-radius:14px;box-shadow:0 3px 20px var(--ob-shadow)}\n.obv .ob-selection .ob-grow{justify-content:flex-start;color:var(--ob-accent)}\n.obv .ob-selection .ob-grow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.obv .ob-notice{position:absolute;bottom:18px;inset-inline-start:50%;transform:translateX(-50%);width:max-content;max-width:92%;padding:8px 15px;font-size:13px;z-index:4;background:var(--ob-ink);color:var(--ob-bg);border-radius:12px;box-shadow:0 4px 14px var(--ob-shadow);pointer-events:none}\n.obv:has(.ob-selection) .ob-notice{bottom:76px}\n.obv .ob-discard{background:var(--ob-tint);padding:10px 18px;font-size:13px}\n.obv .ob-snapshot{gap:9px;font-size:13px}\n.obv .ob-conflict{background:var(--ob-tint);gap:7px;margin-bottom:18px}\n.obv .ob-conflict dl{margin:0;max-height:25vh;overflow:auto;user-select:text}\n.obv .ob-conflict dl>div{display:grid;grid-template-columns:26% 1fr;gap:8px;padding-block:6px;border-bottom:1px solid var(--ob-line)}\n.obv .ob-conflict dt{color:var(--ob-muted)}.obv .ob-conflict dd{margin:0;white-space:pre-wrap}\n.obv .ob-error{padding:9px 12px;color:var(--ob-bad);font-size:13px;background:color-mix(in srgb,var(--ob-bad) 7%,var(--ob-bg))}\n.obv .ob-return{padding:10px 18px;border-bottom:1px solid var(--ob-line)}\n.obv .ob-modal{position:fixed;inset:0;width:min(540px,94vw);min-width:0;max-width:94vw;max-height:90dvh;margin:auto;background:var(--ob-card);color:var(--ob-ink);font:inherit;line-height:1.55;padding:0;border:1px solid var(--ob-border);border-radius:18px;box-shadow:0 12px 56px color-mix(in srgb,var(--ob-ink) 13%,transparent);overflow:hidden;overflow-wrap:anywhere}\n.obv .ob-modal[open]{display:flex;flex-direction:column}\n.obv .ob-modal-studio{width:min(930px,94vw)}\n.obv .ob-modal::backdrop{background:color-mix(in srgb,var(--ob-ink) 20%,transparent);backdrop-filter:blur(3px)}\n.obv .ob-modal-head{padding:15px 18px 13px 22px;border-bottom:1px solid var(--ob-line)}\n.obv .ob-modal-head h2{font-size:17px;font-weight:600}.obv .ob-modal-scroll{padding:20px 22px 22px;min-height:0;overflow:auto;overscroll-behavior:contain}\n.obv .ob-log{border:1px solid var(--ob-line);border-radius:10px;padding:12px 14px;font-size:13px}\n.obv .ob-log p,.obv .ob-log pre{white-space:pre-wrap;margin:4px 0;max-height:200px;overflow:auto}\n.obv .ob-options{gap:4px}.obv .ob-options .ob-btn{justify-content:start;gap:12px;color:var(--ob-ink);padding:10px}\n.obv .ob-record-link{padding:0;text-align:start;border:none;background:none;overflow-wrap:anywhere}\n.obv .ob-record-link:hover{color:var(--ob-accent)}.obv .ob-path{display:block;user-select:text;white-space:pre-wrap;font-size:12px;overflow-wrap:anywhere;padding:10px;background:var(--ob-subtle);border-radius:8px}\n.obv .ob-chat-link{text-align:start}.obv .ob-switcher{margin-bottom:12px}.obv .ob-tile.ob-current{border-color:var(--ob-accent)}\n@container obv (max-width:910px){\n  .obv .ob-grid{grid-template-columns:repeat(2,minmax(0,1fr))}\n  .obv .ob-list .ob-thumb{display:none}.obv .ob-list .ob-tile-foot{flex-direction:column;align-items:flex-end}\n  .obv .ob-title-row{flex-direction:column;gap:6px}.obv .ob-title-row>.ob-grow{width:100%}\n}\n@container obv (max-width:640px){\n  .obv .ob-tour{gap:16px;padding:16px}.obv .ob-tour-go{font-size:12px}\n  .obv .ob-tour-info{font-size:12px}.obv .ob-phase-strip{flex-basis:28%}\n  .obv .ob-jump{max-width:98px;font-size:12px;padding:6px 4px}\n  .obv .ob-page{padding:14px 16px 56px}.obv .ob-wide,.obv .ob-hint{display:none}.obv .ob-start{margin:24px 0 30px}\n  .obv .ob-compose .ob-flex{justify-content:space-between}.obv .ob-hero h2{font-size:23px}\n  .obv .ob-top .ob-btn{font-size:12px;padding-inline:6px}.obv .ob-top h1{font-size:16px}\n  .obv .ob-tiles{grid-template-columns:minmax(0,1fr)}.obv .ob-list .ob-tile{flex-direction:column;align-items:stretch}\n  .obv .ob-list .ob-tile-info{padding:12px 13px 4px}.obv .ob-list .ob-tile-foot{max-width:none;flex-direction:row;justify-content:space-between;padding:6px 10px}\n  .obv .ob-tile-title{font-size:14px}.obv .ob-list .ob-pin{position:absolute;top:6px;right:5px}\n  .obv:not(.ob-side) .ob-list .ob-tile-info{padding-right:40px}.obv .ob-list .ob-snippet{font-size:12px}\n  .obv .ob-zero{flex-direction:column;text-align:center;padding:26px 16px;gap:12px}.obv .ob-tools h3{flex-basis:100%;margin-bottom:4px}\n  .obv .ob-tools .ob-search{flex:1;min-width:min(138px,100%);max-width:none}.obv .ob-tools .ob-field{max-width:100px}\n  .obv .ob-crumb{margin-bottom:14px;gap:1px}.obv .ob-crumb .ob-btn{font-size:12px;padding-inline:6px}\n  .obv .ob-toolbar{gap:2px}.obv .ob-toolbar .ob-btn{font-size:12px;padding-inline:6px}\n  .obv .ob-info{gap:0}.obv .ob-info .ob-btn{font-size:11px}\n}\n@container obv (max-width:500px){\n  .obv .ob-tour{display:grid;grid-template-columns:1fr auto;gap:10px}\n  .obv .ob-phase-strip{grid-column:1/-1;width:min(75%,205px);margin:7px auto}\n  .obv .ob-toolbar .ob-search{flex:1 0 100%;max-width:none;margin-bottom:5px}\n  .obv .ob-toolbar .ob-jump{margin-inline-end:auto}\n  .obv .ob-selection{gap:1px;padding:4px;bottom:5px}.obv .ob-selection .ob-btn{font-size:12px;padding:5px 6px;gap:4px}\n  .obv .ob-facets .ob-btn{padding-inline:7px;gap:4px}\n  .obv .ob-sample-label h1{font-size:19px}\n}\n@container obv (max-width:420px){\n  .obv .ob-page{padding:10px 11px 44px}.obv .ob-top{margin-bottom:13px}\n  .obv .ob-hero .ob-sky{display:none}.obv .ob-top h1{font-size:15px;gap:5px}\n  .obv .ob-controls{width:100%;gap:6px}.obv .ob-controls .ob-btn{flex:1;font-size:12px;padding:6px}\n  .obv .ob-title-row h1{font-size:18px}.obv .ob-title-row{margin-bottom:12px}\n  .obv .ob-switcher{gap:2px}.obv .ob-switcher .ob-btn,.obv .ob-editor .ob-btn{font-size:12px;padding-inline:6px}\n  .obv .ob-toolbar .ob-search{min-width:min(104px,100%);padding-inline:6px}\n  .obv .ob-tabs{gap:1px;margin:9px 0 12px}.obv .ob-tabs .ob-btn{padding:4px 9px}\n  .obv .ob-project .ob-facets .ob-btn{padding-inline:6px}.obv .ob-jump{max-width:min(100%,90px)}\n  .obv .ob-crumb .ob-meta{font-size:11px}.obv .ob-crumb .ob-btn{padding-inline:4px}\n  .obv .ob-compose{padding:10px}.obv .ob-compose .ob-btn{font-size:12px;padding:6px 8px}\n  .obv .ob-editor{padding:6px}.obv .ob-editor .ob-palette{gap:4px}.obv .ob-info .ob-btn{padding:3px 5px;gap:4px}\n}\n@container obv (max-width:285px){\n  .obv .ob-page{padding-inline:8px}.obv .ob-toolbar .ob-search{flex-basis:100%;max-width:none}\n  .obv .ob-crumb .ob-meta{order:5;flex-basis:100%}.obv .ob-crumb .ob-btn:first-child{margin-right:auto}\n  .obv .ob-controls .ob-btn{flex-basis:100%}.obv .ob-switcher .ob-btn{font-size:11px}\n}\n@media(max-width:540px){.obv .ob-modal-head,.obv .ob-modal-scroll{padding:13px 14px}}\n@media(prefers-reduced-motion:reduce){.obv .ob-btn,.obv .ob-tile,.obv .ob-compose{transition:none}}\n";
+var workbench_default = ".obv {\n  --ob-bg: var(--dsw-alias-bg-base);\n  --ob-card: var(--dsw-alias-bg-layer-1);\n  --ob-soft: var(--dsw-alias-bg-layer-2);\n  --ob-ink: var(--dsw-alias-label-primary);\n  --ob-muted: var(--dsw-alias-label-secondary);\n  --ob-line: var(--dsw-alias-border-l1);\n  --ob-border: var(--dsw-alias-border-l2);\n  --ob-brand: var(--dsw-alias-brand-primary);\n  --ob-bad: var(--dsw-alias-state-error-primary);\n  --ob-accent: color-mix(in srgb, var(--ob-brand) 74%, var(--ob-ink));\n  --ob-tint: color-mix(in srgb, var(--ob-brand) 9%, var(--ob-bg));\n  --ob-subtle: color-mix(in srgb, var(--ob-ink) 4%, var(--ob-bg));\n  --ob-shadow: color-mix(in srgb, var(--ob-ink) 6%, transparent);\n  background:var(--ob-bg);color:var(--ob-ink);width:100%;height:100%;min-width:0;min-height:0;flex:1;\n  display:flex;flex-direction:column;position:relative;isolation:isolate;container:obv / inline-size;\n  font:inherit;font-size:14px;line-height:1.6;text-align:start;overflow-wrap:anywhere;\n}\n.obv :where(*, *::before, *::after){box-sizing:border-box}\n.obv :where(h1,h2,h3,p,pre,form){margin:0}\n.obv :where(h1,h2,h3){font-weight:600;line-height:1.4;letter-spacing:-.02em}\n.obv :where(h1){font-size:22px}.obv :where(h2){font-size:18px}.obv :where(h3){font-size:16px}\n.obv :where(svg){flex:none;vertical-align:middle}\n.obv :where(button,input,select,textarea){font:inherit;color:inherit;margin:0;min-width:0;max-width:100%;line-height:1.45}\n.obv :where(button,select,summary){cursor:pointer}\n.obv :where(input,textarea)::placeholder{color:var(--ob-muted);opacity:.78}\n.obv :where(button,input,select,summary,textarea,a):focus-visible{outline:2px solid var(--ob-brand);outline-offset:2px}\n.obv :where(button):disabled{cursor:default;opacity:.5}\n.obv .ob-scroll{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}\n.obv .ob-scroll>progress{display:block;margin:50px auto;accent-color:var(--ob-brand);max-width:60%}\n.obv .ob-page{width:100%;max-width:1170px;margin:0 auto;padding:26px clamp(20px,5cqw,60px) 72px}\n.obv .ob-flex{display:flex;flex-flow:row wrap;align-items:center;gap:8px;min-width:0}\n.obv .ob-grow{flex:1;min-width:0}.obv .ob-stack{display:flex;flex-direction:column;gap:14px;min-width:0}\n.obv .ob-meta{font-size:12px;color:var(--ob-muted);line-height:1.6;font-weight:400}\n.obv .ob-btn,.obv .ob-field,.obv .ob-search{background:var(--ob-bg);color:var(--ob-ink);border:1px solid var(--ob-border);border-radius:9px;font:inherit;font-size:13px;line-height:1.45;min-width:0;max-width:100%;padding:7px 11px}\n.obv .ob-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:6px 11px;font-weight:500;transition:background .14s,border-color .14s,color .14s}\n.obv .ob-field{width:100%;resize:vertical}.obv .ob-field:focus{border-color:var(--ob-brand);outline:none;box-shadow:0 0 0 2px var(--ob-tint)}\n.obv .ob-quiet{background:transparent;border-color:transparent;color:var(--ob-muted);padding:5px 8px}\n.obv .ob-quiet:has(>svg:only-child){padding:6px}\n.obv .ob-btn:not(:disabled):hover{background:var(--ob-subtle);color:var(--ob-ink)}\n.obv .ob-btn[aria-pressed=true]{background:var(--ob-tint);color:var(--ob-accent)}\n.obv .ob-primary{color:var(--ob-bg);background:var(--ob-ink);border-color:var(--ob-ink);padding-inline:14px}\n.obv .ob-btn.ob-primary:not(:disabled):hover{background:color-mix(in srgb,var(--ob-ink) 82%,var(--ob-bg));border-color:transparent;color:var(--ob-bg)}\n.obv .ob-primary:disabled{opacity:.58}\n.obv .ob-top{min-height:36px;gap:4px}.obv .ob-top h1{font-size:17px;letter-spacing:.01em;font-weight:600;gap:9px;flex-wrap:nowrap}\n.obv .ob-top h1 svg{color:var(--ob-accent)}\n.obv .ob-start{max-width:830px;margin:clamp(12px,2cqw,25px) auto 36px}\n.obv .ob-first .ob-start{margin:clamp(24px,5cqw,54px) auto 32px}\n.obv .ob-home:not(.ob-first) .ob-hero h2{font-size:20px}\n.obv .ob-home:not(.ob-first) .ob-compose textarea{min-height:62px}\n.obv .ob-hero{margin:0 4px 14px}\n.obv .ob-hero h2{font-size:clamp(24px,3.2cqw,31px);letter-spacing:-.03em;font-weight:600}\n.obv .ob-hero p{color:var(--ob-muted);margin-top:7px;font-size:14px}\n.obv .ob-compose{background:var(--ob-card);padding:16px 14px 13px;border-radius:19px;border:1px solid var(--ob-border);box-shadow:0 8px 26px var(--ob-shadow),0 1px 3px var(--ob-shadow);transition:border-color .18s,box-shadow .18s}\n.obv .ob-compose .ob-starter{width:auto;max-width:min(100%,210px);border-color:transparent;background:var(--ob-soft)}\n.obv .ob-task-list{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}\n.obv .ob-task-list .ob-btn{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;padding:8px 11px;text-align:start;white-space:normal;justify-items:start}\n.obv .ob-task-list small{grid-column:2/-1;color:var(--ob-muted);font-size:12px;line-height:1.4}\n.obv .ob-task-menu{gap:10px}\n.obv .ob-task-input{gap:4px}\n.obv .ob-task-bottom{position:sticky;bottom:-1px;padding-block:10px 4px;border-top:1px solid var(--ob-line);background:var(--ob-card);z-index:1}\n.obv .ob-task-menu textarea{min-height:4.6em;scroll-margin-block:22px 98px}\n.obv .ob-modal.ob-modal-menu{width:min(660px,94vw)}\n.obv .ob-modal-menu .ob-modal-scroll{padding-block:14px 12px;scroll-padding-bottom:60px}\n@media(max-width:500px){.obv .ob-task-list{grid-template-columns:1fr}.obv .ob-task-list small{grid-column:1/-1}.obv .ob-task-list .ob-btn{padding:6px 9px}}\n.obv .ob-task-list code{margin-inline-start:auto;font-size:12px;color:var(--ob-muted)}\n.obv .ob-task-menu label.ob-stack{gap:6px}\n.obv .ob-compose:focus-within{border-color:color-mix(in srgb,var(--ob-brand) 70%,var(--ob-border));box-shadow:0 0 0 3px var(--ob-tint),0 8px 26px var(--ob-shadow)}\n.obv .ob-compose textarea{width:100%;display:block;background:none;border:0;outline:none;resize:vertical;padding:4px 6px 10px;min-height:82px;max-height:38vh;line-height:1.7;font-size:16px;field-sizing:content;box-shadow:none}\n.obv .ob-compose .ob-primary{min-height:36px;border-radius:11px}\n.obv .ob-compose .ob-quiet{color:var(--ob-ink)}.obv .ob-hint{text-align:end;margin-inline-end:6px}\n.obv .ob-examples{margin-top:16px;gap:8px}.obv .ob-examples .ob-btn{font-size:12px;color:var(--ob-muted);border-color:var(--ob-line);border-radius:18px;font-weight:400;padding:5px 12px}\n.obv .ob-onboard{max-width:830px;margin-inline:auto}\n.obv .ob-tour{display:flex;width:100%;align-items:center;text-align:start;gap:clamp(14px,3.5cqw,40px);padding:19px clamp(14px,3cqw,32px);border-radius:16px;border:1px solid var(--ob-line);background:linear-gradient(112deg,var(--ob-tint),var(--ob-subtle) 82%)}\n.obv .ob-tour:hover,.obv .ob-tour:focus-visible{border-color:var(--ob-accent)}\n.obv .ob-phase-strip{display:flex;justify-content:space-between;align-items:center;position:relative;flex:0 0 33%;color:var(--ob-accent);min-width:0;isolation:isolate}\n.obv .ob-phase-strip:before{content:'';position:absolute;z-index:-1;inset:22% 11%;border-block-start:1px dashed currentColor;border-radius:50%;opacity:.35}\n.obv .ob-phase-strip .ob-moon{width:21%;max-width:48px;aspect-ratio:1}\n.obv .ob-phase-strip .ob-moon:is(:nth-child(2),:nth-child(3)){transform:translateY(-16%)}\n.obv .ob-tour-info{display:grid;gap:4px;font-size:13px;color:var(--ob-muted);flex:1;min-width:0}\n.obv .ob-tour-info span:first-child{color:var(--ob-accent);font-size:12px;font-weight:500;letter-spacing:.06em}\n.obv .ob-tour-info strong{font-size:17px;color:var(--ob-ink);font-weight:600}\n.obv .ob-tour-go{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500}\n.obv .ob-archive-link{display:flex;margin:12px auto;font-size:12px}\n.obv .ob-side-hint{display:grid;justify-items:center;gap:10px;padding:28px 12px;text-align:center;color:var(--ob-muted);font-size:13px}\n.obv .ob-side-hint svg{color:var(--ob-accent)}.obv .ob-side-hint strong{color:var(--ob-ink);font-size:15px}\n.obv .ob-sample-label{gap:12px;margin:3px 0 6px}.obv .ob-sample-intro{margin:0 0 21px;color:var(--ob-muted);font-size:13px}\n.obv .ob-sketch{width:100%;height:136px;position:relative;overflow:hidden;display:grid;place-items:center;border-radius:9px;color:var(--ob-accent);background:linear-gradient(160deg,var(--ob-tint),var(--ob-subtle))}\n.obv .ob-sketch svg:first-child{position:absolute;inset:0;width:100%;height:100%}\n.obv .ob-sketch .ob-moon{width:min(40%,80px);max-height:80px;margin-block-end:16px}\n.obv .ob-sketch span{position:absolute;inset:9px auto auto 11px;font-size:11px;color:var(--ob-muted)}\n.obv .ob-count{font-size:11px;color:var(--ob-muted);font-variant-numeric:tabular-nums}\n.obv .ob-tour-mini,.obv .ob-reset{margin-inline-start:auto}\n.obv .ob-tools h3{font-size:18px;display:flex;align-items:center;gap:10px;min-width:100px}\n.obv .ob-tools .ob-field{width:auto;max-width:160px;padding:6px 8px}\n.obv .ob-search{flex-wrap:nowrap;gap:7px;max-width:min(100%,234px);color:var(--ob-muted);border-color:var(--ob-line);padding:6px 10px}\n.obv .ob-search input{width:100%;background:none;padding:0;border:0;box-shadow:none;outline:none;color:var(--ob-ink);font:inherit}\n.obv .ob-search:focus-within{border-color:var(--ob-brand)}\n.obv .ob-segments{display:inline-flex;border:1px solid var(--ob-line);border-radius:9px;padding:2px;gap:2px;max-width:100%}\n.obv .ob-segments .ob-btn{min-height:26px;border-radius:6px;padding-block:4px}\n.obv .ob-segments .ob-btn:has(>svg:only-child){padding:5px 7px}\n.obv .ob-tabs{gap:4px;margin:12px 0 17px}.obv .ob-tabs .ob-btn{border-radius:16px;font-size:12px;padding:4px 12px;min-height:28px}\n.obv .ob-tabs .ob-btn[aria-pressed=true]{background:var(--ob-subtle);color:var(--ob-ink);font-weight:600}\n.obv .ob-tiles{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}\n.obv .ob-tile{position:relative;min-width:0;display:flex;flex-direction:column;border:1px solid var(--ob-line);border-radius:15px;overflow:hidden;transition:border-color .18s,box-shadow .18s}\n.obv .ob-tile:hover,.obv .ob-tile:focus-within{border-color:var(--ob-border);box-shadow:0 4px 15px var(--ob-shadow)}\n.obv .ob-visit{flex:1;display:flex;flex-direction:column;text-align:start;color:var(--ob-ink);background:none;border:0;padding:0;min-width:0;align-items:stretch}\n.obv .ob-visit:focus-visible{outline-offset:-3px;border-radius:12px}\n.obv .ob-thumb{height:107px;border-bottom:1px solid var(--ob-line);background:linear-gradient(118deg,var(--ob-subtle),var(--ob-tint));display:flex;align-items:center;justify-content:center;gap:6px;color:var(--ob-accent);padding:20px 14%}\n.obv .ob-mini{height:100%;max-width:172px;min-width:0;flex:1;display:flex;flex-direction:column;gap:5px;padding:8px;border-radius:7px;border:1px solid var(--ob-line);background:var(--ob-card);box-shadow:0 3px 7px var(--ob-shadow);overflow:hidden}\n.obv .ob-mini-head{display:flex;align-items:center;gap:4px;min-width:0;font-size:10px;font-weight:500}\n.obv .ob-mini-head span,.obv .ob-mini-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.obv .ob-mini-title{color:var(--ob-muted);font-size:10px}\n.obv .ob-list .ob-mini:nth-child(2){display:none}\n.obv .ob-mini:first-child{flex:1.4}.obv .ob-mini i{height:3px;background:var(--ob-border);border-radius:4px;flex:none}.obv .ob-mini i:last-child{width:62%}\n.obv .ob-mini-cards i:nth-child(2){background:var(--ob-tint);height:14px}.obv .ob-mini-timeline i{margin-left:5px;position:relative}.obv .ob-mini-timeline i:before{content:'';position:absolute;left:-6px;width:3px;height:3px;border-radius:50%;background:var(--ob-brand)}\n.obv .ob-mini-table i{border-radius:1px;height:6px;background:repeating-linear-gradient(90deg,var(--ob-line) 0 29%,transparent 29% 33%)}\n.obv .ob-tile-info{display:flex;flex-direction:column;width:100%;min-width:0;gap:5px;padding:16px 17px 9px}\n.obv .ob-tile-title{font-size:16px;font-weight:600}.obv .ob-snippet,.obv .ob-tile-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}\n.obv .ob-snippet{font-size:13px;line-height:1.65;color:var(--ob-muted);margin-top:2px}\n.obv .ob-badge{font-size:11px;color:var(--ob-accent);background:var(--ob-tint);border-radius:6px;padding:2px 6px;display:inline-block;margin-inline-end:3px}\n.obv .ob-tile-foot{justify-content:space-between;padding:5px 9px 8px;gap:3px}.obv .ob-tile-foot .ob-btn{font-size:12px}\n.obv .ob-dot{display:inline-block;background:var(--ob-muted);width:6px;height:6px;border-radius:50%;opacity:.55;flex:none}\n.obv .ob-dot.ob-live{background:var(--ob-brand);opacity:1}\n.obv .ob-pin{position:absolute;right:10px;top:10px;min-height:28px;padding:6px;border-color:transparent;border-radius:50%;color:var(--ob-muted)}\n.obv .ob-pin.is-on{color:var(--ob-accent);background:var(--ob-tint)}\n.obv .ob-list{grid-template-columns:minmax(0,1fr);gap:10px}\n.obv .ob-list .ob-tile{flex-direction:row;align-items:center}.obv .ob-list .ob-visit{justify-content:flex-start;flex-direction:row;align-items:center;min-width:0}\n.obv .ob-list .ob-tile-info{padding:15px 16px}.obv .ob-list .ob-snippet{-webkit-line-clamp:1}\n.obv .ob-list .ob-thumb{padding:14px;flex:none;width:142px;height:98px;border:0;border-radius:10px;margin:8px}\n.obv .ob-list .ob-pin{position:static}.obv .ob-list .ob-tile-foot{padding:8px 12px 8px 4px;max-width:32%}\n.obv .ob-zero{min-height:156px;padding:26px;border:1px dashed var(--ob-border);background:var(--ob-subtle);border-radius:15px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:18px;font-size:13px}\n.obv .ob-zero>svg{color:var(--ob-muted)}.obv .ob-zero p{margin-top:3px;color:var(--ob-muted)}\n.obv .ob-project{max-width:1380px;padding-inline:clamp(16px,3.8cqw,56px)}\n.obv .ob-crumb{margin:0 -6px 24px;gap:3px}.obv .ob-crumb .ob-meta{margin-inline:4px}\n.obv .ob-title-row{display:flex;gap:14px;align-items:flex-start;margin:0 0 16px}\n.obv .ob-title-row h1{font-size:clamp(20px,2.8cqw,27px);letter-spacing:-.02em;text-wrap:pretty}\n.obv .ob-goal{color:var(--ob-muted);margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}\n.obv .ob-goal summary{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;list-style-position:inside}\n.obv .ob-goal:not([open]) summary span+span,.obv .ob-goal[open] summary span:first-child{display:none}\n.obv .ob-goal[open] div{margin-top:4px;max-height:13em;overflow:auto;user-select:text}\n.obv .ob-controls{margin-top:3px}.obv .ob-controls .ob-btn{min-height:35px}\n.obv .ob-info{margin:5px 0 0 -6px;gap:3px}.obv .ob-info .ob-btn{font-size:12px;padding:4px 6px;min-height:26px}\n.obv .ob-brief,.obv .ob-strip,.obv .ob-selection{background:var(--ob-tint);padding:10px 14px;margin-bottom:14px;border-radius:10px;font-size:13px;white-space:pre-wrap}\n.obv .ob-brief summary{color:var(--ob-accent);font-weight:500}.obv .ob-brief summary span{margin-left:12px;font-size:12px;font-weight:400}.obv .ob-brief[open] summary{margin-bottom:6px}\n.obv .ob-toolbar{padding-top:15px;border-top:1px solid var(--ob-line);margin-bottom:15px;gap:5px}\n.obv .ob-toolbar .ob-search{margin-right:auto}.obv .ob-toolbar .ob-btn{color:var(--ob-ink)}\n.obv .ob-toolbar:has(+.ob-facets){margin-bottom:9px}\n.obv .ob-jump{width:auto;max-width:min(100%,136px);padding:6px 8px;color:var(--ob-muted);border-color:var(--ob-line);text-overflow:ellipsis}\n.obv .ob-project .ob-facets{margin-top:0;gap:2px}\n.obv .ob-project .ob-facets .ob-btn[aria-pressed=true]{background:var(--ob-tint);color:var(--ob-accent)}\n.obv .ob-project [data-widget-id]{scroll-margin-block:14px 78px}\n.obv .ob-scroll:has(.ob-selection){scroll-padding-bottom:72px}\n.obv .ob-editor{padding:9px 11px 13px;margin-bottom:16px;border-radius:13px;background:var(--ob-subtle)}\n.obv .ob-editor>.ob-flex{gap:1px}.obv .ob-editor .ob-palette{gap:6px;margin:6px 0 0}\n.obv .ob-palette .ob-btn{font-size:12px;cursor:grab;padding:5px 8px;border-color:var(--ob-line)}\n.obv .ob-selection{position:sticky;bottom:10px;z-index:3;flex-wrap:nowrap;max-width:650px;gap:5px;padding:6px;margin:18px auto 0;background:var(--ob-card);border:1px solid var(--ob-border);border-radius:14px;box-shadow:0 3px 20px var(--ob-shadow)}\n.obv .ob-selection .ob-grow{justify-content:flex-start;color:var(--ob-accent)}\n.obv .ob-selection .ob-grow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.obv .ob-notice{position:absolute;bottom:18px;inset-inline-start:50%;transform:translateX(-50%);width:max-content;max-width:92%;padding:8px 15px;font-size:13px;z-index:4;background:var(--ob-ink);color:var(--ob-bg);border-radius:12px;box-shadow:0 4px 14px var(--ob-shadow);pointer-events:none}\n.obv:has(.ob-selection) .ob-notice{bottom:76px}\n.obv .ob-notice.ob-notice-action{pointer-events:auto;padding:6px 8px 6px 13px;gap:6px;z-index:6;box-shadow:0 4px 22px var(--ob-shadow)}\n.obv .ob-notice-action .ob-btn{font-size:12px;min-height:26px;padding:4px 7px}\n.obv .ob-discard{background:var(--ob-tint);padding:10px 18px;font-size:13px}\n.obv .ob-snapshot{gap:9px;font-size:13px}\n.obv .ob-conflict{background:var(--ob-tint);gap:7px;margin-bottom:18px}\n.obv .ob-conflict dl{margin:0;max-height:25vh;overflow:auto;user-select:text}\n.obv .ob-conflict dl>div{display:grid;grid-template-columns:26% 1fr;gap:8px;padding-block:6px;border-bottom:1px solid var(--ob-line)}\n.obv .ob-conflict dt{color:var(--ob-muted)}.obv .ob-conflict dd{margin:0;white-space:pre-wrap}\n.obv .ob-error{padding:9px 12px;color:var(--ob-bad);font-size:13px;background:color-mix(in srgb,var(--ob-bad) 7%,var(--ob-bg))}\n.obv .ob-modal{position:fixed;inset:0;width:min(540px,94vw);min-width:0;max-width:94vw;max-height:90dvh;margin:auto;background:var(--ob-card);color:var(--ob-ink);font:inherit;line-height:1.55;padding:0;border:1px solid var(--ob-border);border-radius:18px;box-shadow:0 12px 56px color-mix(in srgb,var(--ob-ink) 13%,transparent);overflow:hidden;overflow-wrap:anywhere}\n.obv .ob-modal[open]{display:flex;flex-direction:column}\n.obv .ob-modal-studio{width:min(930px,94vw)}\n.obv .ob-modal::backdrop{background:color-mix(in srgb,var(--ob-ink) 20%,transparent);backdrop-filter:blur(3px)}\n.obv .ob-modal-head{padding:15px 18px 13px 22px;border-bottom:1px solid var(--ob-line)}\n.obv .ob-modal-head h2{font-size:17px;font-weight:600}.obv .ob-modal-scroll{padding:20px 22px 22px;min-height:0;overflow:auto;overscroll-behavior:contain}\n.obv .ob-log{border:1px solid var(--ob-line);border-radius:10px;padding:12px 14px;font-size:13px}\n.obv .ob-log p,.obv .ob-log pre{white-space:pre-wrap;margin:4px 0;max-height:200px;overflow:auto}\n.obv .ob-options{gap:4px}.obv .ob-options .ob-btn{justify-content:start;gap:12px;color:var(--ob-ink);padding:10px}\n.obv .ob-record-link{padding:0;text-align:start;border:none;background:none;overflow-wrap:anywhere}\n.obv .ob-record-link:hover{color:var(--ob-accent)}.obv .ob-path{display:block;user-select:text;white-space:pre-wrap;font-size:12px;overflow-wrap:anywhere;padding:10px;background:var(--ob-subtle);border-radius:8px}\n.obv .ob-chat-link{text-align:start}.obv .ob-switcher{margin-bottom:12px}.obv .ob-tile.ob-current{border-color:var(--ob-accent)}\n@container obv (max-width:910px){\n  .obv .ob-grid{grid-template-columns:repeat(2,minmax(0,1fr))}\n  .obv .ob-list .ob-thumb{display:none}.obv .ob-list .ob-tile-foot{flex-direction:column;align-items:flex-end}\n  .obv .ob-title-row{flex-direction:column;gap:6px}.obv .ob-title-row>.ob-grow{width:100%}\n}\n@container obv (max-width:640px){\n  .obv .ob-tour{gap:16px;padding:16px}.obv .ob-tour-go{font-size:12px}\n  .obv .ob-tour-info{font-size:12px}.obv .ob-phase-strip{flex-basis:28%}\n  .obv .ob-jump{max-width:98px;font-size:12px;padding:6px 4px}\n  .obv .ob-page{padding:14px 16px 56px}.obv .ob-wide,.obv .ob-hint{display:none}.obv .ob-start{margin:24px 0 30px}\n  .obv .ob-compose .ob-flex{justify-content:space-between}.obv .ob-hero h2{font-size:23px}\n  .obv .ob-top .ob-btn{font-size:12px;padding-inline:6px}.obv .ob-top h1{font-size:16px}\n  .obv .ob-tiles{grid-template-columns:minmax(0,1fr)}.obv .ob-list .ob-tile{flex-direction:column;align-items:stretch}\n  .obv .ob-list .ob-tile-info{padding:12px 13px 4px}.obv .ob-list .ob-tile-foot{max-width:none;flex-direction:row;justify-content:space-between;padding:6px 10px}\n  .obv .ob-tile-title{font-size:14px}.obv .ob-list .ob-pin{position:absolute;top:6px;right:5px}\n  .obv:not(.ob-side) .ob-list .ob-tile-info{padding-right:40px}.obv .ob-list .ob-snippet{font-size:12px}\n  .obv .ob-zero{flex-direction:column;text-align:center;padding:26px 16px;gap:12px}.obv .ob-tools h3{flex-basis:100%;margin-bottom:4px}\n  .obv .ob-tools .ob-search{flex:1;min-width:min(138px,100%);max-width:none}.obv .ob-tools .ob-field{max-width:100px}\n  .obv .ob-crumb{margin-bottom:14px;gap:1px}.obv .ob-crumb .ob-btn{font-size:12px;padding-inline:6px}\n  .obv .ob-toolbar{gap:2px}.obv .ob-toolbar .ob-btn{font-size:12px;padding-inline:6px}\n  .obv .ob-info{gap:0}.obv .ob-info .ob-btn{font-size:11px}\n}\n@container obv (max-width:500px){\n  .obv .ob-tour{display:grid;grid-template-columns:1fr auto;gap:10px}\n  .obv .ob-phase-strip{grid-column:1/-1;width:min(75%,205px);margin:7px auto}\n  .obv .ob-toolbar .ob-search{flex:1 0 100%;max-width:none;margin-bottom:5px}\n  .obv .ob-toolbar .ob-jump{margin-inline-end:auto}\n  .obv .ob-selection{gap:1px;padding:4px;bottom:5px}.obv .ob-selection .ob-btn{font-size:12px;padding:5px 6px;gap:4px}\n  .obv .ob-facets .ob-btn{padding-inline:7px;gap:4px}\n  .obv .ob-sample-label h1{font-size:19px}\n}\n@container obv (max-width:420px){\n  .obv .ob-page{padding:10px 11px 44px}.obv .ob-top{margin-bottom:13px}\n  .obv .ob-top h1{font-size:15px;gap:5px}\n  .obv .ob-controls{width:100%;gap:6px}.obv .ob-controls .ob-btn{flex:1;font-size:12px;padding:6px}\n  .obv .ob-title-row h1{font-size:18px}.obv .ob-title-row{margin-bottom:12px}\n  .obv .ob-switcher{gap:2px}.obv .ob-switcher .ob-btn,.obv .ob-editor .ob-btn{font-size:12px;padding-inline:6px}\n  .obv .ob-toolbar .ob-search{min-width:min(104px,100%);padding-inline:6px}\n  .obv .ob-tabs{gap:1px;margin:9px 0 12px}.obv .ob-tabs .ob-btn{padding:4px 9px}\n  .obv .ob-project .ob-facets .ob-btn{padding-inline:6px}.obv .ob-jump{max-width:min(100%,90px)}\n  .obv .ob-crumb .ob-meta{font-size:11px}.obv .ob-crumb .ob-btn{padding-inline:4px}\n  .obv .ob-compose{padding:10px}.obv .ob-compose .ob-btn{font-size:12px;padding:6px 8px}\n  .obv .ob-editor{padding:6px}.obv .ob-editor .ob-palette{gap:4px}.obv .ob-info .ob-btn{padding:3px 5px;gap:4px}\n}\n@container obv (max-width:285px){\n  .obv .ob-page{padding-inline:8px}.obv .ob-toolbar .ob-search{flex-basis:100%;max-width:none}\n  .obv .ob-crumb .ob-meta{order:5;flex-basis:100%}.obv .ob-crumb .ob-btn:first-child{margin-right:auto}\n  .obv .ob-controls .ob-btn{flex-basis:100%}.obv .ob-switcher .ob-btn{font-size:11px}\n}\n@media(max-width:540px){.obv .ob-modal-head,.obv .ob-modal-scroll{padding:13px 14px}}\n@media(prefers-reduced-motion:reduce){.obv .ob-btn,.obv .ob-tile,.obv .ob-compose{transition:none}}\n";
+
+// ui/free-board.css
+var free_board_default = ".obv .fb-board {\n  container: fb-board / inline-size;\n  position: relative;\n  isolation: isolate;\n  width: 100%;\n  min-width: 0;\n  height: var(--ob-board-height, clamp(428px, 65dvh, 900px));\n  min-height: 310px;\n  display: flex;\n  flex-direction: column;\n  color: var(--ob-ink);\n  background: var(--ob-card);\n  border: 1px solid var(--ob-border);\n  border-radius: 14px;\n  overflow: hidden;\n}\n.obv .fb-bar, .obv .fb-head, .obv .fb-layer, .obv .fb-popup-title, .obv .fb-placing {\n  display: flex;\n  align-items: center;\n  min-width: 0;\n  gap: 3px;\n}\n.obv .fb-bar { flex: none; padding: 6px 8px; gap: 4px; flex-wrap: wrap }\n.obv .fb-top { border-bottom: 1px solid var(--ob-line) }\n.obv .fb-bottom { border-top: 1px solid var(--ob-line); gap: 2px; padding-block: 4px; flex-wrap: nowrap }\n.obv .fb-spacer { flex: 1 }\n.obv .fb-bar .fb-switch {\n  width: fit-content;\n  max-width: 25%;\n  padding: 4px 6px;\n  min-height: 29px;\n  border-color: var(--ob-line);\n  border-radius: 7px;\n  text-overflow: ellipsis;\n  background: var(--ob-card);\n}\n.obv .fb-board .fb-tool {\n  padding: 4px 7px;\n  gap: 5px;\n  min-height: 28px;\n  min-width: 28px;\n  border-radius: 7px;\n  font-size: 13px;\n  line-height: 1.4;\n  color: var(--ob-ink);\n  white-space: nowrap;\n}\n.obv .fb-board .fb-tool:has(>svg:only-child) { padding: 5px }\n.obv .fb-board .fb-tool[aria-expanded=true], .obv .fb-board .fb-tool[aria-pressed=true] {\n  color: var(--ob-accent);\n  background: var(--ob-tint);\n}\n.obv .fb-board .fb-add { background: var(--ob-ink); color: var(--ob-bg) }\n.obv .fb-board .fb-add:not(:disabled):hover { background: color-mix(in srgb, var(--ob-ink) 84%, var(--ob-bg)); color: var(--ob-bg) }\n.obv .fb-board .fb-redo svg { transform: scaleX(-1) }\n.obv .fb-board .fb-percent { font-size: 12px; padding-inline: 3px; min-width: 47px; font-variant-numeric: tabular-nums }\n.obv .fb-placing {\n  background: var(--ob-tint);\n  color: var(--ob-accent);\n  padding: 4px 10px;\n  font-size: 13px;\n  justify-content: space-between;\n}\n.obv .fb-placing > span { flex: 1; min-width: 0 }\n.obv .fb-placing .fb-tool { flex-shrink: 0 }\n.obv .fb-viewport {\n  position: relative;\n  flex: 1;\n  min-height: 0;\n  isolation: isolate;\n  overflow: clip;\n  touch-action: none;\n  outline: none;\n  background-color: var(--ob-subtle);\n  background-image: radial-gradient(circle, color-mix(in srgb, var(--ob-muted) 29%, transparent) .85px, transparent 1px);\n}\n.obv .fb-viewport:focus-visible { outline: 2px solid var(--ob-brand); outline-offset: -2px }\n.obv .fb-viewport[data-over=true] { box-shadow: inset 0 0 0 2px var(--ob-accent) }\n.obv .fb-viewport[data-aim=auto] { cursor: grab }\n.obv .fb-viewport[data-aim=auto] .fb-content { cursor: auto }\n.obv .fb-viewport[data-aim=select] { cursor: crosshair }\n.obv .fb-viewport[data-aim=auto][data-dragging=true] { cursor: grabbing }\n.obv .fb-pan-hint {\n  display: inline-flex; align-items: center; gap: 6px; margin-inline: 4px 10px; min-width: 0;\n  background: transparent; border: 0; padding: 2px 0; font-size: 11px; color: var(--ob-muted);\n}\n.obv .fb-pan-hint > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }\n.obv .fb-pan-hint:hover, .obv .fb-pan-hint[aria-expanded=true] { color: var(--ob-accent) }\n.obv .fb-pan-hint kbd, .obv .fb-empty kbd {\n  font: inherit; font-size: 11px; flex: none; white-space: nowrap; line-height: 1.45;\n  border: 1px solid currentColor; padding-inline: 5px; border-radius: 5px;\n}\n.obv .fb-viewport[data-aim=hand], .obv .fb-viewport[data-aim=hand] .fb-head { cursor: grab }\n.obv .fb-viewport[data-aim=hand][data-dragging=true] { cursor: grabbing }\n.obv .fb-viewport[data-aim=place], .obv .fb-viewport[data-aim=place] .fb-frame { cursor: crosshair }\n.obv .fb-viewport[data-aim=place] .fb-frame:hover { outline: 2px solid var(--ob-accent); outline-offset: 2px }\n.obv .fb-viewport[data-aim=place] .fb-frame[data-locked=true] { cursor: not-allowed; outline-color: var(--ob-muted) }\n.obv .fb-viewport[data-aim=place][data-dragging=true] { cursor: grabbing }\n.obv .fb-viewport[data-aim=place] .fb-frame > *, .obv .fb-viewport[data-aim=hand] .fb-frame > * { pointer-events: none }\n.obv .fb-viewport[data-dragging=true] { user-select: none }\n.obv .fb-empty {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  flex-direction: column;\n  gap: 13px;\n  position: absolute;\n  inset: 0;\n  padding: 14px;\n  color: var(--ob-muted);\n  text-align: center;\n  font-size: 13px;\n  pointer-events: none;\n  user-select: none;\n}\n.obv .fb-empty strong { font-size: 14px; font-weight: 500; color: var(--ob-ink); text-wrap: balance }\n.obv .fb-empty .ob-flex { justify-content: center }\n.obv .fb-empty button { pointer-events: auto }\n.obv .fb-world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0 }\n.obv .fb-frame {\n  container: fb-frame / inline-size;\n  position: absolute;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  color: var(--ob-ink);\n  background: var(--ob-card);\n  border: 1px solid var(--ob-border);\n  border-radius: 11px;\n  box-shadow: 0 2px 5px var(--ob-shadow), 0 6px 20px var(--ob-shadow);\n  outline: none;\n}\n.obv .fb-frame[data-selected=true] { border-color: var(--ob-accent) }\n.obv .fb-frame[data-target=true], .obv .fb-frame:focus-visible { outline: 3px solid var(--ob-accent); outline-offset: 2px }\n.obv .fb-head {\n  flex: none;\n  gap: 5px;\n  height: 37px;\n  padding: 3px 6px 3px 11px;\n  border-bottom: 1px solid var(--ob-line);\n  background: var(--ob-card);\n  cursor: move;\n  user-select: none;\n  touch-action: none;\n  color: var(--ob-muted);\n}\n.obv .fb-frame[data-locked=true] .fb-head, .obv .fb-board[data-readonly=true] .fb-head { cursor: default }\n.obv .fb-head h3, .obv .fb-list .fb-tool > span {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  min-width: 0;\n  text-align: start;\n}\n.obv .fb-head h3 { flex: 1; color: var(--ob-ink); font-size: 14px; font-weight: 600; letter-spacing: 0 }\n.obv .fb-board .fb-head .fb-tool { color: var(--ob-muted); min-width: 24px; min-height: 24px; padding: 3px }\n.obv .fb-content { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; user-select: text }\n.obv .fb-content .od-card { width: calc(100% * var(--fb-content-scale, 1)) }\n.obv .fb-content-zoom { display: inline-flex; align-items: center; gap: 2px; padding: 1px; border: 1px solid var(--ob-line); border-radius: 8px; background: var(--ob-card); cursor: default }\n.obv .fb-zoom-value { padding: 2px; border: 0; border-radius: 5px; background: var(--ob-card); color: var(--ob-ink); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer }\n.obv .fb-compact-zoom { gap: 0; padding: 0; border-color: transparent; background: transparent }\n.obv .fb-compact-zoom .fb-zoom-value { text-align: center; appearance: none; width: 42px; color: var(--ob-muted) }\n.obv .fb-content-zoom .fb-zoom-value:hover, .obv .fb-content-zoom .fb-zoom-value:focus-visible { background: var(--ob-tint); color: var(--ob-accent) }\n.obv .fb-head .fb-content-zoom .fb-tool { font-size: 16px; font-weight: 400; line-height: 1; min-width: 22px; min-height: 22px }\n.obv .fb-zoom-panel { display: grid; gap: 5px; padding: 8px 6px; border-block: 1px solid var(--ob-line); justify-items: start }\n.obv .fb-zoom-panel .ob-meta { padding: 0; font-size: 12px }\n.obv .fb-marquee, .obv .fb-selection, .obv .fb-guide {\n  position: absolute;\n  z-index: 1;\n  pointer-events: none;\n}\n.obv .fb-marquee {\n  background: color-mix(in srgb, var(--ob-brand) 12%, transparent);\n  border: 1px solid var(--ob-brand);\n  border-radius: 3px;\n}\n.obv .fb-guide { min-height: 1px; min-width: 1px; background: var(--ob-accent) }\n.obv .fb-selection { outline: 1.5px solid var(--ob-accent); outline-offset: 1px; border-radius: 3px }\n.obv .fb-handle {\n  pointer-events: auto;\n  position: absolute;\n  top: 50%;\n  left: 50%;\n  width: 15px;\n  height: 15px;\n  transform: translate(-50%, -50%);\n  display: grid;\n  place-items: center;\n  touch-action: none;\n}\n.obv .fb-handle::after {\n  content: '';\n  width: 8px;\n  height: 8px;\n  background: var(--ob-card);\n  border: 1.5px solid var(--ob-accent);\n  border-radius: 2px;\n}\n.obv .fb-handle:hover::after { background: var(--ob-accent) }\n.obv .fb-handle[data-resize*=w] { left: 0; cursor: ew-resize }\n.obv .fb-handle[data-resize*=e] { left: 100%; cursor: ew-resize }\n.obv .fb-handle[data-resize*=n] { top: 0; cursor: ns-resize }\n.obv .fb-handle[data-resize*=s] { top: 100%; cursor: ns-resize }\n.obv .fb-handle:is([data-resize=nw], [data-resize=se]) { cursor: nwse-resize }\n.obv .fb-handle:is([data-resize=sw], [data-resize=ne]) { cursor: nesw-resize }\n.obv .fb-notice, .obv .fb-measure {\n  position: absolute;\n  left: 50%;\n  bottom: 10px;\n  transform: translateX(-50%);\n  background: var(--ob-ink);\n  color: var(--ob-bg);\n  border-radius: 8px;\n  padding: 5px 10px;\n  font-size: 12px;\n  font-variant-numeric: tabular-nums;\n  max-width: 90%;\n  width: max-content;\n  pointer-events: none;\n  z-index: 5;\n}\n.obv .fb-map {\n  display: block;\n  position: absolute;\n  z-index: 2;\n  bottom: 10px;\n  right: 10px;\n  width: min(152px, 34%);\n  height: auto;\n  border-radius: 9px;\n  border: 1px solid var(--ob-border);\n  box-shadow: 0 3px 14px var(--ob-shadow);\n  background: var(--ob-card);\n  touch-action: none;\n  cursor: crosshair;\n}\n.obv .fb-map rect { fill: var(--ob-soft); stroke: var(--ob-muted); stroke-width: .7 }\n.obv .fb-map rect[data-selected=true] { fill: var(--ob-accent) }\n.obv .fb-map .fb-map-window { fill: color-mix(in srgb, var(--ob-brand) 9%, transparent); stroke: var(--ob-accent); stroke-width: 1.5 }\n.obv .fb-popup {\n  position: absolute;\n  z-index: 4;\n  padding: 0 10px 10px;\n  width: min(264px, 100% - 12px);\n  max-height: calc(100% - 12px);\n  overflow: auto;\n  overscroll-behavior: contain;\n  scroll-padding-top: 42px;\n  background: var(--ob-card);\n  color: var(--ob-ink);\n  border: 1px solid var(--ob-border);\n  border-radius: 12px;\n  box-shadow: 0 4px 8px var(--ob-shadow), 0 12px 42px var(--ob-shadow);\n  outline: none;\n  font-size: 13px;\n  cursor: auto;\n}\n.obv .fb-popup[data-dragging=true] { opacity: .18; pointer-events: none }\n.obv .fb-popup-title {\n  justify-content: space-between;\n  position: sticky;\n  top: 0;\n  z-index: 1;\n  padding: 6px 0 5px 5px;\n  background: var(--ob-card);\n}\n.obv .fb-popup .ob-meta { display: block; padding: 4px 6px }\n.obv .fb-popup p { padding: 3px 6px 8px }\n.obv .fb-list, .obv .fb-grid, .obv .fb-size { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px }\n.obv .fb-grid, .obv .fb-size { grid-template-columns: repeat(2, minmax(0, 1fr)) }\n.obv .fb-size { gap: 7px }\n.obv .fb-size button { grid-column: 1 / -1 }\n.obv .fb-list .fb-tool { justify-content: flex-start; text-align: start; gap: 7px }\n.obv .fb-list .fb-grid .fb-tool { white-space: normal; line-height: 1.3; font-size: 12px }\n.obv .fb-layer .fb-tool:first-child { flex: 1; min-width: 0 }\n.obv .fb-layer .fb-tool small { flex: none; margin-inline-start: auto; font-size: 11px }\n.obv .fb-layer[data-hidden=true] > .fb-tool:first-child { color: var(--ob-muted) }\n.obv .fb-palette .fb-tool[draggable=true] { cursor: grab }\n.obv .fb-board .fb-remove { color: var(--ob-bad) }\n.obv .fb-check { display: flex; align-items: center; gap: 7px; padding: 5px 7px; cursor: pointer }\n.obv .fb-check input { accent-color: var(--ob-accent) }\n.obv .fb-shortcuts > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 2px }\n.obv .fb-shortcuts kbd { text-align: end; color: var(--ob-muted); font: inherit }\n@container fb-frame (max-width: 270px) {\n  .obv .fb-compact-zoom .fb-tool { display: none }\n}\n@container fb-frame (max-width: 180px) {\n  .obv .fb-compact-zoom { display: inline-flex; flex: none; gap: 0; margin-inline-start: auto }\n  .obv .fb-compact-zoom .fb-zoom-value { width: 37px; font-size: 11px; padding-inline: 0; background: var(--ob-subtle) }\n  .obv .fb-head { gap: 1px; padding-inline: 5px }\n  .obv .fb-head > svg, .obv .fb-head .fb-tool[aria-pressed=false] { display: none }\n}\n@container fb-frame (max-width: 104px) {\n  .obv .fb-compact-zoom { display: none }\n}\n@container fb-board (max-width: 700px) {\n  .obv .fb-pan-hint > span { display: none }\n  .obv .fb-pan-hint { margin-inline: 2px 4px }\n}\n@container fb-board (max-width: 580px) {\n  .obv .fb-board .fb-wide { display: none }\n  .obv .fb-bar { gap: 2px; padding-inline: 5px }\n  .obv .fb-bar .fb-switch { max-width: 29%; padding-inline: 3px; font-size: 12px }\n  .obv .fb-bar .fb-tool { font-size: 12px; gap: 3px; padding-inline: 5px }\n}\n@container fb-board (max-width: 314px) {\n  .obv .fb-board .fb-bar .fb-tool { min-width: 24px; padding-inline: 3px }\n  .obv .fb-bar .fb-switch { max-width: 24% }\n  .obv .fb-top .fb-tool:not(:has(>svg:only-child)) svg { display: none }\n  .obv .fb-pan-hint { display: none }\n  .obv .fb-shortcuts > div { flex-wrap: wrap; gap: 2px }\n  .obv .fb-shortcuts kbd { margin-inline-start: auto }\n  .obv .fb-empty kbd { display: none }\n}\n@container fb-board (max-width: 252px) {\n  .obv .fb-bottom { overflow-x: auto; scrollbar-width: thin }\n  .obv .fb-bottom .fb-tool { flex-shrink: 0 }\n  .obv .fb-placing { padding-inline: 5px; font-size: 12px; flex-wrap: wrap }\n}\n";
+
+// ui/design.css
+var design_default = ".obv .od-start,.obv .od-designer {\n  grid-column:1/-1; width:100%; min-width:0; color:var(--ob-ink); text-align:start;\n  border-block-start:1px solid var(--ob-line); padding-block-start:14px; font-size:13px;\n}\n.obv .od-start,.obv .od-row,.obv .od-palette {\n  display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0;\n}\n.obv .od-start { gap:12px }\n.obv .od-start .ob-grow { flex:1 1 220px }\n.obv .od-row>strong { flex:1 1 auto }\n.obv .od-designer,.obv .od-main,.obv .od-inspector,.obv .od-behavior,.obv .od-trial {\n  display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:10px; min-width:0;\n}\n.obv .od-designer { container:od-designer / inline-size }\n.obv .od-head>.od-row { margin-inline-start:auto; gap:2px }\n.obv .od-head>strong { flex:0 0 auto }\n.obv .od-head>.ob-meta { font-variant-numeric:tabular-nums }\n.obv .od-designer .od-tool,.obv .od-start .od-tool,.obv .od-designer .od-mini {\n  min-height:28px; padding:4px 7px; font-size:12px; gap:4px; flex:none;\n}\n.obv .od-designer .od-tool:has(svg:only-child),.obv .od-designer .od-mini { padding:4px 5px }\n.obv .od-redo svg { transform:scaleX(-1) }\n.obv .od-palette { gap:5px }\n.obv .od-palette>.ob-btn { padding:5px 8px; font-size:12px; flex:1 0 auto; gap:4px; min-height:30px }\n.obv .od-palette>.ob-btn[draggable=true] { cursor:grab }\n.obv .od-palette>.ob-btn svg { color:var(--ob-accent) }\n.obv .od-work { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; align-items:start }\n.obv .od-main { gap:7px }\n.obv .od-scroll {\n  min-height:142px; max-height:52vh; overflow:auto; overscroll-behavior:contain; padding:18px;\n  background:var(--ob-subtle); border:1px solid var(--ob-line); border-radius:12px;\n}\n.obv .od-stage { margin-inline:auto }\n.obv .od-stage .od-plane { box-shadow:0 0 0 1px var(--ob-line),0 4px 13px var(--ob-shadow) }\n.obv .od-empty {\n  position:absolute; inset:0; display:grid; place-items:center; pointer-events:none;\n  color:var(--ob-muted); text-align:center; font-size:12px;\n}\n.obv .od-layers { gap:2px }\n.obv .od-layers .ob-field { flex:1 1 94px; min-width:0 }\n.obv .od-designer .ob-field,.obv .od-value .ob-field { font-size:12px; padding:5px 7px; min-height:30px; border-radius:7px; line-height:1.4 }\n.obv .od-designer .ob-field:disabled { opacity:.55 }\n.obv .od-input,.obv .od-value>label {\n  display:grid; grid-template-columns:minmax(0,1fr); gap:4px; font-size:12px; color:var(--ob-muted);\n}\n.obv .od-input .ob-field { color:var(--ob-ink) }\n.obv .od-input [aria-invalid=true] { border-color:var(--ob-bad) }\n.obv .od-pair,.obv .od-geometry,.obv .od-conditions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }\n.obv .od-geometry:has(>:nth-child(4)) { grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px }\n.obv .od-geometry .ob-field { font-variant-numeric:tabular-nums; padding-inline:5px }\n.obv .od-wide { grid-column:1/-1 }\n.obv .od-check { display:flex; align-items:center; gap:6px; cursor:pointer; align-self:end; min-height:30px; font-size:12px }\n.obv .od-check input { accent-color:var(--ob-brand); flex:none }\n.obv .od-behavior,.obv .od-footer { border-block-start:1px solid var(--ob-line); padding-block-start:8px }\n.obv .od-conditions { padding:8px; border-radius:9px; background:var(--ob-soft) }\n.obv .od-conditions .od-row { flex-wrap:nowrap; justify-content:flex-end }\n.obv .od-rules { display:grid; grid-template-columns:minmax(0,1fr); gap:5px }\n.obv .od-rules .ob-btn,.obv .od-behavior .ob-btn { font-size:12px; padding:3px 5px; min-height:26px }\n.obv .od-action { gap:3px; flex-wrap:nowrap }\n.obv .od-action .ob-field { flex:1 1 0; min-width:0 }\n.obv .od-footer { justify-content:space-between }\n.obv .od-warning { color:var(--ob-bad); font-size:12px; line-height:1.5; overflow-wrap:anywhere }\n\n/* Coordinates, line lengths and type on both surfaces share this width. */\n.obv .od-card { width:100%; min-width:0; position:relative; text-align:start }\n.obv .od-viewport { container-type:inline-size; width:100%; min-width:0 }\n.obv .od-plane { width:100%; position:relative; isolation:isolate; overflow:hidden; overflow:clip }\n.obv .od-children { position:absolute; display:flex; align-items:flex-start }\n.obv .od-children[data-layout=free] { display:block }\n.obv .od-children[data-layout=column] { flex-direction:column }\n.obv .od-node {\n  position:relative; min-width:0; min-height:0; flex:0 1 auto; line-height:1.35;\n  font-weight:400; color:var(--ob-ink); white-space:normal; letter-spacing:normal; text-align:start;\n}\n.obv .od-children:not([data-layout=free])>.od-node { max-width:100%; max-height:100% }\n.obv .od-face {\n  position:absolute; inset:0; display:flex; align-items:center; overflow:hidden;\n  background:var(--od-fill); border-radius:var(--od-round);\n}\n.obv .od-face[data-shape=ellipse] { border-radius:50% }\n.obv .od-face[data-shape=diamond] { clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%); border-radius:0 }\n.obv .od-face>img,.obv .od-face>svg { width:100%; height:100%; display:block; margin:0; border:0; pointer-events:none }\n.obv .od-face>.od-sketch { color:var(--ob-accent) }\n.obv .od-copy {\n  min-width:0; width:100%; display:block; text-align:inherit; white-space:pre-wrap;\n  overflow-wrap:anywhere; max-height:100%; overflow:hidden; text-overflow:ellipsis;\n}\n.obv .od-bound { padding-inline:.25em }\n.obv .od-bound svg { margin-inline-end:.35em; color:var(--ob-accent) }\n.obv .od-slot,.obv .od-face .od-control,.obv .od-face .od-picture {\n  display:flex; position:relative; align-items:center; min-width:0; width:100%; height:100%; min-height:0;\n  overflow:hidden; background:none; color:inherit; border:0; border-radius:inherit; text-align:inherit;\n  font:inherit; padding:0; gap:.38em;\n}\n.obv .od-face .od-control { padding-inline:.35em }\n.obv .od-face .od-picture { flex-direction:column; justify-content:center; text-align:center; font-size:12px; color:var(--ob-muted) }\n.obv .od-face button.od-control:enabled:hover,.obv .od-face button.od-picture:enabled:hover {\n  color:inherit; background:color-mix(in srgb,currentColor 10%,transparent);\n}\n.obv .od-face button:focus-visible { outline-offset:-2px }\n.obv .od-switch {\n  display:flex; align-items:center; width:1.95em; height:1.15em; border-radius:1em;\n  padding:.15em; flex:none; background:var(--ob-muted);\n}\n.obv .od-switch::before { content:''; display:block; border-radius:50%; background:var(--ob-bg); width:.85em; height:.85em }\n.obv .od-switch[data-on=true] { justify-content:flex-end; background:var(--ob-accent) }\n.obv .od-copy[data-empty=true] { opacity:.65 }\n.obv .od-face .od-field-tools {\n  position:absolute; inset-inline-end:1px; inset-block-start:50%; transform:translateY(-50%);\n  display:flex; height:min(100%,24px); max-width:100%; gap:1px;\n}\n.obv .od-field-tools .ob-btn {\n  min-height:0; height:100%; border-radius:6px; padding:2px 4px; color:var(--ob-accent);\n  background:var(--ob-card); font-size:12px; box-shadow:0 1px 4px var(--ob-shadow);\n}\n.obv .od-value { display:flex; align-items:flex-end; flex-wrap:wrap; gap:6px; padding-block:8px }\n.obv .od-value>label { min-width:0; flex:1 1 160px }\n.obv .od-value>.od-warning { flex-basis:100% }\n.obv .od-value>.ob-btn { padding:4px 8px; min-height:30px; font-size:12px }\n@media (hover:hover) {\n  .obv .od-node:not(:hover,:focus-within) .od-field-tools { opacity:0 }\n}\n\n.obv .od-viewport[data-editing=true] .od-plane,.obv .od-viewport[data-editing=true] .od-node[data-kind=container]>.od-face { overflow:visible }\n.obv .od-plane[data-grid=true] {\n  background-image:radial-gradient(circle at 1px 1px,var(--ob-border) 1px,transparent 1px);\n  background-size:var(--od-grid) var(--od-grid);\n}\n.obv .od-viewport[data-editing=true] .od-node { cursor:move; user-select:none; touch-action:none; outline:none }\n.obv .od-viewport[data-editing=true] .od-node[data-kind=container][data-selected=false]>.od-face { outline:1px dashed var(--ob-border) }\n.obv .od-node[data-hidden=true]>.od-face { opacity:.42 }\n.obv .od-viewport[data-editing=true] .od-node:hover:not(:has(.od-node:hover)) { outline:1px dashed var(--ob-accent) }\n.obv .od-viewport[data-editing=true] .od-node[data-selected=true] { outline:2px solid var(--ob-brand); z-index:1 }\n.obv .od-node:has(.od-node[data-selected=true]) { z-index:1 }\n.obv .od-grip {\n  display:block; position:absolute; width:9px; height:9px; background:var(--ob-card); border:1px solid var(--ob-brand);\n  border-radius:2px; touch-action:none; z-index:2; left:50%; top:50%; transform:translate(-50%,-50%);\n}\n.obv .od-grip::after { content:''; position:absolute; inset:-4px }\n.obv .od-grip[data-edge*=n] { top:0 }\n.obv .od-grip[data-edge*=s] { top:100% }\n.obv .od-grip[data-edge*=w] { left:0 }\n.obv .od-grip[data-edge*=e] { left:100% }\n.obv .od-grip:is([data-edge=n],[data-edge=s]) { cursor:ns-resize }\n.obv .od-grip:is([data-edge=e],[data-edge=w]) { cursor:ew-resize }\n.obv .od-grip:is([data-edge=nw],[data-edge=se]) { cursor:nwse-resize }\n.obv .od-grip:is([data-edge=sw],[data-edge=ne]) { cursor:nesw-resize }\n.obv .od-node .od-inline {\n  position:absolute; inset:0 auto auto 0; width:100%; height:100%; min-height:30px; min-width:min(136px,70cqw);\n  color:var(--ob-ink); background:var(--ob-card); border:1px solid var(--ob-brand); padding:2px 4px; resize:none;\n  font:inherit; text-align:inherit; cursor:text; user-select:text;\n}\n@container od-designer (min-width:630px) {\n  .obv .od-work[data-trial=false] { grid-template-columns:minmax(0,1fr) minmax(248px,36%) }\n  .obv .od-inspector { padding-inline-start:13px; border-inline-start:1px solid var(--ob-line); max-height:56vh; overflow:auto; padding-inline-end:5px }\n}\n@container od-designer (max-width:315px) {\n  .obv .od-geometry:has(>:nth-child(4)) { grid-template-columns:repeat(2,minmax(0,1fr)) }\n  .obv .od-action { flex-wrap:wrap }\n  .obv .od-action .ob-field { flex-basis:80px }\n  .obv .od-scroll { padding:13px }\n}\n";
+
+// ui/materials.css
+var materials_default = ".obv .om-library {container:om-library / inline-size;min-width:0;font-size:13px}\n.obv .om-library :where(.ob-flex) {gap:6px}\n.obv .om-toolbar {margin-block:4px 8px;gap:9px}\n.obv .om-toolbar .ob-search {flex:1 1 190px;max-width:340px;background:var(--ob-card);margin-inline-end:auto}\n.obv .om-sort {flex-wrap:nowrap;gap:0}\n.obv .om-sort .ob-field {width:auto;max-width:12em;padding:6px 8px}\n.obv .om-filterline {gap:3px;margin-block:5px 9px;min-height:32px}\n.obv .om-filterline strong {font-weight:500;padding-inline-end:8px}\n.obv .om-filterline .ob-quiet,.obv .om-actions .ob-quiet,.obv .om-selection .ob-quiet {font-size:12px;min-height:27px;padding:4px 7px}\n.obv .om-selection .ob-quiet[aria-pressed=true] svg,.obv .om-actions .ob-quiet[aria-pressed=true] svg {fill:var(--ob-tint)}\n.obv .om-star.ob-quiet[aria-pressed=true] svg {fill:currentColor}\n.obv .om-panel,.obv .om-version,.obv .om-quote {margin-block:6px 12px;padding:12px;border:1px solid var(--ob-line);border-radius:12px;background:var(--ob-subtle)}\n.obv .om-panel,.obv .om-panel>.ob-flex {align-items:flex-end;gap:10px}\n.obv .om-panel label,.obv .om-quick label,.obv .om-form label {display:grid;gap:5px;min-width:0;color:var(--ob-muted);font-size:12px}\n.obv .om-panel label {flex:1 1 128px}\n.obv .om-panel .ob-meta {flex:1 0 100%}\n.obv .om-selection {position:sticky;z-index:2;top:56px;background:var(--ob-card);border:1px solid var(--ob-border);padding:8px 10px;border-radius:12px;box-shadow:0 6px 20px var(--ob-shadow);margin-bottom:8px}\n.obv .om-selection strong {margin-inline-end:auto;font-weight:600;color:var(--ob-accent);font-size:12px;font-variant-numeric:tabular-nums}\n.obv .om-selection .ob-meta,.obv .om-tagging {margin-top:8px}\n.obv .om-selection .om-scope {font-variant-numeric:tabular-nums;gap:4px 12px}\n.obv .om-scope .ob-btn {color:var(--ob-accent);padding-block:2px}\n.obv .om-library .om-reset {display:block;margin:9px auto 0}\n.obv .om-tagging .ob-field {flex:1 1 140px}\n.obv .om-feedback {justify-content:flex-end;color:var(--ob-accent);padding:2px 6px}\n.obv .om-actions {gap:1px;flex-wrap:nowrap;align-items:center}\n.obv .om-actions .ob-btn.ob-quiet:has(>svg:only-child),.obv .om-part-header .ob-btn.ob-quiet {min-height:26px;padding:5px}\n.obv .om-error,.obv .om-danger.ob-btn:not(:disabled):hover {color:var(--ob-bad)}\n.obv .om-actions .om-danger {margin-inline-start:7px}\n.obv .ob-modal.om-confirm {width:min(390px,92vw);padding:18px;gap:10px;overflow:auto}\n.obv .om-confirm .ob-flex {justify-content:flex-end;margin-top:5px}\n.obv .om-confirm .om-danger {color:var(--ob-bad);border-color:color-mix(in srgb,var(--ob-bad) 36%,var(--ob-line))}\n.obv .om-confirm p {overflow-wrap:anywhere;user-select:text}\n.obv .om-draft {display:grid;gap:6px;background:var(--ob-tint);align-items:start}\n.obv .om-draft .om-quick {max-width:600px}\n.obv .om-results {position:relative;padding:4px;min-width:0;scroll-padding:6px;user-select:none}\n.obv .om-results[data-box=true] {cursor:crosshair;touch-action:none}\n.obv .om-results[data-box=true] [data-material-id] {cursor:crosshair}\n.obv .om-results[data-box=true] [data-material-id] :where(a,button,input) {pointer-events:none}\n.obv .om-results [draggable=true] {cursor:grab}\n.obv .om-marquee {position:absolute;z-index:2;pointer-events:none;border:1px solid var(--ob-accent);background:color-mix(in srgb,var(--ob-brand) 12%,transparent);border-radius:3px}\n.obv .om-check {accent-color:var(--ob-brand);cursor:pointer;width:15px;height:15px;flex:none}\n.obv .om-list {display:grid;gap:5px}\n.obv .om-item {display:grid;grid-template-columns:auto 66px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px;border:1px solid var(--ob-line);border-radius:12px;background:var(--ob-card);min-width:0}\n.obv .om-item:hover,.obv .om-item:focus-within {border-color:var(--ob-border)}\n.obv .om-item[data-picked=true] {border-color:var(--ob-brand);background:var(--ob-tint)}\n.obv .om-kind {display:flex;gap:5px;flex-direction:column;justify-content:center;align-items:center;min-width:0;font-size:11px;color:var(--ob-muted);overflow:hidden;text-align:center}\n.obv .om-kind>svg {color:var(--ob-accent)}\n.obv .om-kind .om-show-image {font-size:11px;gap:2px;flex-direction:column;padding:4px}\n.obv .om-thumb {object-fit:cover;display:block;width:64px;height:50px;border-radius:7px}\n.obv .om-content {display:grid;gap:4px;align-items:start;min-width:0}\n.obv .om-title,.obv .om-value {display:block;margin:0;border:0;background:transparent;text-align:start;padding:0;min-width:0;max-width:100%;color:var(--ob-ink);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}\n.obv .om-title {font-size:14px;font-weight:600;justify-self:start;line-height:1.6}\n.obv .om-title:hover,.obv .om-value:hover {color:var(--ob-accent);text-decoration:underline;text-underline-offset:3px}\n.obv .om-title .ob-dot {margin:0 7px 2px 0}\n.obv .om-values {display:flex;gap:5px 12px;flex-wrap:wrap;min-width:0;color:var(--ob-muted);font-size:12px}\n.obv .om-values>span {display:inline-flex;gap:5px;align-items:center;max-width:100%}\n.obv .om-values .om-value {font-size:12px;max-width:16ch}\n.obv .om-list .ob-snippet {-webkit-line-clamp:1}\n.obv .om-grid {display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(232px,100%),1fr))}\n.obv .om-grid .om-item {grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto 1fr;align-items:start;gap:9px;padding:10px 13px 14px}\n.obv .om-grid .om-actions {grid-row:1;grid-column:2;justify-self:end}\n.obv .om-grid .om-check {grid-row:1;grid-column:1;align-self:center}\n.obv .om-grid .om-kind {grid-column:1/-1;position:relative;min-height:80px;background:var(--ob-subtle);border-radius:9px;color:var(--ob-accent)}\n.obv .om-grid .om-kind .om-thumb {width:100%;height:132px}\n.obv .om-grid .om-kind .om-thumb+span {position:absolute;bottom:6px;left:6px;background:var(--ob-card);border-radius:6px;padding:2px 6px}\n.obv .om-grid .om-content {grid-column:1/-1}\n.obv .om-grid .om-title {white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}\n.obv .om-table,.obv .om-sheet {overflow:auto;overscroll-behavior-inline:contain;min-width:0;max-width:100%;scrollbar-width:thin;border:1px solid var(--ob-line);border-radius:10px}\n.obv .om-table-grid,.obv .om-sheet table {width:100%;border-collapse:separate;border-spacing:0;text-align:start;font-size:13px}\n.obv .om-table-grid :where(th,td),.obv .om-sheet td {text-align:start;border-bottom:1px solid var(--ob-line);padding:9px;max-width:230px;min-width:85px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.obv .om-table-grid :where(th,td):first-child {min-width:36px;width:36px}\n.obv .om-table-grid :where(th,td):nth-child(2) {min-width:170px}\n.obv .om-table-grid :where(th,td):last-child {position:sticky;right:0;background:var(--ob-card);border-inline-start:1px solid var(--ob-line)}\n.obv .om-table-grid thead th,.obv .om-table-grid thead th:last-child {background:var(--ob-subtle);color:var(--ob-muted);font-weight:500}\n.obv .om-table-grid tr[data-picked=true] td {background:var(--ob-tint)}\n.obv .om-table-grid .om-value {width:100%;text-align:start}\n.obv .om-table-grid td:has(.om-quick) {min-width:180px;white-space:normal}\n.obv .om-sheet td {white-space:pre-wrap;min-width:60px;max-width:340px;user-select:text}\n.obv .om-sheet {max-height:52vh}\n.obv .om-more {display:flex;margin:14px auto}\n.obv .om-inline,.obv .om-quick {display:grid;gap:7px;min-width:0;user-select:text}\n.obv .om-quick .ob-btn {font-size:12px;padding:4px 9px;min-height:28px}\n.obv .om-inline {padding-block:6px}\n.obv .om-inline select {width:auto;justify-self:start}\n.obv .om-form,.obv .om-detail {container:om-form / inline-size;font-size:13px}\n.obv .om-form fieldset {padding:0;margin:0;min-width:0;border:0}\n.obv .om-form .ob-field {background:var(--ob-bg);line-height:1.6}\n.obv .om-form summary {font-size:12px;color:var(--ob-muted)}\n.obv .om-form-values {display:grid;gap:8px;border-block:1px solid var(--ob-line);padding-block:12px}\n.obv .om-pair {display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}\n.obv .om-file {display:grid;gap:5px;padding:10px 12px;background:var(--ob-subtle);border-radius:10px;min-width:0}\n.obv .om-file .ob-meta {min-width:0;overflow-wrap:anywhere}\n.obv .om-file .om-imported {color:var(--ob-accent);font-variant-numeric:tabular-nums}\n.obv .om-file .om-file-picker {position:relative;justify-self:start;max-width:100%;overflow:hidden;border-radius:8px}\n.obv .om-file-picker input {position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}\n.obv .om-file-picker:focus-within {outline:2px solid var(--ob-accent);outline-offset:2px}\n.obv .om-file-picker:hover .ob-btn {background:var(--ob-tint)}\n.obv .om-save {justify-content:flex-end}\n.obv .om-save progress,.obv .om-file progress {accent-color:var(--ob-brand);height:6px;max-width:40%}\n.obv .om-detail .om-parts {display:grid;gap:7px;min-width:0}\n.obv .om-detail .om-part {border-top:1px solid var(--ob-line);padding:7px 6px 4px;min-width:0}\n.obv .om-detail .om-part-header {gap:1px;margin-bottom:5px}\n.obv .om-detail .om-part[data-focused=true] {background:var(--ob-tint);border-radius:9px;border-color:transparent}\n.obv .om-detail .om-part mark {background:var(--ob-accent);color:var(--ob-bg);border-radius:3px}\n.obv .om-copy {white-space:pre-wrap;word-break:break-word;line-height:1.8;user-select:text;overflow-wrap:anywhere;min-width:0}\n.obv .om-code {font-family:ui-monospace,monospace;font-size:12px;line-height:1.7}\n.obv .om-photo {display:block;max-width:100%;max-height:50vh;border-radius:9px;object-fit:contain;margin:auto}\n.obv .om-link {color:var(--ob-accent);user-select:text;text-decoration:underline;text-underline-offset:3px}\n.obv .om-link svg {margin-inline:4px}\n.obv .om-quote {padding:6px 10px;font-size:12px;background:var(--ob-tint);position:sticky;bottom:54px}\n.obv .om-quote>span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}\n.obv .om-history {display:grid;gap:5px;border-top:1px solid var(--ob-line);padding-top:14px;min-width:0}\n.obv .om-history .ob-btn {text-align:start;gap:9px;align-items:baseline}\n.obv .om-history .ob-grow {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.obv .om-detail-actions {position:sticky;bottom:-1px;background:var(--ob-card);gap:4px;padding-block:8px;border-top:1px solid var(--ob-line)}\n@container om-library (max-width: 625px) {\n  .obv .om-toolbar .ob-search {max-width:none;flex-basis:100%}\n  .obv .om-toolbar,.obv .om-filterline {gap:4px}\n  .obv .om-toolbar .ob-quiet {font-size:12px;padding-inline:5px}\n  .obv .om-list .om-item {grid-template-columns:auto minmax(0,1fr);gap:7px;align-items:start;padding:10px}\n  .obv .om-list .om-check {margin-top:4px}\n  .obv .om-list .om-kind {grid-row:2;grid-column:1/-1;flex-direction:row;justify-self:start;max-width:35%;align-self:center}\n  .obv .om-list .om-kind .om-show-image {flex-direction:row}\n  .obv .om-list .om-kind .om-thumb {width:38px;height:28px}\n  .obv .om-list .om-actions {grid-row:2;grid-column:2;justify-self:end;align-self:center}\n  .obv .om-table-grid :where(th,td):last-child {position:static}\n  .obv .om-selection .ob-btn {font-size:12px;min-height:27px;padding:4px 6px}\n  .obv .om-selection {padding:8px}\n}\n@container om-library (max-width: 408px) {\n  .obv .om-selection {position:static;box-shadow:none}\n  .obv .om-selection .ob-flex {gap:4px}\n  .obv .om-selection strong {flex-basis:100%}\n  .obv .om-sort {max-width:100%}\n  .obv .om-sort .ob-field {max-width:min(12em,calc(100% - 36px))}\n  .obv .om-toolbar .ob-search input {min-width:0}\n  .obv .om-filterline .ob-grow {display:none}\n  .obv .om-panel label {flex-basis:120px}\n  .obv .om-library .om-panel {padding:9px;gap:7px}\n  .obv .om-panel .ob-field,.obv .om-inline select {min-width:0;max-width:100%}\n  .obv .om-list .om-kind {max-width:calc(100% - 132px)}\n  .obv .om-library .om-values>span {flex-wrap:wrap;overflow-wrap:anywhere}\n  .obv .om-library .om-values .om-value {max-width:100%}\n  .obv .om-grid .om-actions {gap:0;flex-wrap:wrap}\n}\n@container om-form (max-width: 370px) {\n  .obv .om-pair {grid-template-columns:minmax(0,1fr)}\n  .obv .om-detail-actions {gap:3px}\n  .obv .om-detail-actions .ob-btn {padding:5px 6px;font-size:12px}\n}\n";
+
+// ui/project.css
+var project_default = ".obv .ow-project{max-width:none;padding:14px clamp(12px,2.5cqw,38px) 18px;--ob-board-height:clamp(430px,calc(100dvh - 255px),1500px)}\n.obv .ow-project .ob-crumb{margin-bottom:8px}\n.obv .ow-project[data-canvas=true]{display:flex;flex-direction:column;height:100%;padding-bottom:10px}\n.obv .ow-project[data-canvas=true]>*{flex:none}\n.obv .ow-project[data-canvas=true]>.fb-board{height:auto;flex:1 0 310px}\n.obv .ow-project[data-zen=true]{padding:2px 6px 6px}\n.obv .ow-project[data-zen=true]>:is(.ob-crumb,.ob-title-row,.ow-run){display:none}\n.obv .ow-project[data-zen=true]>.ow-tabs{border:0;padding-block:4px 6px}\n.obv .ow-project .ow-side-pref{padding:4px 8px}\n.obv .ow-side-pref[open] summary{margin-bottom:5px}\n.obv .ow-project .ob-title-row{gap:12px;margin-bottom:12px;align-items:center}\n.obv .ow-project h1{font-size:clamp(18px,2.4cqw,24px)}\n.obv .ow-project .ob-goal{margin:3px 0 0}\n.obv .ow-tabs{padding-block:8px 12px;border-top:1px solid var(--ob-line);gap:5px;position:sticky;top:0;background:var(--ob-bg);z-index:3}\n.obv .ow-tray{display:flex;gap:6px;overflow:auto;padding:0 0 9px}\n.obv .ow-tray .ob-btn{cursor:grab;max-width:190px;flex:none}\n.obv .ow-tray span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.obv .ow-mode{width:auto;background-color:var(--ob-card);padding:6px}\n.obv .ow-run{margin-bottom:10px;font-size:12px;color:var(--ob-muted)}\n.obv .ow-run summary{list-style-position:inside}\n.obv .ow-run .ob-dot{margin-inline:4px}\n.obv .ow-run details>div{white-space:pre-wrap;max-height:12em;overflow:auto;padding:8px 0}\n.obv .ow-filters,.obv .ow-side-options{margin-bottom:9px;font-size:12px}\n.obv .ow-side-options:empty{display:none}\n.obv .ow-view {gap:5px}\n.obv .ow-side-pref{flex:1 0 100%;min-width:0;padding:9px 10px;background:var(--ob-soft);border-radius:9px}\n.obv .ow-side-pref label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}\n.obv .ow-side-pref input{margin:0;accent-color:var(--ob-accent)}\n.obv .ow-side-pref .ob-meta{margin:3px 0 0 19px}\n.obv .ow-selection{flex-wrap:wrap;max-width:700px;z-index:4;margin-top:6px}\n.obv .ow-extra{flex:1 0 100%;justify-content:flex-end;padding:5px}\n.obv .ow-ref-list{max-height:min(32dvh,300px);overflow:auto;overscroll-behavior:contain;min-width:0;overflow-wrap:anywhere;white-space:normal}\n.obv .ow-ref-list>div+div{border-top:1px solid var(--ob-line)}\n.obv .ow-ref-list .ow-ref-item{display:block;text-align:start;white-space:normal;overflow-wrap:anywhere}\n.obv .ow-ref-item strong{color:var(--ob-ink)}\n.obv .ow-excerpt{margin-block:4px;white-space:pre-wrap;border-inline-start:3px solid var(--ob-brand);padding-inline-start:8px;color:var(--ob-ink)}\n.obv .ow-cell[data-marked=true] .ow-value{background:var(--ob-tint);box-shadow:inset 0 -1px var(--ob-brand)}\n.obv .ow-reading{min-width:0;background:var(--ob-card);border:1px solid var(--ob-line);border-radius:12px;overflow:clip}\n.obv .ow-reading-head{padding:5px 10px;border-bottom:1px solid var(--ob-line)}\n.obv .ow-reader{gap:12px}\n.obv .ow-entries,.obv .ow-widget-actions{container:ow-widget / inline-size;min-width:0;font-size:13px}\n.obv .ow-entries{padding-bottom:3px}\n.obv .ow-items{position:relative}\n.obv .ow-items[data-box=true]{cursor:crosshair;touch-action:none;user-select:none}\n.obv .ow-items[data-box=true] :is(.ow-record,thead){pointer-events:none}\n.obv .ow-widget-actions{gap:3px;padding:4px 9px;border-bottom:1px solid var(--ob-line);position:relative}\n.obv .ow-widget-actions .ob-btn,.obv .ow-widget-actions .ow-sort,.obv .ow-row-actions .ob-btn,.obv .ow-pages .ob-btn{font-size:12px;min-height:26px;padding:4px 6px}\n.obv .ow-widget-actions .ow-sort{max-width:40%;background:var(--ob-card);color:var(--ob-muted);border:0}\n.obv .ow-settings summary{display:flex;align-items:center;color:var(--ob-muted);list-style:none;min-height:26px;padding:3px 6px}\n.obv .ow-settings>div{padding:10px;border:1px solid var(--ob-border);box-shadow:0 5px 15px var(--ob-shadow);border-radius:10px;position:absolute;right:4px;top:100%;z-index:4;max-width:98%;background:var(--ob-card);gap:7px}\n.obv .ow-settings select{background:var(--ob-card);max-width:100%}\n.obv .ow-record{padding:12px 14px;border-bottom:1px solid var(--ob-line);position:relative}\n.obv .ow-record[data-picked=true]{background:var(--ob-tint);box-shadow:inset 3px 0 var(--ob-brand)}\n.obv .ow-record[data-unread=true] .ow-title:before{content:'';display:inline-block;background:var(--ob-brand);width:6px;height:6px;border-radius:50%;margin-inline-end:5px;flex:none}\n.obv .ow-compact .ow-record{padding:6px 9px}\n.obv .ow-accent .ow-record{border-inline-start:3px solid var(--ob-brand)}\n.obv .ow-row-actions{gap:1px;margin-top:6px;justify-content:flex-end;flex-wrap:wrap}\n.obv .ow-row-actions button[draggable]{cursor:grab;margin-inline-end:auto}\n.obv .ow-cell{display:flex;position:relative;align-items:center;gap:5px;max-width:100%;min-height:22px;overflow-wrap:anywhere}\n.obv .ow-cell a{color:var(--ob-accent);text-decoration:none}\n.obv .ow-cell img{max-width:100%;max-height:240px;object-fit:contain;border-radius:8px}\n.obv .ow-title{font-size:14px;font-weight:600;line-height:1.45;margin-block:2px}\n.obv .ow-text .ow-value{white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;user-select:text}\n.obv .ow-cell .ow-value{min-width:0;user-select:text}\n.obv .ow-value-actions{display:flex;gap:2px;opacity:0;position:absolute;right:0;top:0;border-radius:6px;background:var(--ob-card)}\n.obv .ow-cell:hover .ow-value-actions,.obv .ow-cell:focus-within .ow-value-actions{opacity:1}\n.obv .ow-value-actions .ob-btn{padding:3px;min-height:21px}\n.obv .ow-author,.obv .ow-date,.obv .ow-channel{display:inline-flex;margin-inline-end:12px;font-size:12px;color:var(--ob-muted)}\n.obv .ow-inline{margin-block:6px}\n.obv .ow-table{max-width:100%;overflow:auto}\n.obv .ow-table table{width:100%;border-spacing:0;border-collapse:collapse;text-align:start}\n.obv .ow-table :is(td,th){min-width:100px;max-width:300px;padding:7px 9px;vertical-align:top;border-bottom:1px solid var(--ob-line);text-align:start}\n.obv .ow-table th{white-space:nowrap;background:var(--ob-soft);font-weight:500}\n.obv .ow-table td:first-child{min-width:135px}\n.obv .ow-table .ow-row-actions{min-width:125px;justify-content:flex-start;margin-top:0}\n.obv .ow-pages{justify-content:center;gap:9px;background:var(--ob-card);border-top:1px solid var(--ob-line);font-size:12px;padding:5px;position:sticky;bottom:0}\n.obv .ob-modal-studio{width:min(1140px,95vw)}\n.obv .ow-preset{--ob-board-height:clamp(350px,56dvh,740px)}\n.obv .ow-placeholder{padding:15px;color:var(--ob-muted);font-size:13px}\n.obv .ow-sample{display:grid;gap:10px;padding:12px;border:1px solid var(--ob-line);border-radius:9px}\n.obv .ow-sample i{height:8px;background:var(--ob-soft);border-radius:6px}\n.obv .ow-sample i:first-child{width:56%;background:var(--ob-border)}\n.obv .ow-sample i:last-child{width:78%}\n.obv .ow-sample-table{grid-template-columns:repeat(3,1fr)}\n@container obv (max-width:650px){\n  .obv .ow-project{padding:8px;--ob-board-height:clamp(365px,calc(100dvh - 315px),1100px)}\n  .obv .ow-project .ob-title-row{gap:5px;flex-direction:column;align-items:stretch}\n  .obv .ow-project .ob-controls{margin-top:0;gap:5px}\n  .obv .ow-project .ob-controls .ob-btn{min-height:29px;font-size:12px;flex:1;padding-inline:5px}\n  .obv .ow-tabs .ob-btn,.obv .ow-mode{padding:4px 5px;font-size:12px}\n  .obv .ow-selection .ob-grow{flex-basis:100%}\n  .obv .ow-tabs .ob-segments{max-width:100%}\n  .obv .ow-tabs{padding:7px 0;gap:2px}\n}\n";
 
 // ui/index.jsx
 var inject = clientInject;
 var { useState, useRef, useEffect, useCallback } = React;
-async function call2(payload) {
+async function call(payload) {
   let result;
   try {
     const response = await fetch("/observatory/project", {
@@ -3848,14 +10820,17 @@ function storage() {
     return null;
   }
 }
+var guardedFields = ":is(.om-quick,.om-field-editor,.ow-inline,.od-value,.op-node-form):is([data-modified=true],[aria-busy=true])";
 function App({ host, sessionId, side, request, t }) {
   const navigation = JSON.stringify(request);
-  const [route, setRoute] = useState(null), [page, setPage] = useState(null), [binding, setBinding] = useState(null);
+  const [route2, setRoute] = useState(null), [page, setPage] = useState(null), [binding, setBinding] = useState(null);
   const [modal, setModal] = useState(null), [error, setError] = useState(""), [editing, setEditing] = useState(false);
   const [readError, setReadError] = useState("");
   const [busy, setBusy] = useState(false), [selected, onSelect] = useState(null), [filter, setFilter] = useState("");
   const [homeView, setHomeView] = useState(defaultHome), [facet, setFacet] = useState("all");
-  const [sample, setSample] = useState(false), [notice, setNotice] = useState("");
+  const [sample2, setSample] = useState(false), [notice, setNotice] = useState("");
+  const [refs, setRefs] = useState([]), [view, setView] = useState({}), [placing, setPlacing] = useState([]);
+  const [recentSession, setRecentSession] = useState(null), attempts = useRef(/* @__PURE__ */ new Map()), openOnLoad = useRef(null);
   const [draft, updateDraft] = useState(() => {
     try {
       return storage()?.getItem(draftKey(sessionId))?.slice(0, 16e3) || "";
@@ -3872,27 +10847,34 @@ function App({ host, sessionId, side, request, t }) {
       setNotice(t("本窗口暂时无法保存草稿，请在离开前保存。"));
     }
   };
-  const [legacy, setLegacy] = useState(false), [conflict, setConflict] = useState(null);
+  const [conflict, setConflict] = useState(null);
   const noteDrafts = useRef(/* @__PURE__ */ new Map()), [, rerender] = useState(0);
-  const latestToken = useRef(), positions = useRef(/* @__PURE__ */ new Map());
+  const latestToken = useRef(), positions3 = useRef(/* @__PURE__ */ new Map());
   const seq = useRef(0), scope = useRef(0), scroller = useRef(), pending = useRef(false);
-  const project = page?.project, library = page?.library, preview = route?.mode === "preview", readOnly = sample || preview || !!project?.archived;
+  const project = page?.project, library = page?.library, preview = route2?.mode === "preview", readOnly = sample2 || preview || !!project?.archived;
   const cacheKey = draftKey(sessionId, project?.id);
+  React.useLayoutEffect(() => {
+    if (project) rememberBoard(storage(), cacheKey, view, refs);
+  }, [project, cacheKey, view, refs]);
   if (project && !noteDrafts.current.has(cacheKey)) noteDrafts.current.set(cacheKey, loadDrafts(storage(), cacheKey));
   const drafts = project ? noteDrafts.current.get(cacheKey) : {};
-  const dirty = Object.keys(drafts).some((id) => drafts[id].value !== (project.layout.widgets.find((x) => x.id === id)?.content ?? ""));
-  const setDraftFor = (id, value) => {
+  const dirty = Object.keys(drafts).some((id4) => noteDirty(project.layout.widgets.find((x) => x.id === id4), drafts[id4]));
+  const setDraftFor = (id4, value) => {
     const next = { ...noteDrafts.current.get(cacheKey) };
-    if (value) next[id] = value;
-    else delete next[id];
+    if (value) next[id4] = value;
+    else delete next[id4];
     noteDrafts.current.set(cacheKey, next);
     if (!storeDrafts(storage(), cacheKey, next)) setNotice(t("本窗口暂时无法保存草稿，请在离开前保存。"));
     rerender((i) => i + 1);
   };
+  const [holdNotice, setHoldNotice] = useState(false);
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), 3100);
+    if (!notice || modal || holdNotice) return;
+    const timer = setTimeout(() => setNotice(""), notice.action ? 1e4 : 3100);
     return () => clearTimeout(timer);
+  }, [notice, modal, holdNotice]);
+  useEffect(() => {
+    setHoldNotice(false);
   }, [notice]);
   const dismiss = () => {
     setError("");
@@ -3907,28 +10889,34 @@ function App({ host, sessionId, side, request, t }) {
     ++scope.current;
     ++seq.current;
     latestToken.current = null;
+    openOnLoad.current = nav.dialog || null;
+    setNotice("");
     setPage(null);
     close();
     setEditing(!!nav.editing);
     onSelect(nav.view?.selected || null);
     setFilter(nav.view?.filter || "");
+    const restored = nav.view ?? (nav.project ? recallBoard(storage(), draftKey(sessionId, nav.project), nav.project) : {});
+    setView({ ...restored, ...nav.editing ? { tab: "board", mode: "canvas" } : {} });
+    setRefs(restored.refs || []);
+    setPlacing([]);
+    setRecentSession(null);
     if (nav.query !== void 0) setHomeView({ ...defaultHome, query: nav.query });
     setFacet(nav.view?.facet || "all");
-    setLegacy(false);
     setSample(false);
     setRoute(nav);
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, []);
+  }, [sessionId]);
   useEffect(() => {
     let live = true;
     async function follow() {
       try {
         const request2 = JSON.parse(navigation);
-        const bound = side ? await call2({ action: "binding", sessionId }) : null;
+        const bound = side ? await call({ action: "binding", sessionId }) : null;
         if (!live) return;
         setBinding(bound);
         const project2 = side && request2.mode !== "preview" ? request2.mode === "list" ? null : bound?.id : request2.project;
-        update({ ...request2, project: project2 });
+        update({ ...request2, project: project2, ...request2.mode === "menu" ? { dialog: "menu" } : {} });
       } catch (e) {
         if (live) {
           update({ mode: "list" });
@@ -3942,29 +10930,34 @@ function App({ host, sessionId, side, request, t }) {
     };
   }, [navigation, sessionId, side, update]);
   const reload = useCallback(async (initial = false, force = false) => {
-    if (!route) return;
+    if (!route2) return;
     const token = ++seq.current;
     try {
-      const data = await call2({ action: "view", project: route.project, sessionId, token: initial || force ? null : latestToken.current });
+      const data = await call({ action: "view", project: route2.project, sessionId, token: initial || force ? null : latestToken.current });
       if (token !== seq.current) return;
       setReadError("");
       if (data.unchanged) return;
+      if (!initial && !force && scroller.current?.querySelector(guardedFields)) return;
       latestToken.current = data.token;
       if (side) {
         setBinding(data.binding);
         host.updateBinding(sessionId, data.binding);
-        if (route.project && route.mode !== "preview" && data.binding?.id !== route.project) {
+        if (route2.project && route2.mode !== "preview" && data.binding?.id !== route2.project) {
           update({ mode: "list" });
           setNotice(t("对话关联已变更，请重新选择"));
           return;
         }
       }
       setPage(data);
-      if (initial && route.dialog) setModal({ mode: route.dialog });
+      setRecentSession((id4) => id4 && data.sessions?.includes(id4) ? id4 : null);
+      if (openOnLoad.current) {
+        setModal({ mode: openOnLoad.current });
+        openOnLoad.current = null;
+      }
     } catch (e) {
-      if (token === seq.current) setReadError(!route.project && e.message === "工程 ID 无效" || e.message === "不支持的工程操作" ? "观测站正在更新。若此提示持续出现，请重启 DSH。" : e.message);
+      if (token === seq.current) setReadError(!route2.project && e.message === "工程 ID 无效" || e.message === "不支持的工程操作" ? "观测站正在更新。若此提示持续出现，请重启 DSH。" : e.message);
     }
-  }, [route, sessionId, side, host, t, update]);
+  }, [route2, sessionId, side, host, t, update]);
   useEffect(() => {
     void reload(true);
     return () => {
@@ -3976,36 +10969,46 @@ function App({ host, sessionId, side, request, t }) {
     const timer = setTimeout(() => void reload(true), 1200);
     return () => clearTimeout(timer);
   }, [page, readError, reload]);
-  const positionKey = sample ? "sample" : route?.project || "home";
+  const positionKey2 = sample2 ? "sample" : route2?.project || "home";
   React.useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || !page || legacy) return;
-    el.scrollTop = positions.current.get(positionKey) || 0;
-    const remember = () => positions.current.set(positionKey, el.scrollTop);
+    if (!el || !page) return;
+    el.scrollTop = positions3.current.get(positionKey2) || 0;
+    const remember = () => positions3.current.set(positionKey2, el.scrollTop);
     el.addEventListener("scroll", remember, { passive: true });
     return () => el.removeEventListener("scroll", remember);
-  }, [positionKey, !!page, legacy]);
+  }, [positionKey2, !!page]);
   useEffect(() => {
-    if (!route || legacy || busy || modal && !["history", "records"].includes(modal.mode)) return;
+    if (!route2 || busy || modal && !["history", "records"].includes(modal.mode)) return;
     const sync = () => {
-      if (!document.hidden) void reload();
+      if (!document.hidden && !scroller.current?.querySelector(guardedFields)) void reload();
     };
-    const id = setInterval(sync, project?.runs.some((r) => r.status === "running") ? 2500 : route.project ? 6500 : 14e3);
+    const id4 = setInterval(sync, project?.runs.some((r) => r.status === "running") ? 2500 : route2.project ? 6500 : 14e3);
     window.addEventListener("focus", sync);
     document.addEventListener("visibilitychange", sync);
     return () => {
-      clearInterval(id);
+      clearInterval(id4);
       window.removeEventListener("focus", sync);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, [route, legacy, busy, modal, project?.runs, reload]);
+  }, [route2, busy, modal, project?.runs, reload]);
   const refresh = () => {
+    if (!mayLeaveField()) return;
     dismiss();
     void reload(false, true);
   };
-  function visit(id, mode = "panel", dialog, editing2 = false) {
-    if (side && host.openPanel(sessionId, id || void 0, mode, editing2)) return;
-    update({ project: id, mode, dialog, editing: editing2 });
+  function mayLeaveField(except) {
+    const field = Array.from(scroller.current?.querySelectorAll(guardedFields) ?? []).find((el) => el !== except);
+    if (!field) return true;
+    field.scrollIntoView({ block: "nearest", inline: "nearest" });
+    field.querySelector("textarea,input,select")?.focus({ preventScroll: true });
+    setNotice(t("请先保存或取消当前编辑。"));
+    return false;
+  }
+  function visit(id4, mode = "panel", dialog, editing2 = false) {
+    if (!mayLeaveField()) return;
+    if (side && host.openPanel(sessionId, id4 || void 0, mode, editing2)) return;
+    update({ project: id4, mode, dialog, editing: editing2 });
   }
   async function guard(fn) {
     const generation = scope.current;
@@ -4022,76 +11025,131 @@ function App({ host, sessionId, side, request, t }) {
     setBusy(true);
     dismiss();
     try {
-      await guard(fn);
+      return await guard(fn);
     } catch {
     } finally {
       pending.current = false;
       setBusy(false);
     }
   }
-  async function choose(id, editing2 = false) {
+  async function choose(id4, editing2 = false, menu = false, confirmed = false) {
+    if (!mayLeaveField()) return;
+    if (binding?.id && binding.id !== id4 && !confirmed) {
+      const next = page?.projects?.find((x) => x.id === id4) ?? (project?.id === id4 ? project : null);
+      if (id4 && !next) {
+        setError(t("找不到工程，请重新选择"));
+        return;
+      }
+      open("rebind", { next, editing: editing2, menu, previous: binding });
+      return;
+    }
     await once(async () => {
-      const current = await call2({ action: "bind", sessionId, project: id });
+      const current = await call({ action: "bind", sessionId, project: id4, expectedBinding: modal?.mode === "rebind" ? modal.value.previous.id : binding?.id ?? null });
       setBinding(current);
       close();
-      visit(id, id ? "panel" : "list", void 0, editing2);
+      visit(id4, menu ? "menu" : id4 ? "panel" : "list", menu ? "menu" : void 0, editing2);
     });
   }
   const create = (payload) => guard(async () => {
-    const p = await call2({ action: "create", ...payload });
-    if (!sample) setDraft("");
+    const p = await call({ action: "create", ...payload });
+    if (!sample2) setDraft("");
     close();
     setHomeView(defaultHome);
     if (side) {
-      await choose(p.id, true);
+      await choose(p.id, true, !!modal?.fromMenu, true);
       return;
     }
     update({ project: p.id, mode: "panel", editing: true });
   });
-  const launch = (goal) => once(async () => {
-    if (side) {
-      await host.ask(sessionId, "/observatory start ");
+  const launch = (goal, template, menu) => once(async () => {
+    const p = await call({ action: "create", goal, template, origin: menu ? "home" : "manual" });
+    setDraft("");
+    setHomeView(defaultHome);
+    update({ project: p.id, mode: "panel", editing: true, dialog: menu ? "menu" : void 0 });
+  });
+  const ask = (items, sid = side ? sessionId : null) => once(async () => {
+    if (readOnly || !mayLeaveField()) return;
+    if (side && sid === sessionId && !items?.length) {
+      open("menu");
       return;
     }
-    const p = await call2({ action: "create", goal, origin: "home" });
-    setDraft("");
+    await host.introduce(project, sid, items);
+    if (side) close();
+  });
+  const submitTask = ({ task, sid, body, onSession }) => once(async () => {
+    if (readOnly || !project) return;
+    host.taskService();
+    const generation = scope.current;
+    const target = await host.prepareSession(project, sid);
+    if (generation !== scope.current) return;
+    if (!sid) {
+      setRecentSession(target);
+      onSession?.(target);
+    }
+    const pending2 = taskAttempt(attempts.current, project.id, task, target, body);
     try {
-      await host.newSession(p, goal);
-    } catch (e) {
-      update({ project: p.id, mode: "panel" });
-      setError(t("已保存工程。") + t(e.message));
+      await host.runTask(target, project.id, task, pending2.requestId, body);
+    } catch (error2) {
+      if (error2.rejected) pending2.clear();
+      if (generation === scope.current) await reload(false, true);
+      throw error2;
     }
+    pending2.clear();
+    if (generation !== scope.current) return;
+    if (task !== "on" && task !== "off") {
+      setRecentSession(target);
+      close();
+      setNotice(t(pending2.retry ? "已确认提交，请查看运行记录" : "任务已排队"));
+    }
+    await reload(false, true);
+    if (generation === scope.current) return target;
   });
-  const ask = (item, sid = side ? sessionId : null) => once(async () => {
-    const prompt = item ? `${t("请结合这条观测站资料继续整理")}「${item.title}」
-${item.url || ""}
-${t("资料编号")} ${item.id}` : project.goal;
-    if (!sid) await host.newSession(project, prompt);
-    else {
-      const bound = await call2({ action: "binding", sessionId: sid });
-      if (bound?.id !== project.id) throw new Error(t("对话关联已变更，请重新选择"));
-      if (item || sid === sessionId) await host.ask(sid, prompt);
-      else host.openSession(sid, project.id);
+  const toggle = (ref) => setRefs((prev) => selectReferences(project, prev, [ref], { append: true, toggle: true }));
+  const selectMany = (items, append = false) => setRefs((prev) => selectReferences(project, prev, items, { append }));
+  const bring = (items) => {
+    if (!mayLeaveField()) return;
+    const problem = referenceProblem(project, items);
+    if (problem) {
+      setError(problem);
+      return;
     }
+    const choices = selectReferences(project, [], items);
+    if (!choices.length || readOnly) return;
+    if (side && ordinarySession(project, sessionId)) ask(choices, sessionId);
+    else open("chat", choices);
+  };
+  const place = (ids) => {
+    if (!mayLeaveField()) return;
+    if (filter || facet !== "all") {
+      setFilter("");
+      setFacet("all");
+      setNotice(t("已清除画板筛选，方便查看放入的资料。"));
+    }
+    setPlacing(ids);
+    setView((v) => ({ ...v, tab: "board", mode: "canvas" }));
     close();
-  });
-  const act = (payload) => guard(async () => {
+  };
+  const act = (payload, editor) => guard(async () => {
     dismiss();
-    if (dirty && ["undo", "archive", "template.apply"].includes(payload.action)) throw new Error(t("先保存或取消笔记修改"));
-    if (sample || preview) throw new Error(t("只读预览"));
+    if (["layout", "undo", "redo", "instance.version", "materials.batch", "archive", "template.apply", "materials.field"].includes(payload.action) && !mayLeaveField(editor)) throw new Error(t("请先保存或取消当前编辑。"));
+    if (dirty && ["undo", "redo", "archive", "template.apply"].includes(payload.action)) throw new Error(t("先保存或取消笔记修改"));
+    if (sample2 || preview) throw new Error(t("只读预览"));
     const generation = scope.current;
     const base = modal?.base ?? project, rev = payload.revision ?? base.revision;
-    const write = (revision) => call2({ ...payload, project: base.id, revision });
+    const write = (revision) => call({ ...payload, project: base.id, revision });
     let saved;
     try {
       saved = await write(rev);
     } catch (e) {
       if (!/更新|版本冲突/.test(e.message)) throw e;
-      const latest = await call2({ action: "project", project: base.id });
+      const latest = await call({ action: "project", project: base.id });
       if (latest.project.revision === rev) throw e;
       if (generation !== scope.current) throw e;
       if (rev === base.revision && canMerge(base, latest.project, payload)) saved = await write(latest.project.revision);
       else {
+        if (!modal && scroller.current?.querySelector(":is(.ow-inline,.od-value,.op-node-form):is([data-modified=true],[aria-busy=true])")) {
+          throw new Error(t("其他窗口已修改工程。请复制需要保留的输入，取消编辑后重新读取。"));
+        }
         setPage((prev) => prev?.project?.id === base.id ? latest : prev);
         if (["record", "settings"].includes(modal?.mode)) setConflict({ project: latest.project, fields: changesBetween(base, latest.project, payload) });
         throw e;
@@ -4100,45 +11158,66 @@ ${t("资料编号")} ${item.id}` : project.goal;
     if (generation !== scope.current) return saved;
     ++seq.current;
     setPage((prev) => prev?.project?.id === saved.id && saved.revision >= prev.project.revision ? { ...prev, project: saved } : prev);
+    if (payload.action === "materials.batch" && payload.operation === "delete") setRefs((prev) => prev.filter((r) => !payload.ids.includes(r.recordId)));
     if (side && payload.action === "settings") host.updateBinding(sessionId, { id: saved.id, title: saved.title, code: saved.code });
     if (saved.archived) {
       setEditing(false);
       if (side) visit(null, "list");
     }
-    const feedback = { record: "资料已保存", settings: "工程设置已保存", "widget.add": "组件已添加", undo: "已撤销排版", "template.apply": "模板已应用，可撤销", archive: saved.archived ? "已归档" : "已恢复工程" }[payload.action];
-    if (feedback) setNotice(t(feedback));
+    const feedback = { record: "资料已保存", "materials.save": "资料已保存", settings: "工程设置已保存", "widget.add": "组件已添加", undo: "已撤销排版", redo: "已重做排版", "template.apply": "模板已应用，可撤销", archive: saved.archived ? "已归档" : "已恢复工程" }[payload.action];
+    if (payload.action === "materials.batch" && payload.operation === "delete") {
+      const ids = [...new Set(payload.ids)];
+      setNotice({ text: `${t("已移至回收站")} · ${ids.length}`, action: "restore", ids, project: saved.id });
+    } else if (payload.action === "materials.save" && !payload.item.id && view.tab !== "materials") {
+      setNotice({ text: t("资料已保存"), action: "place", ids: [saved.records.at(-1).id], project: saved.id });
+    } else if (feedback) setNotice(t(feedback));
     return saved;
   });
   const save = (payload) => guard(async () => {
     dismiss();
-    const lib = await call2({ ...payload, libraryRevision: library.revision });
+    const lib = await call({ ...payload, libraryRevision: library.revision });
     ++seq.current;
     setPage((prev) => prev && prev.library.revision < lib.revision ? { ...prev, library: lib } : prev);
     return lib;
   });
-  const open = (mode, value) => {
+  const open = (mode, value, citation) => {
+    if (!mayLeaveField()) return;
     dismiss();
     setConflict(null);
-    setModal({ mode, value, base: ["settings", "record"].includes(mode) ? project : null });
-    if (mode === "detail" && !readOnly && value.unread) act({ action: "read", record: value.id }).catch(() => {
+    if (mode === "records") {
+      close();
+      setPlacing([]);
+      setView((v) => ({ ...v, tab: "materials" }));
+      return;
+    }
+    if (mode === "jump") {
+      close();
+      setView((v) => {
+        const sideLayout2 = !!((value.side ?? v.sideLayout ?? side) && project.layout.sideIndependent), key = cameraKey(sideLayout2);
+        return { ...v, tab: "board", mode: "canvas", sideLayout: sideLayout2, [key]: { ...v[key], jump: value } };
+      });
+      return;
+    }
+    setModal({ mode, value, citation, fromMenu: modal?.mode === "menu", base: ["settings", "record"].includes(mode) ? project : null });
+    if (mode === "detail" && !readOnly && value.deletedAt == null && value.unread) act({ action: "read", record: value.id }).catch(() => {
     });
   };
   const schedule = (payload) => guard(async () => {
     dismiss();
-    const result = await call2({ ...payload, project: project.id, action: "routine" });
+    const result = await call({ ...payload, project: project.id, action: "routine" });
     await reload();
     return result;
   });
-  const change = (item, action) => once(async () => {
-    await call2({ action, project: item.id, revision: item.revision });
-    if (action === "archive") {
+  const change = (item, action3) => once(async () => {
+    await call({ action: action3, project: item.id, revision: item.revision });
+    if (action3 === "archive") {
       setHomeView(defaultHome);
       setNotice(t("已恢复工程"));
     }
     await reload();
   });
   const transfer = async (operation, bundle, include) => {
-    const data = await call2({ action: "library.transfer", operation, bundle, include, libraryRevision: library.revision }).catch(async (e) => {
+    const data = await call({ action: "library.transfer", operation, bundle, include, libraryRevision: library.revision }).catch(async (e) => {
       if (/个人库已更新|版本冲突/.test(e.message)) await reload(false, true);
       throw e;
     });
@@ -4155,20 +11234,79 @@ ${t("资料编号")} ${item.id}` : project.goal;
     setSample(true);
     onSelect(null);
   };
-  const backup = () => guard(() => call2({ action: "backup" }));
+  const backup = () => guard(() => call({ action: "backup" }));
   const alert = error || readError;
-  const common = { t, side, binding, host, project, preview, readOnly, library, open, close, choose, act, ask, visit, save, busy, selected, onSelect, filter, setFilter, dirty, drafts, setDraftFor, facet, setFacet };
-  if (legacy) return /* @__PURE__ */ React.createElement("div", { className: "obv" }, /* @__PURE__ */ React.createElement("style", null, workbench_default), /* @__PURE__ */ React.createElement("div", { className: "ob-return" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn ob-quiet", onClick: () => setLegacy(false) }, /* @__PURE__ */ React.createElement(Icon, { name: "back" }), t("返回工程首页"))), /* @__PURE__ */ React.createElement(Legacy, { t }));
-  return /* @__PURE__ */ React.createElement("div", { className: "obv" + (side ? " ob-side" : "") }, /* @__PURE__ */ React.createElement("style", null, workbench_default), !modal && /* @__PURE__ */ React.createElement(Alert, { ...{ error: alert, dismiss, refresh, t } }), /* @__PURE__ */ React.createElement("div", { className: "ob-scroll", ref: scroller }, !page ? alert ? /* @__PURE__ */ React.createElement("div", { className: "ob-zero" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => visit(null, "list") }, t("我的工程")), !side && /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => setLegacy(true) }, t("旧专题"))) : /* @__PURE__ */ React.createElement("progress", { "aria-label": t("读取中") }) : sample ? /* @__PURE__ */ React.createElement(Example, { ...{ t, open, selected, onSelect }, back: () => {
+  const sessionChoices = taskSessions(page?.sessions, project?.runs, recentSession);
+  const [noticeBusy, setNoticeBusy] = useState(false);
+  async function noticeAction() {
+    if (noticeBusy || readOnly || notice.project !== project?.id || !mayLeaveField()) return;
+    const { action: action3, ids } = notice;
+    if (action3 === "place") {
+      if (!ids.every((id4) => project.records.some((r) => r.id === id4))) return setNotice(t("资料已变更，请重新选择"));
+      setNotice("");
+      place(ids);
+      return;
+    }
+    setNoticeBusy(true);
+    try {
+      await act({ action: "materials.batch", operation: "restore", ids });
+      setNotice((old) => old === notice ? t("已恢复资料") : old);
+    } catch {
+    } finally {
+      setNoticeBusy(false);
+    }
+  }
+  const common = {
+    t,
+    side,
+    binding,
+    host,
+    project,
+    preview,
+    readOnly,
+    library,
+    open,
+    close,
+    choose,
+    act,
+    ask,
+    visit,
+    save,
+    busy,
+    selected,
+    onSelect,
+    filter,
+    setFilter,
+    dirty,
+    drafts,
+    setDraftFor,
+    facet,
+    setFacet,
+    refs,
+    toggle,
+    selectMany,
+    bring,
+    place,
+    placing,
+    setPlacing,
+    view,
+    setView,
+    mayLeaveField,
+    sessionId,
+    submitTask,
+    recentSession,
+    projects: page?.projects,
+    sessions: sessionChoices
+  };
+  return /* @__PURE__ */ React.createElement("div", { className: "obv" + (side ? " ob-side" : "") }, /* @__PURE__ */ React.createElement("style", null, workbench_default + project_default + free_board_default + materials_default + note_default + design_default), !modal && /* @__PURE__ */ React.createElement(Alert, { ...{ error: alert, dismiss, refresh, t } }), /* @__PURE__ */ React.createElement("div", { className: "ob-scroll", ref: scroller }, !page ? alert ? /* @__PURE__ */ React.createElement("div", { className: "ob-zero" }, /* @__PURE__ */ React.createElement("button", { className: "ob-btn", onClick: () => visit(null, "list") }, t("我的工程"))) : /* @__PURE__ */ React.createElement("progress", { "aria-label": t("读取中") }) : sample2 ? /* @__PURE__ */ React.createElement(Example, { ...{ t, open, selected, onSelect }, back: () => {
     setSample(false);
     onSelect(null);
-  } }) : project ? /* @__PURE__ */ React.createElement(Project, { ...common, ...{ editing, setEditing } }) : /* @__PURE__ */ React.createElement(Home, { ...common, projects: page.projects, ...{ homeView, setHomeView, example, launch, change, draft, setDraft }, legacy: () => setLegacy(true) })), !modal && notice && /* @__PURE__ */ React.createElement("div", { className: "ob-notice", role: "status" }, notice), modal && page && /* @__PURE__ */ React.createElement(
+  } }) : project ? /* @__PURE__ */ React.createElement(Project, { key: project.id, ...common, ...{ editing, setEditing } }) : /* @__PURE__ */ React.createElement(Home, { ...common, projects: page.projects, ...{ homeView, setHomeView, example, launch, change, draft, setDraft } })), !modal && notice && (notice.action ? /* @__PURE__ */ React.createElement("div", { className: "ob-notice ob-notice-action ob-flex", onMouseEnter: () => setHoldNotice(true), onMouseLeave: () => setHoldNotice(false), onFocus: () => setHoldNotice(true), onBlur: () => setHoldNotice(false) }, /* @__PURE__ */ React.createElement("span", { role: "status" }, notice.text), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", disabled: noticeBusy || readOnly, onClick: noticeAction }, t(notice.action === "place" ? "放入画板" : "撤销删除")), /* @__PURE__ */ React.createElement("button", { className: "ob-btn", "aria-label": t("关闭提示"), onClick: () => setNotice("") }, /* @__PURE__ */ React.createElement(Icon, { name: "close", size: 14 }))) : /* @__PURE__ */ React.createElement("div", { className: "ob-notice", role: "status" }, notice)), modal && page && /* @__PURE__ */ React.createElement(
     Dialog,
     {
       key: modal.mode,
       ...common,
       ...{ modal, error: alert, dismiss, refresh, create, backup, transfer, applyPreset, schedule, conflict },
-      sessions: page.sessions,
       root: page.root,
       path: page.path,
       acceptLatest: () => {
@@ -4180,12 +11318,24 @@ ${t("资料编号")} ${item.id}` : project.goal;
   ));
 }
 function apply(ctx) {
-  const en = { ...legacyEnglish, ...hostMessages, ...studioEnglish, ...canvasEnglish, ...formEnglish, ...workbenchEnglish, ...exampleEnglish, ...transferEnglish };
+  const en = {
+    ...hostMessages,
+    ...studioEnglish,
+    ...canvasEnglish,
+    ...formEnglish,
+    ...workbenchEnglish,
+    ...exampleEnglish,
+    ...transferEnglish,
+    ...boardEnglish,
+    ...pathEnglish,
+    ...materialsEnglish,
+    ...designEnglish,
+    ...noteEnglish
+  };
   const zh = Object.fromEntries(Object.keys(en).map((key) => [key, key]));
   for (const [lang, dict] of Object.entries({ zh, en })) ctx.effect(() => ctx.locale.register("observatory", lang, dict));
   const translate = ctx.locale.bind("observatory");
   const t = (key) => Object.hasOwn(en, key) ? translate(key) : key;
-  mount(ctx, { App: (props) => /* @__PURE__ */ React.createElement(App, { ...props, t }), Icon, call: call2, t });
-  wakeLegacy(ctx);
+  mount(ctx, { App: (props) => /* @__PURE__ */ React.createElement(App, { ...props, t }), Icon, call, t });
 }
 return module.exports; }});

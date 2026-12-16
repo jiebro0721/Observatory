@@ -23,8 +23,10 @@ export const hostMessages = {
   '无法打开观测站工作区': 'Could not open the Observatory workspace',
   '对话不可用或已归档': 'This conversation is unavailable or archived',
   'DSH 对话服务暂不可用': 'The DSH conversation service is currently unavailable',
-  '输入框已有草稿或附件，已保留原内容': 'The composer already contains a draft or attachments. They were kept intact.',
-  '输入框暂时无法预填，请稍后重试': 'Could not prefill the composer. Please try again shortly.',
+  '输入框正在处理其他操作，原草稿已保留': 'The composer is busy. Your draft was preserved.',
+  '未能提交命令，请检查对话和任务': 'Check the conversation and task before resubmitting.',
+  '任务服务尚未连接，请稍后重试。': 'The command service is not connected. Try again in a moment.',
+  '暂时没收到提交结果。可原样重试，系统会核对这次任务，避免重复排队。':'No receipt yet. Retry with the same details to check the existing request and avoid an extra run.',
 }
 
 const name = 'observatory'
@@ -35,7 +37,7 @@ const isId = id => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id)
 const hasSession = id => typeof id === 'string' && id.length > 0
 
 function validRequest(request) {
-  return ['list', 'panel', 'preview'].includes(request?.mode)
+  return ['list', 'panel', 'preview', 'menu'].includes(request?.mode)
     && (request.project === undefined ? request.mode !== 'preview' : isId(request.project))
     && (request.query === undefined || typeof request.query === 'string')
 }
@@ -85,9 +87,25 @@ export function mount(ctx, { App, Icon, call, t }) {
   let sidebar
   let delayedOpen
   let lastIntent
+  let executeCommand
   let mainRequest = empty
   const mainListeners = new Set()
   const bindings = new Map()
+
+  // Cordis only allows a remote namespace to be accessed from the injected
+  // scope. Keep the manual workbench available while DSH reconnects.
+  ctx.inject(['remote','remote.commands'], scope=>{
+    const execute=(sid,line)=>scope.remote.commands.execute(sid,line,[])
+    scope.effect(()=>{
+      executeCommand=execute
+      return ()=>{if(executeCommand===execute)executeCommand=undefined}
+    })
+  })
+
+  function taskService(){
+    if(!executeCommand||lifetime.signal.aborted)throw new Error(t('任务服务尚未连接，请稍后重试。'))
+    return executeCommand
+  }
 
   function service(key) {
     const value = ctx.get(key)
@@ -171,44 +189,35 @@ export function mount(ctx, { App, Icon, call, t }) {
         || !sessions.ids.includes(sessionId)) throw new Error(t('对话不可用或已归档'))
   }
 
-  function openSession(sessionId, project) {
+  function openSession(sessionId, project, mode='panel') {
     checkLink(sessionId)
     if (project != null && !isId(project)) throw new Error(t('工程编号无效'))
     service('uiWorkspace').openSession(sessionId)
-    openPanel(sessionId, project)
+    openPanel(sessionId, project, mode)
     return sessionId
   }
 
-  // The controller retains exactly this Session generation until navigation
-  // acquires its own reference. Its input facade imports the saved draft first.
-  async function prefill(sessionId, prompt, whenDraftExists, navigation, project) {
+  function retain(sessionId, fn) {
     const options = { source: name, facets: { conversation: true }, signal: lifetime.signal }
     return service('sessions').using(sessionId, options, ({ binding }) => {
       const state = binding.session.getSnapshot()
-      if (binding.sessionId !== sessionId || state.removed || state.openState === 'error'
-          || (whenDraftExists === 'keep' && state.blank === false)) {
+      if (binding.sessionId !== sessionId || state.removed || state.openState === 'error') {
         throw new Error(t('对话不可用或已归档'))
       }
-      const input = service('conversation').input
-      if (prompt) {
-        const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists })
-        if (result === 'preserved') throw new Error(t('输入框已有草稿或附件，已保留原内容'))
-        if (result !== 'applied') throw new Error(t('输入框暂时无法预填，请稍后重试'))
-      }
-      if (!navigation.aborted) {
-        if (!visible(sessionId)) service('uiWorkspace').openSession(sessionId)
-        if (project) openPanel(sessionId, project)
-      }
-      return sessionId
+      return fn(binding)
     })
   }
 
-  async function newSession(project, prompt = '') {
+  async function prepareSession(project, existing) {
     if (!isId(project?.id)) throw new Error(t('工程编号无效'))
     const { id } = project
-    const navigation = service('layout').beginNavigation()
-    service('uiWorkspace')
     service('conversation')
+    if(existing){
+      checkLink(existing)
+      const binding=await call({action:'binding',sessionId:existing})
+      if(binding?.id!==id)throw new Error(t('对话关联已变更，请重新选择'))
+      return existing
+    }
     const workspaces = service('workspaces')
     const sessions = service('sessions')
     const { path } = await call({ action: 'workspace' }) ?? {}
@@ -222,12 +231,50 @@ export function mount(ctx, { App, Icon, call, t }) {
     lifetime.signal.throwIfAborted()
     if (!hasSession(sessionId)) throw new Error(t('对话不可用或已归档'))
     await call({ action: 'bind', sessionId, project: id })
-    return prefill(sessionId, prompt, 'keep', navigation, id)
+    lifetime.signal.throwIfAborted()
+    return sessionId
   }
 
-  async function ask(sessionId, prompt) {
-    checkLink(sessionId)
-    return prefill(sessionId, prompt, 'append', service('layout').beginNavigation())
+  async function introduce(project,existing,refs) {
+    const navigation=service('layout').beginNavigation()
+    if(!existing&&refs?.length){
+      await call({action:'citations.check',project:project.id,refs})
+      if(navigation.aborted||lifetime.signal.aborted)return
+    }
+    const sessionId=await prepareSession(project,existing)
+    const quotes=refs?.length ? await call({action:'citations',sessionId,project:project.id,refs}) : null
+    return retain(sessionId,binding=>{
+      if(navigation.aborted)return sessionId
+      if(quotes){
+        const input=service('conversation').input.for(binding.ctx)
+        for(const {text,summary} of quotes)if(!input.insertQuote(text,summary))throw new Error(t('输入框正在处理其他操作，原草稿已保留'))
+      }
+      if(!visible(sessionId))service('uiWorkspace').openSession(sessionId)
+      openPanel(sessionId,project.id,quotes?'panel':'menu')
+      return sessionId
+    })
+  }
+
+  // The host owns command admission and logging. Do not touch the draft, its
+  // attachments or the current workspace while a workbench task is running.
+  async function runTask(sessionId,project,task,requestId,body=''){
+    if(!isId(project)||!['new','search','review','organize','compare','layout','component','update','on','off'].includes(task))throw new Error(t('工程编号无效'))
+    const line=`/ob ${task} --project ${project} --request ${requestId}\n${body.trim()}`
+    return retain(sessionId,async()=>{
+      const execute=taskService()
+      let reply
+      try{reply=await execute(sessionId,line)}catch{
+        throw new Error(t('暂时没收到提交结果。可原样重试，系统会核对这次任务，避免重复排队。'))
+      }
+      if(!reply?.ok)throw new Error(reply?.error?.message||t('未能提交命令，请检查对话和任务'))
+      const result=reply.value?.result
+      if(result?.kind!=='success'){
+        const error=new Error(result?.text||t('未能提交命令，请检查对话和任务'))
+        if(result?.kind==='error')error.rejected=true
+        throw error
+      }
+      return result.text
+    })
   }
 
   function openMain(project, view) {
@@ -249,7 +296,8 @@ export function mount(ctx, { App, Icon, call, t }) {
     entry.project=isId(project?.id)?project:undefined
     for(const fn of entry.listeners)fn()
   }
-  const host = { newSession, openSession, openMain, openPanel, ask, sessionTitle, updateBinding }
+  const host = { prepareSession, introduce, taskService, runTask, openSession, openMain, openPanel, sessionTitle, updateBinding,
+    access:sessionId=>call({action:'access',sessionId}) }
   function Main() {
     const request = React.useSyncExternalStore(notify => {
       mainListeners.add(notify)
@@ -321,9 +369,9 @@ export function mount(ctx, { App, Icon, call, t }) {
     slot(scope, 'sidebar.right.pane.tab.title', { key: tabId }, Title)
     slot(scope, 'conversation.session.header.utilities', { id: name, order: -6 }, Header)
     scope.inject(['commandUi'], commands => {
-      commands.effect(() => commands.commandUi.decorate({
-        name, available: ({ sessionId }) => visible(sessionId),
-        ui: { kind: 'action', run: ({ sessionId }) => openPanel(sessionId, undefined, 'list') },
+      for(const command of [name,'ob'])commands.effect(() => commands.commandUi.decorate({
+        name:command, available: ({ sessionId }) => visible(sessionId),
+        ui: { kind: 'action', run: ({ sessionId }) => openPanel(sessionId, undefined, 'menu') },
       }))
     })
     scope.on('connection/reset', () => {
@@ -331,7 +379,7 @@ export function mount(ctx, { App, Icon, call, t }) {
       for (const id of bindings.keys()) void refreshBinding(id)
     })
     scope.on('command/executed', async (sessionId, command, result) => {
-      if (command !== name || result?.kind !== 'success' || !visible(sessionId)) return
+      if (![name,'ob'].includes(command) || result?.kind !== 'success' || !visible(sessionId)) return
       cancelPanel()
       const serial = sequence
       let intent
