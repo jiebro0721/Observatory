@@ -81,7 +81,7 @@ function setup({ draft = 'applied', intent, limited = false, onBind, onCheck, di
   }
   mount(ctx, { App: 'App', Icon: 'Icon', t: text => text, call })
   const main = () => slots.get('main').render().props
-  const command = (id = active, name = 'observatory', kind = 'success') => events.get('command/executed')(id, name, { kind })
+  const command = (id = active, name = 'ob', kind = 'success') => events.get('command/executed')(id, name, { kind })
   return { host: main().host, calls, slots, ctx, tabs, session, command, decoration, main, close,
     dispose() {
       for (const fn of disposers.reverse()) fn()
@@ -90,6 +90,20 @@ function setup({ draft = 'applied', intent, limited = false, onBind, onCheck, di
     },
   }
 }
+
+test('交给 Agent 只在本次导航打开任务菜单，切回对话不重放，主动再次打开仍有效',async()=>{
+  const {host,slots,tabs,session,dispose}=setup()
+  const render=slots.get('sidebar.right.pane.tab').render
+  const sid=await host.introduce(project)
+  const body=()=>render({sessionId:sid,useTabInfo:()=>({tab:{id:'qa',navigation:{params:tabs.at(-1)}}})}).props.request
+  assert.equal(body().mode,'menu')
+  assert.notEqual(body().mode,'menu')
+  session('original');session(sid)
+  assert.notEqual(body().mode,'menu')
+  host.openPanel(sid,project.id,'menu')
+  assert.equal(body().mode,'menu')
+  dispose()
+})
 
 test('fresh sessions bind, open a menu and leave the composer untouched', async () => {
   const { host, calls, tabs, slots, dispose } = setup()
@@ -105,6 +119,7 @@ test('fresh sessions bind, open a menu and leave the composer untouched', async 
   assert.deepEqual(tabs.map(tab => tab.sessionId), [id, next])
   await host.introduce(project,'original',[{id:'card'},{id:'path'}])
   assert.deepEqual(calls.filter(c=>c[0]==='quote'),[['quote','quote-0',{id:'card'}],['quote','quote-1',{id:'path'}]])
+  assert.equal(calls.some(c=>c[0]==='execute'),false)
   assert.equal(tabs.at(-1).mode,'panel')
   dispose()
 })
@@ -118,12 +133,20 @@ test('过期引用在新建对话前被拒绝，不创建工作区、绑定或�
   dispose()
 })
 
-test('explicit workbench tasks use the host command RPC once without changing draft or navigation',async()=>{
-  const {host,calls,tabs,dispose}=setup()
+test('workbench switches and tasks send separate native commands without touching drafts or attachments',async()=>{
+  const {host,calls,tabs,ctx,dispose}=setup()
+  ctx.conversation.input.for=()=>assert.fail('The command RPC must not access the composer')
   const sid=await host.prepareSession(project)
-  const requestId=crypto.randomUUID()
-  await host.runTask(sid,project.id,'review',requestId,'两行\n内容')
-  assert.deepEqual(calls.filter(c=>c[0]==='execute'),[['execute',sid,`/ob review --project ${project.id} --request ${requestId}\n两行\n内容`,[]]])
+  const instructions='/ob new 追踪星舰\n  仅官方来源'
+  const requests=[['on',instructions],['new',instructions],['organize','整理与排版'],['off','']]
+  for(const task of ['layout','start','run'])await assert.rejects(host.runTask(sid,project.id,task,crypto.randomUUID(),'排版'),/检查对话和任务/)
+  const expected=[]
+  for(const [command,body] of requests){
+    const requestId=crypto.randomUUID()
+    await host.runTask(sid,project.id,command,requestId,body)
+    expected.push(['execute',sid,`/ob ${command} --project ${project.id} --request ${requestId}\n${body}`,[]])
+    assert.deepEqual(calls.filter(c=>c[0]==='execute'),expected)
+  }
   assert.equal(calls.some(c=>['open','quote'].includes(c[0])),false)
   assert.equal(tabs.length,0)
   dispose()
@@ -137,7 +160,7 @@ test('宿主明确拒绝和提交后断线分别提示，均不改动对话输�
       throw new Error('connection lost')
     }})
     const id=await host.prepareSession(project)
-    await assert.rejects(host.runTask(id,project.id,'layout',crypto.randomUUID(),'排版'),err=>{
+    await assert.rejects(host.runTask(id,project.id,'organize',crypto.randomUUID(),'排版'),err=>{
       assert.equal(!!err.rejected,rejected)
       assert.match(err.message,rejected?/本轮被拒绝/:/原样重试/)
       return true
@@ -146,6 +169,15 @@ test('宿主明确拒绝和提交后断线分别提示，均不改动对话输�
     assert.equal(calls.some(c=>['open','quote'].includes(c[0])),false)
     dispose()
   }
+})
+
+test('开关断线时仅提示核对对话状态，不声称提交任务或自动重试',async()=>{
+  const {host,calls,dispose}=setup({reply(){throw new Error('disconnected')}})
+  for(const task of ['on','off']){
+    await assert.rejects(host.runTask('original',project.id,task,crypto.randomUUID()),/核对所选对话的状态.*未提交任务/)
+  }
+  assert.equal(calls.filter(c=>c[0]==='execute').length,2)
+  dispose()
 })
 
 test('命令连接不可用时保留工作台，不创建或投递会话',async()=>{
@@ -173,9 +205,10 @@ test('draft refusal, failed binding and inaccessible conversations do not naviga
 
 test('only successful local commands may navigate; ignore late and duplicate responses', async () => {
   const pending = Promise.withResolvers()
-  const { command, session, calls, tabs, decoration, dispose } = setup({ intent: () => pending.promise })
+  const { command, session, calls, tabs, dispose } = setup({ intent: () => pending.promise })
   await command('original', 'other')
-  await command('original', 'observatory', 'error')
+  await command('original', 'observatory')
+  await command('original', 'ob', 'error')
   await command('elsewhere')
   assert.deepEqual(calls, [])
   const late = command()
@@ -187,8 +220,18 @@ test('only successful local commands may navigate; ignore late and duplicate res
   await command()
   await command()
   assert.deepEqual(tabs, [{ sessionId: 'original', mode: 'list', query: 'term', nonce: 'request' }])
-  decoration.ui.run({ sessionId: 'original' })
-  assert.equal(tabs.at(-1).mode, 'menu')
+  dispose()
+})
+
+test('DSH owns the slash candidate; only workbench actions may open the task menu',async()=>{
+  let mode='menu'
+  const {command,decoration,tabs,calls,dispose}=setup({intent:()=>({mode,nonce:crypto.randomUUID()})})
+  assert.equal(decoration,undefined)
+  await command('original')
+  mode='stay'
+  await command('original')
+  assert.deepEqual(tabs,[])
+  assert.ok(calls.every(c=>c.action==='intent'))
   dispose()
 })
 

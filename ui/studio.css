@@ -208,6 +208,11 @@
   font-size: 12px; background: var(--ob-card); border-radius: 5px; border: 1px solid var(--ob-line);
 }
 .obv .os-studio .os-map svg { color: var(--ob-brand) }
+.obv .os-studio .os-map .os-plan { grid-column:1/-1; width:100%; height:124px; padding:4px; overflow:visible }
+.obv .os-studio .os-plan .os-outline { fill:var(--ob-card); stroke:var(--ob-border); stroke-width:1 }
+.obv .os-studio .os-plan [data-change=added] .os-outline { fill:var(--ob-tint); stroke:var(--ob-brand) }
+.obv .os-studio .os-plan [data-change=removed] .os-outline { fill:var(--ob-soft); stroke-dasharray:3 2; stroke:var(--ob-muted) }
+.obv .os-studio .os-plan .os-glyph { opacity:.8 }
 .obv .os-studio .os-map span span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .obv .os-studio .os-map > .os-hint { grid-column: 1 / -1 }
 .obv .os-studio button.os-expand { color: var(--ob-brand); min-height: 24px }

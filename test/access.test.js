@@ -7,6 +7,7 @@ const read={action:'read'}
 test('队列等待不授权，认领只向当前 Agent 声明，提交消息与步骤开始后才可执行',async t=>{
   const {desk,session,lookup,guards}=fixture(t)
   const chat=session('chat'),other=session('other')
+  await chat.enable()
   chat.insert(message('先回复日常问题'))
   chat.command('new 排队任务')
   const p=desk.current(chat.id)
@@ -46,6 +47,7 @@ test('队列等待不授权，认领只向当前 Agent 声明，提交消息与�
 test('排队消息丢弃、改写、重放和与其他输入一起认领均不能转移授权',async t=>{
   const {desk,session}=fixture(t)
   const chat=session('chat')
+  await chat.enable()
   chat.command('new 原文')
   const [first]=chat.inbox
   chat.agent.inbox.remove(first.id)
@@ -65,16 +67,16 @@ test('排队消息丢弃、改写、重放和与其他输入一起认领均不�
   assert.equal(desk.current(chat.id).runs[0].status,'cancelled')
 })
 
-test('排队时切换工程、关闭连续模式和取消回合，旧调用不能继续访问',async t=>{
+test('排队时切换工程保留对话开关但撤销旧权限，关闭和取消后不得继续访问',async t=>{
   const {desk,session,access,emit}=fixture(t)
   const chat=session('chat')
+  await chat.enable()
   chat.command('new 第一项')
   const original=desk.current(chat.id)
-  chat.command('on')
   const second=desk.create({title:'第二项'})
   desk.bind(chat.id,second.id)
   assert.equal(chat.inbox.length,0)
-  assert.deepEqual(access.status(chat.id),{on:false,project:second.id})
+  assert.deepEqual(access.status(chat.id),{on:true,project:second.id})
   assert.equal(desk.get(original.id).runs[0].status,'cancelled')
   const first=await chat.queue('search')
   const previous=chat.tool()
@@ -92,7 +94,6 @@ test('排队时切换工程、关闭连续模式和取消回合，旧调用不�
   chat.abort()
   assert.equal(chat.tool(),undefined)
   assert.equal(desk.current(chat.id).runs[0].status,'cancelled')
-  chat.command('on')
   await chat.queue('update')
   emit('agent/disposed',{agent:chat.agent})
   assert.equal(chat.tool(),undefined)
@@ -100,36 +101,31 @@ test('排队时切换工程、关闭连续模式和取消回合，旧调用不�
   assert.equal(desk.current(chat.id).runs[0].status,'cancelled')
 })
 
-test('只有开启后实际插入的用户输入可触发连续模式，下一轮重读相应 Skill',async t=>{
+test('即使已开启，普通消息、引用命令、自然语言追问、历史或模型文字均无任务权限',async t=>{
   const skills=[]
   const {desk,session,access}=fixture(t,{skill:kind=>{skills.push(kind);return `专用指引 ${skills.length}`}})
   const chat=session('chat'),p=desk.create({goal:'研究'})
   desk.bind(chat.id,p.id)
-  chat.insert(message('收集旧消息'))
-  chat.command('on')
-  await chat.next()
-  assert.equal(chat.tool(),undefined)
-  assert.equal(access.status(chat.id).on,true)
-  await chat.next(message('/ob update'))
-  assert.equal(chat.tool(),undefined)
+  await chat.enable()
+  for(const body of ['不要搜集网页，只阅读已有资料','请帮我搜集最新报告','谢谢','把刚才的画板排整齐','可以只排版吗？','/ob organize 不要新增','/ob update','对，执行吧']) {
+    const msg=message(body)
+    assert.deepEqual((await chat.next(msg)).messages,[msg])
+    assert.equal(chat.tool(),undefined)
+  }
   for(const source of ['tool','model','subagent','unknown']) {
     await chat.next(message('收集用户资料',source))
     assert.equal(chat.tool(),undefined)
   }
-  await chat.next(message('不要搜集网页，只阅读已有资料'))
-  assert.deepEqual((await chat.call('current')).actions,['current','read','finish','begin'])
-  assert.match(chat.prompt(),/专用指引 1/)
-  await chat.next(message('请帮我搜集最新报告'))
-  const target=await chat.call('begin',{project:p.id,prompt:'其他任务'})
-  assert.equal(target.task,'search')
-  assert.deepEqual(target.actions,['current','read','limits','collect','finish'])
-  assert.match(chat.prompt(),/专用指引 2/)
-  assert.deepEqual(skills,['review','search'])
-  await chat.call('finish',{project:p.id,runId:target.runId})
-  chat.insert(message('整理下资料'))
+  assert.deepEqual(skills,[])
+  assert.equal(desk.get(p.id).runs.length,0)
+  const target=await chat.queue('review 阅读资料')
+  assert.deepEqual((await chat.call('current')).actions,['current','read','finish'])
+  assert.deepEqual(skills,['review'])
+  await chat.call('finish',target)
   chat.command('off')
-  chat.command('on')
-  await chat.next()
+  assert.equal(access.status(chat.id).on,false)
+  await chat.next(message('整理下资料'))
+  assert.match(chat.prompt(),/观测站已关闭/)
   assert.equal(chat.tool(),undefined)
   assert.equal(desk.current(chat.id).runs.length,1)
 })
@@ -153,7 +149,6 @@ test('真实引用按发送的片段只读，伪造、重放、同回合补充�
   assert.match(chat.prompt(),/片段/)
   assert.doesNotMatch(chat.prompt(),/前文|后文|另条资料|标题不应出现|目标不应出现/)
   assert.equal(chat.tool(),undefined)
-  chat.command('on')
   await chat.next(message('搜索所有资料'),true)
   assert.equal(chat.tool(),undefined)
   for(const invalid of [text,'> [ob-ref:fake]']){
@@ -163,7 +158,8 @@ test('真实引用按发送的片段只读，伪造、重放、同回合补充�
     assert.equal(chat.tool(),undefined)
   }
   await chat.next(message('阅读当前资料'))
-  assert.equal((await chat.call('current')).task,'review')
+  assert.equal(chat.tool(),undefined)
+  await assert.rejects(chat.call('current'),/权限/)
 })
 
 test('创建组件须同时获任务及工程许可，队列中打开开关不扩大任务，关闭立即阻止写入',async t=>{
@@ -171,6 +167,7 @@ test('创建组件须同时获任务及工程许可，队列中打开开关不�
   const chat=session('chat')
   const p=desk.create({title:'组件测试'})
   desk.bind(chat.id,p.id)
+  await chat.enable()
   const component={title:'摘录',design:{nodes:[{id:'headline',type:'field',field:'title'},
     {id:'mark',type:'button',text:'已读',interaction:{then:['read']}}]}}
   const design=(target,override={})=>chat.call('design',{...target,revision:desk.get(p.id).revision,component,...override})

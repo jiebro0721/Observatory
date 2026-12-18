@@ -3,12 +3,15 @@ export { dateOf, sortedRecords } from '../server/projection.js'
 
 export const kindOf = widget => widget.component?.kind || widget.type
 export const builtInLimits = {cards:4, timeline:8, table:8}
+export const channelOf = item => item.channel?.trim() || ''
+export const channelFilter = facet => typeof facet==='string' && facet.startsWith('channel:') ? facet.slice(8) : null
 
 export function matchingRecords(records, query='', facet='all') {
   const filter = query.trim().toLowerCase()
   const flag = ['unread','star'].includes(facet) ? facet : ''
-  if (!filter && !flag) return records
-  return records.filter(item => (!flag || item[flag]) && (!filter ||
+  const channel = channelFilter(facet)
+  if (!filter && !flag && channel===null) return records
+  return records.filter(item => (!flag || item[flag]) && (channel===null || channelOf(item)===channel) && (!filter ||
     (['title', 'text', 'channel', 'author', 'date', 'url'].some(field => item[field]?.toLowerCase().includes(filter)) ||
       [...(item.tags||[]),...Object.values(item.values||{})].some(v=>String(v).toLowerCase().includes(filter)))))
 }

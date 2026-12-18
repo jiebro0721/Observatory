@@ -9,6 +9,104 @@ import { componentChanged, designHistory, findNode, historyShortcut, parentOptio
 const read=name=>readFile(new URL(`../ui/${name}`,import.meta.url),'utf8')
 const sample=sampleDesign(key=>designEnglish[key]||key)
 
+// Render the live card, not the designer's private sample. The inspector mock
+// exposes its dismissal policy without opening a browser or touching a project.
+async function setupCard(context,extra={}) {
+  const uri=code=>`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
+  const imports={'./inspector.js':uri('export function useInspector(ref,shown,close,options){ref.inspector={shown,close,...options}}')}
+  for (const file of ['icons.jsx','design-card.jsx']) {
+    const source=(await read(file)).replace(/from '([^']+)'/g,(_,path)=>`from '${imports[path]??new URL(`../ui/${path}`,import.meta.url).href}'`)
+    imports[`./${file}`]=uri((await transform(source,{loader:'jsx',format:'esm',target:'es2022'})).code)
+  }
+  const {DesignedCard}=await import(imports['./design-card.jsx'])
+  const hooks=[], calls=[], previous=globalThis.React
+  let cursor, nodes
+  context.after(()=>{if(previous)globalThis.React=previous;else delete globalThis.React})
+  globalThis.React={
+    Fragment:Symbol(), useMemo:fn=>fn(), useLayoutEffect:fn=>fn(),
+    useRef:initial=>hooks[cursor++]??={current:initial},
+    useState(initial){
+      const i=cursor++
+      if(!(i in hooks))hooks[i]=typeof initial==='function'?initial():initial
+      return [hooks[i],value=>{hooks[i]=value}]
+    },
+    createElement(type,props,...children){
+      if (typeof type==='function')return type({...props,children})
+      const node={type,props:props??{},children}
+      nodes.push(node)
+      return node
+    },
+  }
+  const act=(...args)=>{calls.push(args)}
+  const args={t:key=>key,design:sample,record:{id:'r',title:'标题值',text:'一段正文',image:'https://example.org/a'},
+    onEdit:act,quote:act,onAction:act,open:act,...extra}
+  const render=()=>{cursor=0;nodes=[];DesignedCard(args);return nodes}
+  const find=(type,label)=>render().find(n=>n.type===type&&(!label||n.props['aria-label']===label||n.children.includes(label)))?.props
+  return {args,calls,render,find}
+}
+
+test('自定义卡片的阅读只保留设计内容和内嵌图片，不触发外链、引用、字段或条件动作',async context=>{
+  const {args,calls,render,find}=await setupCard(context,{reading:true})
+  const view=render()
+  assert.ok(find('span','标题值')&&find('span','一段正文')&&find('span','example.org'))
+  assert.ok(view.every(n=>!['button','input','textarea','select','img','a'].includes(n.type)&&!n.props.popover))
+  assert.ok(view.every(n=>!Object.entries(n.props).some(([key,value])=>/^on[A-Z]/.test(key)&&value)))
+  args.record.image='data:image/png;base64,AA=='
+  assert.equal(find('img').src,args.record.image)
+  args.reading=false
+  assert.ok(find('button','编辑字段 · 标题')&&find('button','选中字段 · 标题'))
+  assert.ok(render().some(n=>n.props.role==='switch'))
+  assert.deepEqual(calls,[])
+})
+
+test('自定义卡片阅读态保留超过 4096 字的字段原文，普通预览仍限制长度',async context=>{
+  const {args,find}=await setupCard(context,{reading:true})
+  const text='甲'.repeat(4095)+'🌟末尾'
+  args.record.text=text
+  assert.ok(find('span',text))
+  args.reading=false
+  assert.equal(find('span',text),undefined)
+  assert.ok(find('span','甲'.repeat(4095)))
+})
+
+test('自定义字段在浮层编辑，修改后不允许外部关闭，保存仍使用原字段和记录',async context=>{
+  const {calls,render,find}=await setupCard(context)
+  const button=find('button','编辑字段 · 标题')
+  button.onClick({currentTarget:button,stopPropagation(){}})
+  const dialog=find('div','编辑字段 · 标题')
+  assert.equal(dialog.className,'ow-inspector')
+  assert.equal(dialog.popover,'manual')
+  assert.equal(dialog.ref.inspector.trigger.current,button)
+  assert.equal(typeof dialog.ref.inspector.close,'function')
+  find('input').onChange({target:{value:'新标题'}})
+  assert.equal(find('div','编辑字段 · 标题').ref.inspector.close,null)
+  const editor=render().find(n=>n.props.className==='od-value').props
+  const node=editor.ref.current={}
+  assert.equal(editor['data-modified'],true)
+  editor.onKeyDown({key:'Escape',nativeEvent:{},stopPropagation(){}})
+  assert.equal(find('input').value,'新标题')
+  assert.deepEqual(calls,[])
+  find('input').ref.current={reportValidity:()=>true,focus(){}}
+  editor.onKeyDown({key:'Enter',target:find('button','取消'),nativeEvent:{},stopPropagation(){}})
+  assert.deepEqual(calls,[])
+  await find('button','保存').onClick()
+  assert.deepEqual(calls,[['title','新标题',node]])
+  assert.equal(find('div','编辑字段 · 标题'),undefined)
+})
+
+test('自定义卡片切换阅读时保留同一地址的主动图片授权，不加载更新后的地址',async context=>{
+  const {args,find,render}=await setupCard(context)
+  const open=render().find(n=>n.type==='button'&&n.props.title==='显示图片 · example.org').props
+  open.onClick({stopPropagation(){}})
+  assert.equal(find('img').src,args.record.image)
+  args.reading=true
+  args.readOnly=true
+  assert.equal(find('img').src,args.record.image)
+  args.record.image='https://example.org/another.jpg'
+  assert.equal(find('img'),undefined)
+  assert.equal(find('button'),undefined)
+})
+
 test('内置示例只含设计和字段名，所有元素都可插入并按容器尺寸约束',()=>{
   assert.deepEqual(cleanDesign(sample),sample)
   assert.doesNotMatch(JSON.stringify(sample),/数学手记|Pythagorean|林溪|2026-|https?:|data:image|recordId/)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { briefStatus, canMerge, changesBetween, draftKey, loadDrafts, projectList, storeDrafts } from '../ui/view-state.js'
+import { briefStatus, canMerge, changesBetween, draftKey, loadDrafts, projectList, recallBoard, rememberBoard, storeDrafts } from '../ui/view-state.js'
 import { matchingRecords } from '../ui/record-view.js'
 import { taskAttempt,taskSessions,taskSession,taskBlock,ordinarySession } from '../ui/view-state.js'
 import { referenceInfo,rowReferences,referenceProblem } from '../ui/references.js'
@@ -14,7 +14,7 @@ test('按空格组合目标、编号、分组、最近资料，归档匹配单�
   const none=projectList(all,{query:'旧工程 历史'})
   assert.equal(none.archiveMatches,1)
   assert.deepEqual(none.shown,[])
-  assert.equal(briefStatus({status:'running',task:'layout'}),'任务进行中')
+  assert.equal(briefStatus({status:'running',task:'organize'}),'任务进行中')
 })
 
 test('回执未明时原样重试复用请求，换任务、项目、会话、要求或明确拒绝后使用新请求',()=>{
@@ -22,7 +22,7 @@ test('回执未明时原样重试复用请求，换任务、项目、会话、�
   const first=taskAttempt(attempts,'a','review','chat','一\r\n二',()=>1)
   assert.equal(first.retry,false)
   assert.equal(taskAttempt(attempts,'a','review','chat',' 一\n二 ').requestId,1)
-  for(const args of [['b','review','chat','一\n二'],['a','layout','chat','一\n二'],['a','review','next','一\n二'],['a','review','chat','一二']]){
+  for(const args of [['b','review','chat','一\n二'],['a','organize','chat','一\n二'],['a','review','next','一\n二'],['a','review','chat','一二']]){
     const other=taskAttempt(attempts,...args,()=>2)
     assert.equal(other.requestId,2)
     other.clear()
@@ -34,7 +34,7 @@ test('回执未明时原样重试复用请求，换任务、项目、会话、�
   assert.equal(taskAttempt(attempts,'a','review','chat','一\n二',()=>3).requestId,3)
   assert.match(taskBlock('','',true),/先选择/)
   assert.match(taskBlock('component','说明',false),/工程设置/)
-  assert.match(taskBlock('layout','  ',true),/填写/)
+  assert.match(taskBlock('organize','  ',true),/填写/)
   assert.match(taskBlock('review','[ob-ref:1]',true),/引用/)
   assert.equal(taskBlock('review','一',true),'')
 })
@@ -107,6 +107,9 @@ test('同一批资料共同用于筛选和带入对话，关键词与未读或�
   assert.deepEqual(matchingRecords(items,'EXAMPLE.ORG'),[saved])
   assert.deepEqual(matchingRecords(items,'月'),items)
   assert.deepEqual(matchingRecords(items,'半月','star'),[])
+  assert.deepEqual(matchingRecords(items,'月','channel:手记'),[item])
+  assert.deepEqual(matchingRecords(items,'','channel:手'),[])
+  assert.deepEqual(matchingRecords(items,'','channel:'),[saved])
 })
 
 test('资料编辑可合并已读或收藏变化，正文冲突、重复切换与跨工程提交会中止',()=>{
@@ -128,11 +131,30 @@ test('资料编辑可合并已读或收藏变化，正文冲突、重复切换�
 test('设置冲突列出改变的字段，移动或者更改笔记后禁止重放旧排版',()=>{
   const edit={action:'settings'},next={...base,title:'B',allowed:['table'],limits:{B站:3}}
   assert.deepEqual(changesBetween(base,next,edit),['title','limits','allowed'])
+  assert.deepEqual(changesBetween(base,{...base,budget:{limit:8}},edit),['budget'])
   assert.equal(canMerge(base,next,edit),false)
   assert.equal(canMerge(base,next,{action:'widget.add'}),true)
   assert.equal(canMerge(base,{...next,layout:{widgets:[]}},{action:'layout'}),false)
   assert.equal(canMerge(base,next,{action:'undo'}),false)
   assert.equal(canMerge(base,next,{action:'template.apply'}),false)
+})
+
+test('双端默认画板，分别记住本窗口相机，遗留子画板和侧栏布局不能覆盖共享画板',()=>{
+  const data = new Map(), store = {getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)}
+  const main=draftKey(null,'p'),side=draftKey('s/1','p')
+  const camera={x:83,y:-12,zoom:1.75,selected:['a']},other={x:3,y:7,zoom:.4,selected:['b']}
+  for(const key of [main,side])assert.deepEqual(recallBoard(store,key,'p'),{tab:'board',refs:[]})
+  const oldRef={project:'p',widgetId:'a',nodeId:'n',recordId:'r',version:1,side:true}
+  rememberBoard(store,main,{mode:'canvas',canvas:camera},[])
+  const current={project:'p',widgetId:'a',nodeId:'n',recordId:'r',version:2}
+  rememberBoard(store,side,{reading:true,canvas:other,sideLayout:true,sideCanvas:camera},[oldRef,current])
+  assert.deepEqual(recallBoard(store,main,'p'),{tab:'board',canvas:camera,refs:[]})
+  assert.deepEqual(recallBoard(store,side,'p'),{tab:'board',canvas:other,refs:[current]})
+  assert.doesNotMatch([...data.values()].join(''),/reading|focus|mode/)
+  data.set(`${side}.board`,JSON.stringify({mode:'read',focus:'a',canvas:{board:'retired',...other,sheets:[{board:'main',...camera}]},sideCanvas:other}))
+  assert.deepEqual(recallBoard(store,side,'p'),{tab:'board',canvas:other,refs:[]})
+  data.set(`${side}.board`,JSON.stringify({canvas:{sheets:[camera]},sideCanvas:other}))
+  assert.deepEqual(recallBoard(store,side,'p'),{tab:'board',refs:[]})
 })
 
 test('草稿按会话和工程隔离，校验损坏值并容忍窗口存储不可用',()=>{

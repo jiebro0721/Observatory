@@ -7,6 +7,7 @@ const path = '/mock/观测站'
 const session = 'session-reserved'
 const daily = { frequency: 'daily', time: '09:00', timeZone: 'Asia/Hong_Kong' }
 const weekly = { frequency: 'weekly', time: '21:15', day: 7, timeZone: 'UTC' }
+const once = { frequency: 'at', date: '2099-10-29', time: '09:00', timeZone: 'Asia/Hong_Kong' }
 const scheduledAt = '2099-10-29T01:00:00.000Z'
 
 function fixture() {
@@ -22,6 +23,7 @@ function fixture() {
   }
   function record(timing) {
     const { kind } = timing
+    if (kind === 'at') return { kind } // DSH only retains scheduledAt, not the local input.
     const { time, time_zone, weekdays } = timing[kind]
     return { kind, time: `${time}.000`, timeZone: time_zone, ...(weekdays && { weekdays }) }
   }
@@ -47,7 +49,10 @@ function fixture() {
         return { id, deleted: true }
       }
       assert.equal(action, 'update')
-      if (patch.timing) Object.assign(this.task, record(patch.timing))
+      if (patch.timing) {
+        const { time, timeZone, weekdays, ...task } = this.task
+        this.task = { ...task, ...record(patch.timing) }
+      }
       if ('active' in patch) this.task.status = patch.active ? 'active' : 'paused'
       this.task.updatedAt += '+'
       return structuredClone(this.task)
@@ -90,6 +95,86 @@ test('原生计划预留专用会话，使用完整编号，每次重新读取�
   project.goal = project.title = '新目标'
   await assertSession(id, session)
   await assert.rejects(assertSession(id, 'another-session'), /未关联/)
+})
+
+test('单次跟进使用原生当地日期时间、专用会话和宿主确认的投递时刻', async () => {
+  const { act, calls, schedule, project } = fixture()
+  const result = await act('create', { ...once, target: { kind: 'session', sessionId: 'other' } })
+  const body = calls[1][1]
+  assert.deepEqual(body.timing, { kind: 'at', at: { date: once.date, time: '09:00:00', time_zone: once.timeZone } })
+  assert.deepEqual(body.target, { kind: 'new_once', create: { cwd: path } })
+  assert.equal(result.sessionId, session)
+  assert.equal(result.scheduledAt, scheduledAt)
+  assert.equal(result.active, true)
+  for (const [key, value] of Object.entries(once)) assert.equal(result[key], value)
+  assert.deepEqual(await act('view'), result)
+  await assert.rejects(act('run'), /不支持立即运行/)
+  assert.equal((await act('pause')).status, 'paused')
+  await assert.rejects(act('run'), /不支持立即运行/)
+  const edited = await act('create', { ...once, time: '01:00', timeZone: 'UTC' })
+  assert.equal(edited.status, 'paused')
+  assert.equal(edited.id, result.id)
+  assert.equal(edited.timeZone, 'UTC')
+  assert.equal(edited.time, '01:00')
+  assert.equal((await act('resume')).active, true)
+  schedule.task.scheduledAt = '2099-10-30T00:05:00.000Z'
+  const refreshed = await act('view')
+  assert.equal(refreshed.date, '2099-10-30')
+  assert.equal(refreshed.time, '00:05')
+  assert.deepEqual(project.routine, refreshed)
+  const previousDay = await act('create', { ...once, time: '14:05', timeZone: 'Pacific/Honolulu' })
+  assert.equal(previousDay.date, '2099-10-29')
+  assert.equal(previousDay.time, '14:05')
+  assert.equal(calls.filter(([op]) => op === 'create').length, 1)
+  assert.ok(!calls.some(([op]) => op === 'run'))
+})
+
+test('单次计划结束后拒绝运行、修改与续期，但保留匹配回执的本轮权限直至移除', async () => {
+  const { act, calls, schedule, assertSession } = fixture()
+  const task = await act('create', once)
+  const delivery = { id: task.id, messageId: 'm', scheduledAt }
+  Object.assign(schedule.task, { target: { kind: 'session', sessionId: session }, status: 'ended', updatedAt: 'v2',
+    lastDelivery: { messageId: 'm', scheduledAt, deliveredAt: scheduledAt, targetSessionId: session } })
+  // The form may still hold the pre-delivery state. Check the actual task first.
+  for (const op of ['create', 'resume', 'pause', 'run']) await assert.rejects(act(op, daily), /单次计划已结束/)
+  assert.equal(calls.length, 2)
+  const ended = await act('view')
+  assert.equal(ended.status, 'ended')
+  assert.equal(ended.active, false)
+  assert.equal(ended.timeZone, once.timeZone)
+  await assertSession(id, session, delivery)
+  await assert.rejects(assertSession(id, session, { ...delivery, messageId: 'wrong' }), /回执/)
+  assert.equal(await act('remove'), null)
+  await assert.rejects(assertSession(id, session, delivery), /未关联/)
+})
+
+test('单次日期必须是未来的有效日历日期；无效输入不注册工作区或创建任务', async () => {
+  const { act, calls } = fixture()
+  for (const date of [undefined, null, 20991029, '2099-2-03', '2099-02-29', '2099-02-30', '2099-13-01', '2099-10-29T09:00:00Z']) {
+    await assert.rejects(act('create', { ...once, date }), /有效日期/)
+  }
+  await assert.rejects(act('create', { ...once, date: '2001-01-01' }), /未来/)
+  await assert.rejects(act('create', { ...once, time: '09:60' }), /HH:mm/)
+  await assert.rejects(act('create', { ...once, timeZone: 'No/Such' }), /时区/)
+  assert.deepEqual(calls, [])
+})
+
+test('切换计划频率不残留单次日期；原生改成单次后禁止额外手动投递', async () => {
+  const { act, calls, schedule, services } = fixture()
+  await act('create', weekly)
+  const edited = await act('create', once)
+  assert.equal(edited.date, once.date)
+  assert.equal(edited.day, null)
+  const recurring = await act('create', daily)
+  assert.equal(recurring.frequency, 'daily')
+  assert.equal(recurring.date, undefined)
+  services.workspaceController.create = async () => { schedule.task.kind = 'at' }
+  await assert.rejects(act('run'), /不支持立即运行/)
+  assert.ok(!calls.some(([op]) => op === 'run'))
+  await act('view')
+  schedule.task = null
+  await assert.rejects(act('create', once), /已删除/)
+  assert.equal(calls.filter(([op]) => op === 'create').length, 1)
 })
 
 test('定时投递严格识别宿主单条和单项批次，拒绝其他来源、混合消息和伪造指令', async () => {

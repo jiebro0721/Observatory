@@ -1,7 +1,8 @@
 import { applyRecords, normalizeLimits } from './records.js'
 import { builtins, arrange, reviseLayout, check, text, fields } from './layout.js'
-import { boardsOf, projectedPosition } from './board-layout.js'
+import { projectedPosition } from './board-layout.js'
 import { hasWriting } from './template-plan.js'
+import { budgetView } from './budget.js'
 
 export const toolName = 'observatory_project'
 const string = { type:'string' }
@@ -10,9 +11,11 @@ const boolean = {type:'boolean'}
 const choices = (...values)=>({type:'string',enum:values})
 const shape = (properties,required=[])=>({type:'object',properties,required,additionalProperties:false})
 const array = items=>({type:'array',items})
+const frame = {x:number,y:number,width:number,height:number,z:number,group:string}
 const widget = shape({
   id:{...string,description:'保留已有组件用 id，新增用 type。列表包含完整布局，固定项只传 id。'},type:string,title:string,
-  x:number,y:number,width:number,height:number,z:number,board:string,group:string,hidden:boolean,
+  ...frame,hidden:boolean,
+  recordIds:{...array(string),description:'仅新建展示组件时可指定已核实的当前工程资料 ID，不改变资料原文。'},
 })
 const component = shape({
   title:string,kind:choices('cards','table','timeline'),fields:{...array(choices(...fields)),description:'至少保留 title 和 url，去重。'},
@@ -39,20 +42,22 @@ function schema(actions) {
     ...((actions.includes('layout')||actions.includes('design')) && {revision:{type:'integer',description:'请先 current 查看最新版本。'}}),
     ...(actions.includes('layout') && {columns:{type:'integer',enum:[1,2]},widgets:array(widget),reason:string}),
     ...(actions.includes('design') && {component}),
-    summary:string,failed:boolean,
+    summary:string,failed:boolean,needsClarification:{...boolean,description:'finish 时需用户先澄清则传 true，暂停后续任务。'},
   },['action'])
 }
 
 function overview(desk,p,run,ticket) {
   const kinds={...builtins,...Object.fromEntries(desk.catalog.library().components.map(c=>[c.id,c.title]))}
   const actions=ticket.actions.filter(key=>!(key==='design'&&p.allowAgentComponents!==true || key==='begin'&&run))
+  if(run?.budget)ticket.budgetSeen=true
   return {project:p.id,code:p.code,title:p.title,goal:p.goal,instructions:p.instructions,revision:p.revision,
     task:ticket.task,actions,allowAgentComponents:actions.includes('design'),fields:p.fields??[],
     ...(run?{runId:run.id,counts:run.counts}:{}),limits:run?.limits??p.limits,records:p.records.length,
+    ...(run?.budget&&{budget:budgetView(run,desk.now())}),
     allowed:p.allowed.filter(type=>Object.hasOwn(kinds,type)).map(type=>({type,title:kinds[type]})),
-    boards:boardsOf(p.layout),columns:p.layout.columns,widgets:p.layout.widgets.map((w,i)=>({id:w.id,type:w.type,title:w.title,
-      ...projectedPosition(p.layout,w,i),board:w.board??'main',hidden:!!w.hidden,...(w.group&&{group:w.group}),
-      fixed:!!w.locked||!p.allowed.includes(w.type),keep:hasWriting(w)}))}
+    columns:p.layout.columns,widgets:p.layout.widgets.map((w,i)=>({id:w.id,type:w.type,title:w.title,
+      ...projectedPosition(p.layout,w,i),hidden:!!w.hidden,...(w.group&&{group:w.group}),
+      fixed:!!ticket.scope?.keepPositions||!!w.locked||!p.allowed.includes(w.type),keep:hasWriting(w)}))}
 }
 
 function tighten(run,limits) {
@@ -105,7 +110,7 @@ export function createProjectTool(desk,routines,ticket,authorize,finish){
           '本轮已开始，请沿用已有 runId')
         const next={limits:{...p.limits}}
         if(input.limits)tighten(next,input.limits)
-        run=desk.start(p.id,sid,ticket.prompt,next.limits,{task:ticket.task,deliveryId:ticket.delivery?.messageId})
+        run=desk.start(p.id,sid,ticket.prompt,next.limits,{task:ticket.task,deliveryId:ticket.delivery?.messageId,active:true})
         ticket.runId=run.id
         return overview(desk,desk.get(p.id),run,ticket)
       }
@@ -120,6 +125,18 @@ export function createProjectTool(desk,routines,ticket,authorize,finish){
         check(input.revision===p.revision,'面板已更新，请重新读取 current')
         check(Array.isArray(input.widgets)&&input.widgets.every(item=>item&&Object.keys(item).every(k=>Object.hasOwn(widget.properties,k))),
           '请只提交组件位置和布局')
+        const {noAdd,keepPositions}=ticket.scope??{}
+        if(noAdd)check(input.widgets.length===p.layout.widgets.length && input.widgets.every((item,i)=>
+          item.id===p.layout.widgets[i].id && Object.keys(item).every(k=>k==='id'||Object.hasOwn(frame,k))),
+          '本次不可增加或删除组件，请按原顺序只提交已有组件的位置和布局')
+        if(keepPositions)check(input.columns===p.layout.columns && p.layout.widgets.every(({id},i)=>
+          input.widgets[i]?.id===id && Object.keys(input.widgets[i]).length===1),
+          '请保留已有组件的手动位置和列数，按原顺序只传 id')
+        if(input.widgets.some(w=>w.recordIds!==undefined)){
+          const ids=new Set(p.records.map(r=>r.id))
+          check(input.widgets.every(w=>w.recordIds===undefined||(!w.id && Array.isArray(w.recordIds) && w.recordIds.length
+            && w.recordIds.every(id=>ids.has(id)))), '只能在新增组件时绑定当前工程的有效资料，不能修改已有绑定')
+        }
         const next=arrange(p,input,desk.catalog.library(),true)
         reviseLayout(p,next,text(input.reason,240,true),'agent',desk.now())
       }else if(action==='design'){
@@ -129,10 +146,13 @@ export function createProjectTool(desk,routines,ticket,authorize,finish){
         return {project:p.id,revision:desk.get(p.id).revision,runId:run.id,widgetId:instance.id}
       }else if(action==='finish'){
         check(input.failed===undefined || typeof input.failed==='boolean','failed 需要布尔值')
-        Object.assign(run,{status:input.failed?'failed':'completed',ended:desk.now(),summary:text(input.summary??'',4000)})
+        check(input.needsClarification===undefined || typeof input.needsClarification==='boolean','needsClarification 需要布尔值')
+        const paused=input.needsClarification || ticket.asked
+        Object.assign(run,{status:input.failed||paused?'failed':'completed',ended:desk.now(),
+          summary:text(input.summary??(paused?'等待用户澄清，已暂停后续任务。':''),4000)})
       }else throw new Error('不支持的工程操作')
       const saved=desk.save(p)
-      if(action==='finish')finish()
+      if(action==='finish')finish(run.status==='completed')
       return {project:p.id,revision:saved.revision,runId:run.id,status:run.status,limits:run.limits,counts:run.counts,...(report?{report}:{}),
         added:run.added,updated:run.updated}
     },

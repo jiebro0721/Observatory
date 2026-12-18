@@ -1,5 +1,6 @@
 import { noteColors, noteLimit } from '../server/note.js'
 import { Icon } from './icons.jsx'
+import { useInspector } from './inspector.js'
 import { continueList, formatNote, toggleTask } from './note-markdown.js'
 import { NotePreview } from './note-preview.jsx'
 import { NoteReferences, ReferencePicker } from './note-references.jsx'
@@ -11,6 +12,8 @@ export const noteEnglish = {
   '编辑': 'Edit', '预览': 'Preview', '保存便签': 'Save note', '保存中': 'Saving', '保存': 'Save', '取消': 'Cancel',
   '未保存': 'Unsaved', '放弃草稿': 'Discard draft', '保留草稿': 'Keep draft', '放弃当前草稿？': 'Discard this draft?',
   '写下想法，支持 Markdown…': 'Write a thought in Markdown…', '便签格式': 'Note formatting',
+  '支持 Markdown，也可拖入资料或节点。': 'Use Markdown or drag in records and nodes.',
+  '更多格式': 'More formatting',
   '便签请控制在 20000 字以内': 'Keep your note within 20,000 characters.',
   '粘贴后会超过 20000 字，原文已保留。请分段粘贴或先删减内容。': 'This paste would exceed 20,000 characters. The note is unchanged. Paste a smaller selection or shorten the note first.',
   '保存失败，草稿已保留': 'Could not save. Your draft has been kept.',
@@ -27,7 +30,7 @@ export const noteEnglish = {
   '引用资料': 'Reference a record', '连接路径节点': 'Link a path node', '暂无资料': 'No records', '暂无路径节点': 'No path nodes',
   '也可以将资料或节点拖入便签。': 'You can also drag records or nodes into this note.', '移除引用': 'Remove reference',
   '资料已移除': 'Record removed', '节点已移除': 'Node removed', '旧版本已过期': 'Version unavailable',
-  '未命名资料': 'Untitled record', '节点': 'Node', '路径图': 'Path', '侧栏': 'Side panel', '正文': 'Text', '作者': 'Author',
+  '未命名资料': 'Untitled record', '节点': 'Node', '路径图': 'Path', '正文': 'Text', '作者': 'Author',
   '字段': 'Field',
   '便签引用无效，请重新选择资料或节点': 'Select a record or node from this project.',
   '每张便签最多添加 256 个引用': 'Each note can hold up to 256 references.', '已添加此引用': 'Reference already added',
@@ -39,16 +42,47 @@ const colors = { neutral: '素色', gold: '柔黄', mint: '薄荷', accent: '主
 const conflictLabels = { content: '正文', color: '便签颜色', opacity: '背景不透明度', references: '资料与节点' }
 const tools = [
   ['heading', '标题', 'H'], ['bold', '加粗', 'B', 'Ctrl+B'], ['mark', '高亮', '==', 'Ctrl+Shift+H'],
-  ['bullet', '无序列表', 'list'], ['ordered', '有序列表', '1.'], ['task', '待办', 'check'], ['quote', '引用段落', '❞'],
-  ['code', '代码', '<>'], ['fence', '代码块', '```'], ['link', '链接', 'link', 'Ctrl+K'], ['image', '图片', 'image'], ['table', '表格', 'table'],
+  ['bullet', '无序列表', 'list'], ['task', '待办', 'check'], ['link', '链接', 'link', 'Ctrl+K'],
+]
+const extraTools = [
+  ['ordered', '有序列表', '1.'], ['quote', '引用段落', '❞'], ['code', '代码', '<>'],
+  ['fence', '代码块', '```'], ['image', '图片', 'image'], ['table', '表格', 'table'],
 ]
 
-function FormatBar({ t, format, busy }) {
-  return <div className="on-tools" role="group" aria-label={t('便签格式')}>
-    {tools.map(([id, name, glyph, shortcut]) => <button key={id} className="ob-btn ob-quiet" type="button" disabled={busy}
-      aria-label={t(name)} title={[t(name), shortcut].filter(Boolean).join(' · ')} onMouseDown={e => e.preventDefault()} onClick={() => format(id)}>
-      {glyph.length > 3 ? <Icon name={glyph} size={15}/> : glyph}
-    </button>)}
+function NotePanel({ t, label, close, trigger, children }) {
+  const ref = React.useRef(null)
+  useInspector(ref, true, close, { width: 320, trigger })
+  React.useLayoutEffect(() => { ref.current?.focus({ preventScroll: true }) }, [])
+  return <div ref={ref} className="on-panel ow-inspector" role="dialog" aria-label={t(label)} popover="manual" tabIndex={-1}>
+    <div className="on-panel-head"><strong>{t(label)}</strong>
+      <button className="ob-btn ob-quiet" type="button" title={t('关闭')} aria-label={t('关闭')}
+        onClick={() => { close(); trigger.current?.focus({ preventScroll: true }) }}><Icon name="close" size={15}/></button>
+    </div>
+    {children}
+  </div>
+}
+
+function FormatBar({ t, format, busy, panel, setPanel }) {
+  const trigger = React.useRef(null)
+  const expanded = panel === 'format'
+  const tool = ([id, name, glyph, shortcut], showLabel, main = false) => <button key={id} className={`ob-btn ob-quiet${main ? ' on-main-tool' : ''}`} type="button" disabled={busy}
+    aria-label={t(name)} title={[t(name), shortcut].filter(Boolean).join(' · ')} onMouseDown={e => e.preventDefault()}
+    onClick={() => { if (expanded) setPanel(''); format(id) }}>
+    {glyph.length > 3 ? <Icon name={glyph} size={15}/> : <span aria-hidden="true">{glyph}</span>}{showLabel && t(name)}
+  </button>
+  return <div className="on-tools" role="group" aria-label={t('便签格式')} onKeyDown={e => {
+    if (expanded && e.key === 'Escape' && !e.nativeEvent.isComposing) {
+      e.preventDefault(); e.stopPropagation(); setPanel(''); trigger.current?.focus({ preventScroll:true })
+    }
+  }}>
+    {tools.map(item => tool(item, false, true))}
+    <button className="ob-btn ob-quiet on-format-more" type="button" ref={trigger} disabled={busy} aria-expanded={expanded} aria-haspopup="dialog"
+      aria-label={t('更多格式')} title={t('更多格式')} onClick={() => setPanel(expanded ? '' : 'format')}>
+      <Icon name="more" size={15}/><span className="on-format-label">{t('更多格式')}</span><span className="on-format-symbol" aria-hidden="true">Aa</span>
+    </button>
+    {expanded && <NotePanel t={t} label="更多格式" trigger={trigger} close={() => setPanel('')}>
+      <div className="on-extra-tools">{tools.map(item => tool(item, true, true))}{extraTools.map(item => tool(item, true))}</div>
+    </NotePanel>}
   </div>
 }
 
@@ -65,33 +99,44 @@ function NoteStyle({ t, style, update, busy }) {
   </div>
 }
 
-export function StickyNote({ t, widget, project, readOnly, drafts = {}, setDraftFor, onChange, open, selected = [], side }) {
-  const allowed = !readOnly && !widget.locked && !project.archived
-  const savedDraft = allowed ? drafts[widget.id] : undefined
+export function StickyNote({ t, widget, project, readOnly, reading, preview:projectPreview, drafts = {}, setDraftFor, onChange, open, selected = [] }) {
+  const writable = !widget.locked && !project.archived
+  const allowed = writable && !readOnly && !reading
+  const savedDraft = writable && !projectPreview && (reading || !readOnly) ? drafts[widget.id] : undefined
   const state = noteState(widget, savedDraft, project.revision)
   const { content, style, draft, dirty, conflict, conflicts } = state
   const { value, noteStyle } = draft
   const [preview, setPreview] = React.useState(false)
-  const [panel, setPanel] = React.useState('')
+  const [panel, showPanel] = React.useState('')
   const [message, setMessage] = React.useState('')
   const [busy, setBusy] = React.useState(false)
-  const [discard, setDiscard] = React.useState(false)
   const [confirmLatest, setConfirmLatest] = React.useState(null)
   const [hover, setHover] = React.useState(false)
   const pending = React.useRef(false), editor = React.useRef(null), selection = React.useRef(null)
+  const styleButton = React.useRef(null), refsButton = React.useRef(null)
+  const discardButton = React.useRef(null), conflictButton = React.useRef(null)
   const active = React.useRef(savedDraft), composing = React.useRef(false)
   React.useLayoutEffect(() => {
     active.current = savedDraft
     return () => { active.current = null }
   }, [savedDraft])
-  const editing = !!savedDraft, writing = editing && !preview
-  const wantsTargets = !!(panel === 'refs' || noteStyle.references.length || (conflict && style.references.length))
+  const editing = allowed && !!savedDraft, writing = editing && !preview
+  React.useLayoutEffect(() => {
+    if (!editing) { showPanel(''); setConfirmLatest(null); setHover(false) }
+  }, [editing])
+  const wantsTargets = !!(editing && panel === 'refs' || noteStyle.references.length || (editing && conflict && style.references.length))
   const targets = React.useMemo(() => wantsTargets ? noteTargets(project) : null,
     [wantsTargets, project.id, project.layout, project.records, project.fields])
   const setDraft = next => setDraftFor(widget.id, next)
-  const update = patch => { setMessage(''); setDiscard(false); setConfirmLatest(null); setDraft({ ...draft, ...patch }) }
+  const setPanel = next => { setConfirmLatest(null); showPanel(next) }
+  const closePanel = () => setPanel('')
+  const update = patch => {
+    setMessage(''); setConfirmLatest(null)
+    if (panel === 'discard' || panel === 'conflict') showPanel('')
+    setDraft({ ...draft, ...patch })
+  }
   const updateStyle = patch => update({ noteStyle: { ...noteStyle, ...patch } })
-  const clear = () => { setDraft(null); setMessage(''); setPanel(''); setPreview(false); setDiscard(false); setConfirmLatest(null) }
+  const clear = () => { setDraft(null); setMessage(''); closePanel(); setPreview(false) }
   const edit = () => {
     if (!allowed || busy) return
     setPreview(false)
@@ -102,6 +147,7 @@ export function StickyNote({ t, widget, project, readOnly, drafts = {}, setDraft
     if (!preview && editor.current) {
       selection.current = { start: editor.current.selectionStart, end: editor.current.selectionEnd }
     }
+    closePanel()
     setPreview(!preview)
   }
 
@@ -171,7 +217,7 @@ export function StickyNote({ t, widget, project, readOnly, drafts = {}, setDraft
       const references = addReferences(noteStyle.references, items, targets || noteTargets(project))
       if (references.length === noteStyle.references.length) { setMessage('已添加此引用'); return }
       if (!editing) setPreview(true)
-      setPanel('')
+      if (panel !== 'refs') closePanel()
       updateStyle({ references })
     } catch (e) { setMessage(e.message) }
   }
@@ -179,7 +225,7 @@ export function StickyNote({ t, widget, project, readOnly, drafts = {}, setDraft
     if (![nodeMime, recordMime].some(type => event.dataTransfer.types.includes(type))) return
     event.preventDefault()
     event.stopPropagation()
-    if (!allowed || busy) { event.dataTransfer.dropEffect = 'none'; return }
+    if (!allowed || busy || event.target?.closest?.('.ow-inspector')) { event.dataTransfer.dropEffect = 'none'; setHover(false); return }
     if (event.type === 'dragover') { event.dataTransfer.dropEffect = 'copy'; setHover(true); return }
     setHover(false)
     add(droppedReferences(event.dataTransfer))
@@ -189,65 +235,89 @@ export function StickyNote({ t, widget, project, readOnly, drafts = {}, setDraft
     update({ value: toggleTask(value, line) })
   }
   const remove = index => updateStyle({ references: noteStyle.references.filter((_, i) => i !== index) })
-  const editLabel = t(content ? '编辑便签' : '写便签')
-  const options = (id, label, icon) => <button className="ob-btn ob-quiet" type="button" aria-label={t(label)} title={t(label)}
-    aria-expanded={panel === id} disabled={busy} onClick={() => setPanel(panel === id ? '' : id)}>
-    {icon ? <Icon name={icon} size={15}/> : <span className="on-dot"/>}
+  const hasText = !!value.trim()
+  const editLabel = t(hasText ? '编辑便签' : '写便签')
+  const previewLabel = t(preview ? '编辑' : '预览')
+  const references = <NoteReferences {...{ t, targets }} open={reading ? undefined : open} references={noteStyle.references} remove={editing && !busy ? remove : null}/>
+  const options = (id, label, trigger, icon) => <button className="ob-btn ob-quiet" type="button" aria-label={t(label)} title={t(label)}
+    ref={trigger} aria-haspopup="dialog" aria-expanded={panel === id} disabled={busy} onClick={() => setPanel(panel === id ? '' : id)}>
+    {icon ? <Icon name={icon} size={15}/> : <span className="on-dot"/>}<span className="on-option-label">{t(label)}</span>
+    {id === 'refs' && !!noteStyle.references.length && <span className="on-count">{noteStyle.references.length}</span>}
   </button>
 
-  return <div className="on-note" data-color={noteStyle.color} data-drop={hover || undefined} style={{ '--on-opacity': `${noteStyle.opacity}%` }}
-    onDragOver={handleDrop} onDrop={handleDrop} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setHover(false) }}>
-    {allowed && !editing && <button type="button" className="ob-btn ob-quiet on-edit" aria-label={editLabel} title={editLabel} onClick={edit}>
-      <Icon name="edit" size={14}/>{!content && editLabel}
-    </button>}
+  return <div className="on-note" data-color={noteStyle.color} data-drop={allowed && hover || undefined} style={{ '--on-opacity': `${noteStyle.opacity}%` }}
+    {...!reading && { onDragOver: handleDrop, onDrop: handleDrop, onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) setHover(false) } }}>
     {editing && <div className="on-controls">
-      <button className="ob-btn ob-quiet" type="button" disabled={busy} onClick={switchPreview}>
-        <Icon name={preview ? 'edit' : 'eye'} size={14}/>{t(preview ? '编辑' : '预览')}
+      <button className="ob-btn ob-quiet" type="button" title={previewLabel} aria-label={previewLabel} disabled={busy} onClick={switchPreview}>
+        <Icon name={preview ? 'edit' : 'eye'} size={14}/><span className="on-control-label">{previewLabel}</span>
       </button>
-      {options('style', '便签颜色')}{options('refs', '资料与节点', 'link')}
-      <span className="ob-grow"/>
-      <button type="button" className="ob-btn ob-quiet" disabled={busy} onClick={() => { setConfirmLatest(null); dirty ? setDiscard(true) : clear() }}>{t('取消')}</button>
-      <button type="button" className="ob-btn ob-primary" aria-label={t('保存便签')} title={`${t('保存便签')} · Ctrl+Enter`}
-        disabled={!dirty || conflict || busy} onClick={save}>{t(busy ? '保存中' : '保存')}</button>
+      {writing && <FormatBar {...{ t, busy, format, panel, setPanel }}/>}
+      {options('style', '便签颜色', styleButton)}{options('refs', '资料与节点', refsButton, 'link')}
+      <div className="on-decisions">
+        <button type="button" className="ob-btn ob-quiet" ref={discardButton} disabled={busy} title={t('取消')} aria-label={t('取消')}
+          aria-expanded={panel === 'discard'} onClick={() => dirty ? setPanel('discard') : clear()}>
+          <Icon name="close" size={15}/><span className="on-control-label">{t('取消')}</span>
+        </button>
+        <button type="button" className="ob-btn ob-primary" aria-label={t('保存便签')} title={`${t('保存便签')} · Ctrl+Enter`}
+          disabled={!dirty || conflict || busy} onClick={save}><Icon name="check" size={15}/><span className="on-control-label">{t(busy ? '保存中' : '保存')}</span></button>
+      </div>
     </div>}
-    {discard && editing && <div className="on-feedback" role="alert">{t('放弃当前草稿？')}
-      <button className="ob-btn" type="button" disabled={busy} onClick={() => setDiscard(false)}>{t('保留草稿')}</button>
-      <button className="ob-btn" type="button" disabled={busy} onClick={clear}>{t('放弃草稿')}</button>
+    {editing && panel === 'discard' && <NotePanel t={t} label="放弃当前草稿？" trigger={discardButton} close={closePanel}>
+      <div className="on-choice">
+        <button className="ob-btn" type="button" disabled={busy} onClick={closePanel}>{t('保留草稿')}</button>
+        <button className="ob-btn" type="button" disabled={busy} onClick={clear}>{t('放弃草稿')}</button>
+      </div>
+    </NotePanel>}
+    {!reading && message && panel !== 'refs' && <div className="on-feedback" role="status">{t(message)}</div>}
+    {editing && conflict && <div className="on-feedback" role="alert">
+      {t('两边都修改了')}
+      <button type="button" className="ob-btn" ref={conflictButton} title={t('便签在其他窗口有更新，请先核对新版。')}
+        aria-expanded={panel === 'conflict'} aria-haspopup="dialog" onClick={() => setPanel(panel === 'conflict' ? '' : 'conflict')}>{t('最新版本')}</button>
     </div>}
-    {message && <div className="on-feedback" role="status">{t(message)}</div>}
-    {conflict && <div className="on-feedback" role="alert">{t('便签在其他窗口有更新，请先核对新版。')}
-      <div>{t('两边都修改了')} · {conflicts.map(key => t(conflictLabels[key])).join(' / ')}　{t('只处理这些冲突，其他修改会保留。')}</div>
-      <details open><summary>{t('最新版本')} · {t(colors[style.color])} · {style.opacity}%</summary>
-        <pre>{content || t('空白便签')}</pre>
-        <NoteReferences {...{ t, targets, open, side }} references={style.references}/>
-      </details>
-      {conflicts.includes('content') && confirmLatest?.draft === savedDraft && confirmLatest?.revision === project.revision ? <div className="on-choice">
-        <span>{t('用新版正文替换草稿正文？')}</span>
-        <button className="ob-btn" type="button" disabled={busy} onClick={() => update(resolveNoteConflict(state, true))}>{t('确认替换')}</button>
-        <button className="ob-btn" type="button" disabled={busy} onClick={() => setConfirmLatest(null)}>{t('保留草稿')}</button>
-      </div> : <div className="on-choice">
-        <button className="ob-btn" type="button" disabled={busy} onClick={() => {
-          if (conflicts.includes('content')) { setDiscard(false); setConfirmLatest({ draft: savedDraft, revision: project.revision }) }
-          else update(resolveNoteConflict(state, true))
-        }}>{t('使用新版')}</button>
-        <button className="ob-btn" type="button" disabled={busy} onClick={() => update(resolveNoteConflict(state, false))}>{t('继续编辑草稿')}</button>
-      </div>}
-    </div>}
-    {editing && panel === 'style' && <NoteStyle {...{ t, busy }} style={noteStyle} update={updateStyle}/>}
-    {editing && panel === 'refs' && <ReferencePicker {...{ t, busy, targets, add, side }} selected={Array.isArray(selected) ? selected : []}/>}
-    {writing && <FormatBar {...{ t, busy, format }}/>}
+    {editing && conflict && panel === 'conflict' && <NotePanel t={t} label="最新版本" trigger={conflictButton} close={closePanel}>
+      <div className="on-feedback">{t('便签在其他窗口有更新，请先核对新版。')}
+        <div>{t('两边都修改了')} · {conflicts.map(key => t(conflictLabels[key])).join(' / ')}　{t('只处理这些冲突，其他修改会保留。')}</div>
+        <details open><summary>{t('最新版本')} · {t(colors[style.color])} · {style.opacity}%</summary>
+          <pre>{content || t('空白便签')}</pre>
+          <NoteReferences {...{ t, targets, open }} references={style.references}/>
+        </details>
+        {conflicts.includes('content') && confirmLatest?.draft === savedDraft && confirmLatest?.revision === project.revision ? <div className="on-choice">
+          <span>{t('用新版正文替换草稿正文？')}</span>
+          <button className="ob-btn" type="button" disabled={busy} onClick={() => update(resolveNoteConflict(state, true))}>{t('确认替换')}</button>
+          <button className="ob-btn" type="button" disabled={busy} onClick={() => setConfirmLatest(null)}>{t('保留草稿')}</button>
+        </div> : <div className="on-choice">
+          <button className="ob-btn" type="button" disabled={busy} onClick={() => {
+            if (conflicts.includes('content')) setConfirmLatest({ draft: savedDraft, revision: project.revision })
+            else update(resolveNoteConflict(state, true))
+          }}>{t('使用新版')}</button>
+          <button className="ob-btn" type="button" disabled={busy} onClick={() => update(resolveNoteConflict(state, false))}>{t('继续编辑草稿')}</button>
+        </div>}
+      </div>
+    </NotePanel>}
+    {editing && panel === 'style' && <NotePanel t={t} label="便签颜色" trigger={styleButton} close={closePanel}>
+      <NoteStyle {...{ t, busy }} style={noteStyle} update={updateStyle}/>
+    </NotePanel>}
+    {editing && panel === 'refs' && <NotePanel t={t} label="资料与节点" trigger={refsButton} close={closePanel}>
+      <ReferencePicker {...{ t, busy, targets, add }} selected={Array.isArray(selected) ? selected : []}/>
+      {message && <div className="on-feedback" role="status">{t(message)}</div>}
+      {writing && references}
+    </NotePanel>}
     {editing && <textarea className="ob-field on-editor" hidden={!writing} aria-label={t('便签')} ref={editor} disabled={busy}
       value={value} rows={5} maxLength={noteLimit} placeholder={t('写下想法，支持 Markdown…')}
       onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
       onBlur={() => { composing.current = false }} onPaste={paste}
       onKeyDown={keydown} onChange={e => e.target.value.length > noteLimit ? setMessage('便签请控制在 20000 字以内') : update({ value: e.target.value })}/>}
-    {!writing && <div className="on-view" onDoubleClick={e => {
+    {!writing && <div className="on-view" data-empty={!hasText && !noteStyle.references.length} onDoubleClick={!allowed ? undefined : e => {
       if (!e.target.closest('input,button,a')) edit()
     }}>
-      {value.trim() ? <NotePreview text={value} t={t} toggle={allowed && !busy ? toggle : null}/> :
-        (!allowed || editing) && !noteStyle.references.length && <span className="ob-meta">{t('空白便签')}</span>}
+      {allowed && !editing && <button type="button" className="ob-btn ob-quiet on-edit" aria-label={editLabel} title={editLabel} onClick={edit}>
+        <Icon name="edit" size={15}/><span>{hasText ? t('编辑') : editLabel}</span>
+        {!hasText && !noteStyle.references.length && <span className="ob-meta">{t('支持 Markdown，也可拖入资料或节点。')}</span>}
+      </button>}
+      {hasText ? <NotePreview text={value} t={t} reading={reading} toggle={allowed && !busy ? toggle : null}/> :
+        !reading && (!allowed || editing) && !noteStyle.references.length && <span className="ob-meta">{t('空白便签')}</span>}
     </div>}
-    <NoteReferences {...{ t, targets, open, side }} references={noteStyle.references} remove={editing && !busy ? remove : null}/>
+    {!writing && references}
     {editing && <div className="on-status ob-meta">{dirty && <span>{t('未保存')}</span>}{value.length} / {noteLimit}</div>}
   </div>
 }

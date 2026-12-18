@@ -10,15 +10,11 @@ const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v
 // References are local locators. Never copy a selection's body, URL or token.
 export function cleanNoteReference(value) {
   const invalid = () => { throw new Error('便签引用无效，请重新选择资料或节点') }
-  if (!object(value) || !id(value.widgetId)) invalid()
-  const { widgetId, recordId, nodeId, side, version, field, start, end } = value
+  if (!object(value) || !id(value.widgetId) || value.side!==undefined) invalid()
+  const { widgetId, recordId, nodeId, version, field, start, end } = value
   if (nodeId != null && !id(nodeId)) invalid()
-  if (side != null && typeof side !== 'boolean') invalid()
   const ref = { widgetId }
-  if (nodeId) {
-    ref.nodeId = nodeId
-    if (side) ref.side = true
-  }
+  if (nodeId) ref.nodeId = nodeId
   if (recordId == null) {
     if (!nodeId || [version, field, start, end].some(x => x != null)) invalid()
     return ref

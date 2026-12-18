@@ -2,6 +2,9 @@ import { Icon } from './icons.jsx'
 import { builtInLimits } from './record-view.js'
 import studioCss from './studio.css'
 import { hasWriting, templateProblem, widgetLimit } from '../server/template-plan.js'
+import { sharedLayout, starterLayout } from '../server/board-layout.js'
+import { bounds, projectFrames } from './board-math.js'
+import { titleOf } from './free-board.jsx'
 import { ComponentDesigner } from './design.jsx'
 import { componentChanged } from './design-model.js'
 import { PresetDesigner } from './preset-designer.jsx'
@@ -50,12 +53,16 @@ export const studioEnglish = {
   '替换后面板没有变化':'Replacing would leave this panel unchanged.',
   '模板组件太少，无法填满锁定组件前的位置。':'There are too few widgets to fill the spaces before a locked widget.',
   '可以改用追加。':'You can append instead.',
+  '默认面板':'Default panel','内置':'Built in','追加并避开现有组件':'Append without overlap',
+  '保留现有组件，新增组件会自动避开它们。':'Keep existing widgets and place new ones clear of them.',
+  '点未读、收藏或渠道筛选资料，沿时间线查看原件。':'Filter by unread, starred or channel, and follow the timeline to each source.',
 }
 
 const kinds = {
   cards:    {name:'资料卡', icon:'card',  limit:builtInLimits.cards, fields:['image','title','text','channel','author','date','url']},
+  overview: {name:'资料概览', icon:'chart'},
   path:     {name:'路径图', icon:'link'},
-  timeline: {name:'时间线预设', icon:'clock', limit:builtInLimits.timeline, fields:['date','title','channel','author','url']},
+  timeline: {name:'时间线', icon:'clock', limit:builtInLimits.timeline, fields:['date','title','channel','author','url']},
   notes:    {name:'便签',   icon:'note'},
   table:    {name:'对照表', icon:'table', limit:builtInLimits.table, fields:['title','channel','author','date','text','url']},
 }
@@ -69,8 +76,8 @@ function IconAction({name, label, target, ...props}) {
 }
 
 // Tiny schematic views keep the built-ins recognizable even at sidebar width.
-function Diagram({kind}) {
-  return <svg className="os-diagram" aria-hidden="true" viewBox="0 0 110 48" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+function Diagram({kind, frame}) {
+  return <svg className={frame?'os-glyph':'os-diagram'} {...frame} aria-hidden="true" viewBox="0 0 110 48" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
     {kind==='cards' && [5,59].map(x => <g key={x} transform={`translate(${x} 4)`}>
       <rect className="os-paper" width="46" height="40" rx="5"/>
       <path d="M5 21 16 10l8 7 6-5 11 9Z" fill="currentColor" opacity=".35" stroke="none"/>
@@ -80,6 +87,8 @@ function Diagram({kind}) {
       <circle cx="18" cy={y} r="3" fill="var(--ob-card)"/><path d={`M31 ${y}h${i===1?40:59}`}/>
     </g>)}</>}
     {kind==='path'&&<><path d="M10 32Q32 2 53 20T100 10M53 20L83 39"/>{[[10,32],[53,20],[100,10],[83,39]].map(([x,y])=><circle key={x} cx={x} cy={y} r="3" fill="var(--ob-card)"/>)}</>}
+    {kind==='overview'&&<><rect className="os-paper" x="12" y="4" width="86" height="40" rx="6"/>
+      <path d="M23 15h13m12 0h13m12 0h13" strokeWidth="5"/><path d="M23 27h63M23 34h36" opacity=".55" strokeWidth="3"/></>}
     {kind==='notes' && <g transform="rotate(-5 55 24)"><rect className="os-paper" x="26" y="5" width="58" height="38" rx="4"/>
       <path d="M35 15h35M35 23h26M35 31h14"/><path d="M67 35l3-8L90 7l5 5-20 20Z" fill="var(--ob-card)" strokeLinejoin="round"/>
     </g>}
@@ -228,28 +237,34 @@ function Designer({start, t, back, submit, busy, message,customFields}) {
   </form>
 }
 
-const freeLayout=layout=>!!layout.boards||layout.widgets.some(w=>w.x!=null||w.y!=null||w.side)
+const freeLayout=layout=>layout.widgets.some(w=>w.x!=null||w.y!=null)
 function layoutLabel(layout,t) {
   const {columns,widgets}=layout
   const count = widgets.length === 1 ? t('1 个组件') : `${widgets.length} ${t('个组件')}`
-  if(freeLayout(layout))return `${layout.boards?.length||1} ${t('张画板')} · ${count}`
+  if(freeLayout(layout))return `${t('自由画板')} · ${count}`
   return `${t(columns===2?'双栏':'单栏')} · ${count}`
 }
 
 function LayoutMap({layout, limit, changes, t}) {
   const {columns,widgets} = layout
   const marks = {added:['plus','新增'], removed:['close','移出'], locked:['lock','已锁定'], written:['edit','手写笔记']}
+  const frames = projectFrames(layout).map((f,i)=>({...f,i})).filter(f=>!f.hidden).sort((a,b)=>a.z-b.z)
+  const box = bounds(frames)
   return <div aria-label={t('组件清单')} className={`os-map${columns===2?' os-double':''}`}>
     {!widgets.length && <span className="os-hint">{t('空白布局')}</span>}
+    {box && <svg className="os-plan" aria-hidden="true" viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}>
+      {frames.map(({x,y,width,height,widget:w,i})=><g key={i} data-change={changes?.[i]}>
+        <rect className="os-outline" {...{x,y,width,height}} rx={Math.min(width,height)*.06} vectorEffect="non-scaling-stroke"/>
+        <Diagram kind={w.component?.kind||w.type} frame={{x:x+width*.08,y:y+height*.09,width:width*.84,height:height*.82}}/>
+      </g>)}
+    </svg>}
     {widgets.slice(0,limit).map((w,i)=>{
       const kind = kinds[w.type] || kinds[w.component?.kind]
-      const title = kind && w.title === kind.name ? t(kind.name) : w.title
-      const board=layout.boards?.find(b=>b.id===(w.board||'main'))
-      const name = board&&layout.boards.length>1?`${board.title} · ${title}`:title
+      const name = titleOf(w,t)
       const change = changes && (changes[i] || (w.locked?'locked':hasWriting(w)?'written':null))
       const mark = marks[change], label = mark && t(mark[1])
       return <span key={i} data-change={change} title={label?`${name} · ${label}`:name}>
-        <Icon name={kind?.icon || 'stack'} size={14}/><span>{name}</span>
+        <Icon name={kind?.icon || 'stack'} size={14}/><span>{name}{w.hidden&&` · ${t('已隐藏')}`}</span>
         {mark && <><span className="os-sr">{label}</span><Icon name={mark[0]} size={13}/></>}
       </span>
     })}
@@ -258,10 +273,12 @@ function LayoutMap({layout, limit, changes, t}) {
 
 function TemplateReview({project, template, apply, back, busy, message, t, pendingTitle}) {
   const current = project.layout
+  const layout = sharedLayout(template.layout)
   const [choice,choose] = React.useState('append')
   const {plans,mode,plan,kept,after}=previewPreset(current,template,choice)
   const options = [
-    freeLayout(template.layout)||freeLayout(current)?['append','按原坐标追加','plus','保留当前组件。预设与现有组件可能重叠，可在图层中定位。']:['append','追加到末尾','plus','保留当前组件和列数，在面板末尾添加。'],
+    plans.append.autoPlace?['append','追加并避开现有组件','plus','保留现有组件，新增组件会自动避开它们。']:
+      freeLayout(layout)||freeLayout(current)?['append','按原坐标追加','plus','保留当前组件。预设与现有组件可能重叠，可在图层中定位。']:['append','追加到末尾','plus','保留当前组件和列数，在面板末尾添加。'],
     ['replace','替换未锁定区域','grid',current.widgets.some(w=>w.locked)?'保留当前列数和锁定位置，填入模板组件。':'采用模板列数，保留写过内容的笔记。'],
   ]
   return <div className="os-review" data-modified={pendingTitle}>
@@ -269,9 +286,9 @@ function TemplateReview({project, template, apply, back, busy, message, t, pendi
       <button type="button" className="ob-btn ob-quiet" autoFocus onClick={back}><Icon name="back"/>{t('返回模板')}</button>
       <span className="os-hint">{t('应用到')} <strong>{project.title}</strong></span>
     </div>
-    <details className="os-source" open={template.layout.widgets.length<=2*template.layout.columns}>
-      <summary><strong>{template.title}</strong> <span className="os-hint">{t('模板布局')} · {layoutLabel(template.layout,t)}</span></summary>
-      <LayoutMap layout={template.layout} t={t}/>
+    <details className="os-source" open={layout.widgets.length<=2*layout.columns}>
+      <summary><strong>{template.title}</strong> <span className="os-hint">{t('模板布局')} · {layoutLabel(layout,t)}</span></summary>
+      <LayoutMap layout={layout} t={t}/>
     </details>
     <div className="os-options" role="group" aria-label={t('应用方式')}>
       {options.map(([id,label,icon,hint])=>{
@@ -285,8 +302,6 @@ function TemplateReview({project, template, apply, back, busy, message, t, pendi
       })}
     </div>
     {!mode&&!plans.replace.error&&<p className="os-hint" role="status">{t('无法追加。选择「替换未锁定区域」后，可以先查看哪些组件会被移出。')}</p>}
-    {after&&!!after.sideIndependent!==!!current.sideIndependent&&<p className="os-hint" role="status">
-      {t(after.sideIndependent?'应用后，这个工程的侧栏会单独排版。':'应用后，这个工程的侧栏会沿用主区排版。')}</p>}
     <div className="os-hint os-protect"><Icon name="undo"/>{t('保留本工程资料和手写笔记，锁定组件留在原位。模板不带入资料或 Agent 授权。可在排版历史中撤销。')}</div>
     <div className="os-compare">
       <section>
@@ -320,7 +335,9 @@ function Templates({items, project, save, remove, message, pending, t, apply, re
   const [title,setTitle] = React.useState('')
   const [expanded,expand] = React.useState(null)
   const [selection,select] = React.useState(null)
-  const template = selection?.open && items.find(item=>item.id===selection.id)
+  const starter={id:'default',title:t('默认面板'),layout:starterLayout()}
+  const templates=[starter,...newest(items)]
+  const template = selection?.open && templates.find(item=>item.id===selection.id)
   if (project && apply && template && !templateProblem(template)) {
     return <TemplateReview key={`${project.id}-${project.revision}-${template.id}`} {...{project,template,message,t}}
       pendingTitle={!!title.trim()} apply={(id,mode)=>leave(()=>apply(id,mode))}
@@ -341,24 +358,25 @@ function Templates({items, project, save, remove, message, pending, t, apply, re
     </form>}
     {message}
     {!project && <div className="os-hint">{t('在主页新建工程时选择模板，即可复用布局。')} {t('打开工程后，可以保存布局或预览并应用模板。')}</div>}
-    {project && apply && items.length>0 && <div className="os-line">
-      <strong>{t('我的模板')}</strong><span className="os-hint">{t('点击「应用模板」可先预览改动。')}</span>
+    {project && apply && <div className="os-line">
+      <strong>{t('面板模板')}</strong><span className="os-hint">{t('点击「应用模板」可先预览改动。')}</span>
     </div>}
-    {!items.length && <div className="os-empty"><Icon name="grid" size={24}/>{t('还没有面板模板')}</div>}
     <div className="os-templates">
-      {newest(items).map(item=>{
+      {templates.map(item=>{
         const error=templateProblem(item), open=expanded===item.id
+        const layout=!error&&sharedLayout(item.layout)
         return <div className="os-layout" key={item.id}>
-          <div className="os-line"><strong>{item.title}</strong>{remove(item,'template')}</div>
+          <div className="os-line"><strong>{item.title}</strong>{item===starter?<span className="os-hint">{t('内置')}</span>:remove(item,'template')}</div>
           {error ? <div className="os-error">{t(error)}</div> : <>
             <div className="os-line os-hint">
-              <span>{layoutLabel(item.layout,t)}</span>
-              {item.layout.widgets.length>4 && <button className="os-plain os-expand" type="button" aria-expanded={open} onClick={()=>expand(open?null:item.id)}>
+              <span>{layoutLabel(layout,t)}</span>
+              {layout.widgets.length>4 && <button className="os-plain os-expand" type="button" aria-expanded={open} onClick={()=>expand(open?null:item.id)}>
                 {open?t('收起布局'):t('展开布局')}<Icon name={open?'up':'down'} size={13}/>
               </button>}
             </div>
-            <LayoutMap layout={item.layout} limit={open?undefined:4} t={t}/>
-            <button className="ob-btn ob-quiet" type="button" onClick={()=>designPreset(item)}><Icon name="edit"/>{t('编辑为新预设')}</button>
+            {item===starter&&<div className="os-hint">{t('点未读、收藏或渠道筛选资料，沿时间线查看原件。')}</div>}
+            <LayoutMap layout={layout} limit={open?undefined:4} t={t}/>
+            <button className="ob-btn ob-quiet" type="button" onClick={()=>designPreset(item===starter?{title:item.title,layout}:item)}><Icon name="edit"/>{t('编辑为新预设')}</button>
             {project && apply && <button type="button" className="ob-btn os-apply" aria-label={`${t('应用模板')} ${item.title}`}
               autoFocus={item.id===selection?.id} onClick={()=>{reset();select({id:item.id,open:true})}}>
               <Icon name="grid" size={15}/>{t('应用模板')}<Icon name="chevron" size={14}/>
@@ -432,7 +450,7 @@ export function Studio({library, save, t, onClose, project, insert, applyPreset,
       : <>
         <div className="os-line os-toolbar">
           <div className="os-tabs">
-            {[["components",t('组件'),Object.keys(kinds).length+components.length],["templates",t('面板模板'),templates.length]].map(([id,label,count])=>
+            {[["components",t('组件'),Object.keys(kinds).length+components.length],["templates",t('面板模板'),templates.length+1]].map(([id,label,count])=>
               <button className="os-plain" type="button" key={id} aria-pressed={tab===id} onClick={()=>{if (id!==tab) leave(()=>{reset();setTab(id)})}}>
                 {label}<span className="os-count">{count}</span>
               </button>)}

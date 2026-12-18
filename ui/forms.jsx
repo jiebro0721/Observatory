@@ -1,11 +1,13 @@
 import css from './forms.css'
 import { Icon } from './icons.jsx'
+import { budgetMax, budgetPresets } from '../server/budget.js'
+import { budgetSummary, tierNames } from './budget.jsx'
 
 export const formEnglish = {
   '取消':'Cancel', '保存中…':'Saving…', '保存更改':'Save changes', '创建工程':'Create project',
   '工程名称':'Project name', '例如，勾股定理图解':'e.g. Visual proofs of the Pythagorean theorem',
   '工程目标':'Project goal', '选填':'Optional', '想收集哪些资料？':'What would you like to collect?',
-  '面板模板':'Panel template', '默认面板 · 资料卡与时间线':'Default panel · Cards and timeline',
+  '面板模板':'Panel template', '默认面板 · 资料卡、概览与时间线':'Default panel · Cards, overview and timeline',
   '空白画布':'Blank canvas', '我的模板':'My templates',
   '直接进入面板编辑，不创建对话或调用 Agent。':'Start editing your panel without opening a chat or calling an Agent.',
   '标题':'Title', '摘要或笔记':'Summary or notes', '作者':'Author', '发布日期':'Publication date',
@@ -16,13 +18,22 @@ export const formEnglish = {
   '收录于':'Added', '更新于':'Updated', '手动录入':'Manual entry', '手动编辑':'Manual edit',
   'Agent 收集':'Collected by Agent', '版本历史':'Version history', '初始版本':'Original version',
   '分组':'Group', '长期要求':'Standing instructions', '每轮都要遵守的整理要求':'How should the Agent organize each round?',
+  '搜索预算':'Search budget', '续搜累计预算':'Cumulative search budget', '快速':'Quick', '标准':'Standard', '标准（默认）':'Standard (default)', '深度':'Deep', '自定义':'Custom',
+  '查询':'Queries', '原文访问':'Page fetches', '搜索时长':'Search time', '搜索时长（分钟）':'Search time (min)', '分钟':'min',
+  '已用尽':'Limit reached', '用时（分:秒）':'Time (min:sec)', '等待开始':'Queued',
+  '适用于后续搜索和自动跟进。同批完全相同的查询只计一次，渠道新增上限另计。':'Applies to future searches and scheduled updates. Identical queries count once per batch. New records per channel are capped separately.',
   '每轮新增上限':'New records per round', '未设置上限的渠道不限量。重复、修订和手动录入不占名额。':'Channels without a limit are uncapped. Duplicates, revisions and manual entries do not count.',
   '添加渠道':'Add channel', '移除渠道':'Remove channel', '渠道名称':'Channel name', '上限':'Limit',
   '知乎':'Zhihu', 'B站':'Bilibili', '微信公众号':'WeChat Official Accounts', '我的笔记':'My notes',
   '请为每个渠道填写不同的名称。':'Enter a unique name for each channel.',
   '允许 Agent 使用':'Allow the Agent to use', '仅对本工程生效。取消勾选会保留已有组件和内容。':'Applies only to this project. Unchecked widgets and their contents stay in place.',
   '资料卡':'Cards', '时间线':'Timeline', '笔记':'Notes', '对照表':'Table', '保存设置':'Save settings',
-  '频率':'Frequency', '每天':'Daily', '每周':'Weekly', '星期':'Day of week', '时间':'Time', '时区':'Time zone',
+  '频率':'Frequency', '单次执行':'Once', '每天':'Daily', '每周':'Weekly', '星期':'Day of week', '日期':'Date', '时间':'Time', '时区':'Time zone',
+  '计划时间':'Scheduled for', '投递时间':'Delivered at',
+  '请选择单次、每天或每周':'Choose once, daily or weekly.', '请填写有效日期（YYYY-MM-DD）':'Enter a valid date (YYYY-MM-DD).',
+  '请在所选时区选择未来的日期和时间':'Choose a future date and time in the selected time zone.',
+  '单次计划不支持立即运行，请修改计划时间':'One-time schedules cannot run on demand. Edit the scheduled time instead.',
+  '单次计划已结束，如需再次跟进，请移除后新建计划':'This one-time schedule has ended. Remove it and create a new schedule for another follow-up.',
   '星期一':'Monday', '星期二':'Tuesday', '星期三':'Wednesday', '星期四':'Thursday',
   '星期五':'Friday', '星期六':'Saturday', '星期日':'Sunday', '自定义计划':'Custom schedule',
   '尚未设置计划':'No schedule yet', '下次运行':'Next run', '上次投递':'Last delivery',
@@ -32,7 +43,10 @@ export const formEnglish = {
   '创建计划':'Create schedule', '保存计划':'Save schedule', '修改时间':'Edit timing', '暂停':'Pause', '恢复':'Resume',
   '立即运行':'Run now', '移除计划':'Remove schedule', '确认移除':'Confirm removal',
   '移除 DSH 自动化任务？工程资料和对话会保留。':'Remove this DSH automation? Project records and chats will be kept.',
-  'DSH 将在指定时间调用 Agent 跟进本工程，可能消耗模型额度。':'DSH will call the Agent at the scheduled time to follow this project. Model usage may incur charges.',
+  '只在指定时间跟进一次，投递后计划自动结束。':'The Agent will follow up once at the scheduled time. The schedule ends after delivery.',
+  '首次投递会新建专用对话，使用投递时的 DSH 默认模型。':'The first delivery opens a dedicated chat using the DSH default model at that time.',
+  '单次计划已投递，Agent 仍在跟进。请稍后刷新状态。':'Delivered. The Agent is still working. Refresh the status shortly.',
+  '调用 Agent 可能消耗模型额度。':'Calling the Agent may incur model charges.',
   '点击「立即运行」会调用 Agent，可能消耗模型额度。':'Run now calls the Agent immediately and may incur model charges.',
   '保存后仍会保持暂停。':'The schedule will stay paused after saving.',
   '已投递给 Agent，结果请查看运行记录。':'Sent to the Agent. Check the run history for results.',
@@ -109,7 +123,7 @@ function Manual({t, create, library, value, side, binding}) {
     <Field label={t('工程目标')} optional={t('选填')} name="goal" defaultValue={goal} rows={3} maxLength={16000} placeholder={t('想收集哪些资料？')}/>
     <Field label={t('面板模板')} icon="book">
       <select name="template" className="ob-field" defaultValue="default">
-        <option value="default">{t('默认面板 · 资料卡与时间线')}</option>
+        <option value="default">{t('默认面板 · 资料卡、概览与时间线')}</option>
         <option value="blank">{t('空白画布')}</option>
         {!!templates.length && <optgroup label={t('我的模板')}>{templates.map(({id,title}) =>
           <option key={id} value={id}>{title}</option>)}</optgroup>}
@@ -199,6 +213,30 @@ function Detail({t, value, open, readOnly}) {
   </div>
 }
 
+const budgetFields = {queries:'查询', fetches:'原文访问', minutes:'搜索时长（分钟）'}
+
+function SearchBudget({t, budget}) {
+  const [tier, setTier] = React.useState(budget?.tier ?? 'standard')
+  const [custom, setCustom] = React.useState(budget?.tier === 'custom' ? budget : null)
+  return <section className="obf-section">
+    <Field label={t('搜索预算')} icon="clock">
+      <select className="ob-field" name="budgetTier" value={tier} onChange={event => {
+        const next = event.target.value
+        if (next === 'custom' && !custom) setCustom(budgetPresets[tier])
+        setTier(next)
+      }}>
+        {Object.entries(tierNames).map(([id,label]) => <option key={id} value={id}>{t(id === 'standard' ? '标准（默认）' : label)}</option>)}
+      </select>
+    </Field>
+    {tier === 'custom' ? <div className="obf-budget">
+      {Object.entries(budgetFields).map(([key,label]) => <Field key={key} label={t(label)} optional={`1–${budgetMax[key]}`}
+        name={key} type="number" min={1} max={budgetMax[key]} step={1} required value={custom[key]}
+        onChange={event => setCustom({...custom,[key]:event.target.value})}/>)}
+    </div> : <strong>{budgetSummary(budgetPresets[tier], t)}</strong>}
+    <div className="obf-hint">{t('适用于后续搜索和自动跟进。同批完全相同的查询只计一次，渠道新增上限另计。')}</div>
+  </section>
+}
+
 function Limits({t, limits, duplicate, clearError}) {
   const [rows, setRows] = React.useState(() => Object.entries(limits ?? {}).map(([channel,limit],id) => ({channel,limit,id})))
   const serial = React.useRef(rows.length)
@@ -226,7 +264,7 @@ function Limits({t, limits, duplicate, clearError}) {
 }
 
 function Permissions({t, project, library}) {
-  const choices = new Map([['cards',t('资料卡')],['path',t('路径图')],['timeline',t('时间线预设')],['notes',t('便签')],['table',t('对照表')]])
+  const choices = new Map([['cards',t('资料卡')],['overview',t('资料概览')],['path',t('路径图')],['timeline',t('时间线')],['notes',t('便签')],['table',t('对照表')]])
   for (const component of library?.components ?? []) choices.set(component.id, component.title)
   for (const widget of project.layout?.widgets ?? []) {
     if (!choices.has(widget.type)) choices.set(widget.type, widget.component?.title || widget.title)
@@ -260,7 +298,9 @@ function Settings({t, act, project, library, close}) {
       }
       limits.set(key, Number(counts[i]))
     }
-    return act({action:'settings', ...read(data,['title','goal','group','instructions']),
+    const budget = {tier:data.get('budgetTier')}
+    if (budget.tier === 'custom') for (const key of Object.keys(budgetFields)) budget[key] = Number(data.get(key))
+    return act({action:'settings', ...read(data,['title','goal','group','instructions']), budget,
       limits:Object.fromEntries(limits), allowed:data.getAll('allowed'),allowAgentComponents:data.has('allowAgentComponents')})
   }}>
     <div className="obf-pair">
@@ -269,6 +309,7 @@ function Settings({t, act, project, library, close}) {
     </div>
     <Field label={t('工程目标')} name="goal" defaultValue={project.goal} maxLength={16000} rows={3} required/>
     <Field label={t('长期要求')} name="instructions" defaultValue={project.instructions} maxLength={4000} rows={3} placeholder={t('每轮都要遵守的整理要求')}/>
+    <SearchBudget t={t} budget={project.budget}/>
     <Limits t={t} limits={project.limits} duplicate={duplicate} clearError={() => setDuplicate(false)}/>
     <Permissions t={t} project={project} library={library}/>
   </SaveForm>
@@ -278,8 +319,10 @@ function weekdays(t) {
   return [t('星期一'),t('星期二'),t('星期三'),t('星期四'),t('星期五'),t('星期六'),t('星期日')]
 }
 
+const oneShot = frequency => frequency === 'at' || frequency === 'after'
+
 function Timing({t, routine, busy, cancel, save}) {
-  const [frequency, setFrequency] = React.useState(routine?.frequency === 'weekly' ? 'weekly' : 'daily')
+  const [frequency, setFrequency] = React.useState(oneShot(routine?.frequency) ? 'at' : routine?.frequency === 'weekly' ? 'weekly' : 'daily')
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const zone = routine?.timeZone || (localZone?.includes('/') ? localZone : 'UTC')
   const zones = React.useMemo(() => [...new Set([zone,'UTC',...(Intl.supportedValuesOf?.('timeZone') ?? [])])], [zone])
@@ -287,15 +330,17 @@ function Timing({t, routine, busy, cancel, save}) {
   return <form onSubmit={event => {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    save({frequency, day:Number(data.get('day') || 1), ...read(data, ['time','timeZone'])})
+    save({frequency, ...read(data, ['time','timeZone']), ...(frequency === 'at' ? read(data, ['date']) : {day:Number(data.get('day') || 1)})})
   }}>
     <fieldset className="obf-stack" disabled={busy}>
       <div className="obf-timing">
         <Field label={t('频率')}>
           <select className="ob-field" name="frequency" value={frequency} onChange={event => setFrequency(event.target.value)}>
             <option value="daily">{t('每天')}</option><option value="weekly">{t('每周')}</option>
+            <option value="at">{t('单次执行')}</option>
           </select>
         </Field>
+        {frequency === 'at' && <Field label={t('日期')} type="date" name="date" defaultValue={routine?.date} required/>}
         {frequency === 'weekly' && <Field label={t('星期')}>
           <select className="ob-field" name="day" defaultValue={routine?.day || 1}>
             {weekdays(t).map((label,i) => <option key={i} value={i+1}>{label}</option>)}
@@ -305,8 +350,11 @@ function Timing({t, routine, busy, cancel, save}) {
       </div>
       <Field label={t('时区')} name="timeZone" list={list} defaultValue={zone} spellCheck={false} required/>
       <datalist id={list}>{zones.map(value => <option key={value} value={value}/>)}</datalist>
-      <div className="obf-hint">{routine?.status === 'paused' ? t('保存后仍会保持暂停。')
-        : t('DSH 将在指定时间调用 Agent 跟进本工程，可能消耗模型额度。')}</div>
+      <div className="obf-hint">
+        {frequency === 'at' && <strong>{t('只在指定时间跟进一次，投递后计划自动结束。')}</strong>}
+        <div>{!routine?.lastDelivery && t('首次投递会新建专用对话，使用投递时的 DSH 默认模型。')} {t('调用 Agent 可能消耗模型额度。')}</div>
+        {routine?.status === 'paused' && <div>{t('保存后仍会保持暂停。')}</div>}
+      </div>
       <div className="obf-actions">
         {routine && <button type="button" className="ob-btn ob-quiet" onClick={cancel}>{t('取消')}</button>}
         <button type="submit" className="ob-btn ob-primary">{routine ? t('保存计划') : t('创建计划')}</button>
@@ -319,7 +367,8 @@ function ScheduleStatus({t, routine, sync, busy, refresh}) {
   const {active,status,timeZone,frequency,day,weekdays:days,time,scheduledAt,lastDelivery,executionActive} = routine ?? {}
   const labels = weekdays(t)
   const weekly = (days?.length ? days : [day]).map(n => labels[n-1]).filter(Boolean).join(' / ')
-  const repeat = frequency === 'daily' ? t('每天') : frequency === 'weekly' ? weekly || t('每周') : t('自定义计划')
+  const once = oneShot(frequency)
+  const repeat = once ? t('单次执行') : frequency === 'daily' ? t('每天') : frequency === 'weekly' ? weekly || t('每周') : t('自定义计划')
   const state = !routine ? t('尚未设置计划') : active ? t('已启用') : status === 'paused' ? t('已暂停') : t('已结束')
   return <section className="obf-status">
     <div className="obf-row">
@@ -328,10 +377,10 @@ function ScheduleStatus({t, routine, sync, busy, refresh}) {
       {(routine || sync === 'failed') && <button className="ob-btn ob-quiet obf-refresh" type="button" disabled={busy} onClick={refresh}>{t('刷新状态')}</button>}
     </div>
     {routine && <>
-      <div className="obf-meta"><span>{repeat} {time}</span>{timeZone && <span>{timeZone}</span>}</div>
+      <div className="obf-meta"><span>{repeat} {!once && time}</span>{timeZone && <span>{timeZone}</span>}</div>
       <dl className="obf-dates">
-        {active && <div><dt>{t('下次运行')}</dt><dd>{timestamp(scheduledAt,timeZone) || t('时间待定')}</dd></div>}
-        {lastDelivery?.deliveredAt && <div><dt>{t('上次投递')}</dt><dd>{timestamp(lastDelivery.deliveredAt,timeZone)}</dd></div>}
+        {(active || once) && <div><dt>{t(once ? '计划时间' : '下次运行')}</dt><dd>{timestamp(scheduledAt,timeZone) || t('时间待定')}</dd></div>}
+        {lastDelivery?.deliveredAt && <div><dt>{t(once ? '投递时间' : '上次投递')}</dt><dd>{timestamp(lastDelivery.deliveredAt,timeZone)}</dd></div>}
       </dl>
       {routine.targetArchived && <div className="obf-error">{t('自动化对话已归档，请先在 DSH 恢复。')}</div>}
     </>}
@@ -340,6 +389,8 @@ function ScheduleStatus({t, routine, sync, busy, refresh}) {
 
 function Routine({t, project, schedule}) {
   const [routine, setRoutine] = React.useState(project.routine ?? null)
+  const once = oneShot(routine?.frequency)
+  const ended = once && routine.status === 'ended'
   const [sync, setSync] = React.useState('loading')
   const [mode, setMode] = React.useState('')
   const [notice, setNotice] = React.useState('')
@@ -374,19 +425,21 @@ function Routine({t, project, schedule}) {
           <button type="button" className="ob-btn obf-danger" onClick={() => request('remove')}><Icon name="trash" size={14}/>{t('确认移除')}</button>
         </div>
       </fieldset> : <fieldset className="obf-stack" disabled={busy}>
-        <div className="obf-row">
+        {!ended && <div className="obf-row">
           <button type="button" className="ob-btn" disabled={routine.targetArchived} onClick={() => { setNotice(''); setMode('edit') }}>{t('修改时间')}</button>
           {(routine.active || routine.status === 'paused') &&
             <button type="button" className="ob-btn" disabled={!routine.active && routine.targetArchived}
               onClick={() => request(routine.active ? 'pause' : 'resume')}>{routine.active ? t('暂停') : t('恢复')}</button>}
-        </div>
-        <div className="obf-hint">{t('点击「立即运行」会调用 Agent，可能消耗模型额度。')}</div>
+        </div>}
+        <div className="obf-hint">{t(ended && routine.executionActive ? '单次计划已投递，Agent 仍在跟进。请稍后刷新状态。'
+          : ended ? '单次计划已结束，如需再次跟进，请移除后新建计划'
+          : once ? '只在指定时间跟进一次，投递后计划自动结束。' : '点击「立即运行」会调用 Agent，可能消耗模型额度。')}</div>
         <div className="obf-actions">
-          <button type="button" className="ob-btn ob-quiet obf-danger" onClick={() => { setNotice(''); setMode('remove') }}>
+          <button type="button" className="ob-btn ob-quiet obf-danger" disabled={once && routine.executionActive} onClick={() => { setNotice(''); setMode('remove') }}>
             <Icon name="trash" size={14}/>{t('移除计划')}
           </button>
-          <button type="button" className="ob-btn ob-primary" disabled={routine.targetArchived || routine.executionActive}
-            onClick={() => request('run')}>{t('立即运行')}</button>
+          {!once && <button type="button" className="ob-btn ob-primary" disabled={routine.targetArchived || routine.executionActive}
+            onClick={() => request('run')}>{t('立即运行')}</button>}
         </div>
       </fieldset>)}
   </div>

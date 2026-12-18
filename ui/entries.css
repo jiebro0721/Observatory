@@ -1,0 +1,111 @@
+.obv .ow-entries,.obv .ow-widget-actions { container:ow-widget / inline-size;min-width:0;font-size:13px }
+.obv .ow-items { position:relative;min-width:0 }
+.obv .ow-items[data-box=true] { cursor:crosshair;touch-action:none;user-select:none }
+.obv .ow-items[data-box=true] .ow-value { user-select:none }
+.obv .ow-items[data-box=true] .ow-record:hover { background:var(--ob-tint) }
+.obv .ow-widget-actions { gap:3px;padding:5px 9px;border-bottom:1px solid var(--ob-line);background:var(--ob-card) }
+.obv .ow-widget-actions .ow-count { margin-inline-end:auto;white-space:nowrap;font-variant-numeric:tabular-nums }
+.obv .ow-widget-actions>:is(.ob-btn,.ow-sort),.obv .ow-settings>.ob-btn,.obv .ow-pages .ob-btn,.obv .ow-image .ob-btn,.obv .ow-empty .ob-btn {
+  font-size:12px;min-height:28px;padding:4px 6px;gap:4px;border-radius:7px;
+}
+.obv .ow-widget-actions .ow-sort { max-width:42%;background:var(--ob-subtle);color:var(--ob-ink);border:1px solid var(--ob-line);text-overflow:ellipsis }
+.obv .ow-mark-read { font-variant-numeric:tabular-nums }
+.obv .ow-settings { min-width:0 }
+.obv .ow-settings>.ob-btn[aria-expanded=true] { background:var(--ob-tint);color:var(--ob-accent) }
+.obv .ow-options { gap:9px;padding-block:2px }
+.obv .ow-options label { display:flex;flex-wrap:wrap;align-items:center;gap:6px;cursor:pointer;min-height:26px }
+.obv .ow-options input { accent-color:var(--ob-brand) }
+.obv .ow-empty { display:grid;place-items:center;gap:8px;text-align:center;padding:clamp(12px,6cqi,24px) 10px;color:var(--ob-muted);overflow-wrap:anywhere }
+.obv .ow-empty :is(svg,.ob-btn) { color:var(--ob-accent) }
+.obv .ow-empty .ob-btn { padding-inline:10px }
+.obv .ow-first { padding-block:clamp(16px,13cqi,64px); gap:5px }
+.obv .ow-first>svg { width:clamp(64px,25cqi,112px); margin-block-end:6px }
+.obv .ow-first strong { font-size:16px; font-weight:600; color:var(--ob-ink) }
+.obv .ow-first p { text-wrap:balance }
+.obv .ow-first .ob-flex { margin-block-start:10px; justify-content:center; gap:6px }
+.obv .ow-first .ob-primary,.obv .ow-first .ob-primary svg { color:var(--ob-bg) }
+@container fb-frame (max-height:300px) {
+  .obv .ow-first { padding-block:14px }
+  .obv .ow-first>svg,.obv .ow-first p { display:none }
+}
+.obv .ow-record { min-width:0;scroll-margin-block:10px }
+.obv .ow-record:not(:last-child) { border-bottom:1px solid var(--ob-line) }
+.obv .ow-record[data-picked=true] { background:var(--ob-tint);box-shadow:inset 3px 0 var(--ob-brand) }
+.obv .ow-accent .ow-record { border-inline-start:3px solid var(--ob-brand) }
+.obv article.ow-record { padding:13px clamp(10px,3.8cqi,20px) 10px }
+.obv .ow-compact article.ow-record { padding:8px 10px }
+.obv .ow-fields { display:flex;flex-flow:row wrap;align-items:baseline;gap:6px 13px;min-width:0 }
+.obv .ow-cell { display:flex;align-items:baseline;gap:7px;min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.6 }
+.obv .ow-fields>.ow-cell { flex:1 0 100% }
+.obv .ow-fields>:is(.ow-channel,.ow-author,.ow-date,.ow-url) { flex:0 1 auto;font-size:12px;color:var(--ob-muted) }
+.obv .ow-fields .ow-channel { font-weight:500;color:var(--ob-accent) }
+.obv .ow-date { font-variant-numeric:tabular-nums }
+.obv .ow-fields .ow-custom { display:grid;grid-template-columns:minmax(0,25%) minmax(0,1fr);gap:10px }
+.obv .ow-cell .ow-value { min-width:0;user-select:text }
+.obv .ow-cell a { color:var(--ob-accent);text-decoration:none }
+.obv .ow-cell a:hover { text-decoration:underline;text-underline-offset:3px }
+.obv .ow-cell img { max-width:100%;max-height:212px;object-fit:contain;border-radius:8px }
+.obv .ow-image { align-items:center }
+.obv .ow-cell[data-marked=true] :is(a,img,button) { outline:2px solid var(--ob-brand);outline-offset:1px }
+.obv .ow-title { font-size:15px;line-height:1.5;font-weight:650;color:var(--ob-ink) }
+.obv .ow-title .ob-dot { align-self:flex-start;margin-block-start:.54em }
+.obv .ow-text { font-size:14px;line-height:1.72;color:color-mix(in srgb,var(--ob-ink) 82%,var(--ob-muted)) }
+.obv .ow-text .ow-value { white-space:pre-wrap }
+.obv .fb-content .ow-entries:not([data-reading=true]) .ow-text .ow-value { display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden }
+.obv .fb-content .ow-entries:not([data-reading=true]):is(.ow-compact,:has(.ow-table)) .ow-text .ow-value { -webkit-line-clamp:3 }
+.obv .ow-entries[data-reading=true] .od-card .od-copy { overflow:auto;scrollbar-width:thin;text-overflow:clip;user-select:text }
+.obv .ow-compact .ow-fields { row-gap:3px }
+.obv .ow-row-actions { margin-top:7px;min-width:0 }
+.obv .ow-row-actions .om-actions { justify-content:flex-end }
+.obv .ow-row-actions .ow-select { margin-inline-end:auto }
+.obv .ow-row-actions .ow-select svg { border:1px solid var(--ob-border);border-radius:4px;stroke:transparent }
+.obv .ow-row-actions .ow-select[aria-pressed=true] svg { background:var(--ob-accent);border-color:var(--ob-accent);stroke:var(--ob-bg);fill:none }
+.obv .ow-quoted { color:var(--ob-accent);font-variant-numeric:tabular-nums }
+.obv .ow-row-actions button[draggable] { cursor:grab }
+.obv .ow-field-actions { grid-column:1/-1;min-width:0;gap:5px;border-top:1px solid var(--ob-line);padding-block-start:9px;margin-block-start:4px }
+.obv .ow-field-actions .ob-field { padding:5px 7px;font-size:12px;flex:1 1 100% }
+.obv .ow-table { max-width:100%;overflow:auto;overscroll-behavior-inline:contain;scrollbar-width:thin }
+.obv .ow-table:focus-visible { outline:2px solid var(--ob-brand);outline-offset:-2px }
+.obv .ow-table table { width:100%;border-spacing:0;border-collapse:collapse;text-align:start }
+.obv .ow-table :is(td,th) { min-width:80px;max-width:300px;padding:9px;vertical-align:top;text-align:start;overflow-wrap:anywhere }
+.obv .ow-table th { background:var(--ob-subtle);color:var(--ob-muted);font-weight:500;font-size:12px;border-bottom:1px solid var(--ob-line) }
+.obv .ow-column-label { display:none }
+.obv .ow-table .ow-title { font-size:14px }
+@container ow-widget (min-width:641px) {
+  .obv .ow-table td[data-field=title] { min-width:145px }
+  .obv .ow-table td[data-field=text] { min-width:180px }
+  .obv .ow-table .ow-tools-cell { width:150px;min-width:150px }
+  .obv .ow-table .ow-row-actions { margin-top:0 }
+  .obv .ow-table .ow-row-actions .om-actions { justify-content:flex-start }
+  .obv .ow-table .om-action-label { display:none }
+}
+/* Use the same cells/editors at narrow widths; keep the real table headers for assistive technology. */
+@container ow-widget (max-width:640px) {
+  .obv .ow-table :is(table,tbody) { display:block }
+  .obv .ow-table thead { position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%) }
+  .obv .ow-table .ow-record { display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding:12px clamp(9px,3.5cqi,16px) 9px }
+  .obv .ow-table td { min-width:0;max-width:none;padding:0 }
+  .obv .ow-table td[data-field]:not([data-field=title]) { display:grid;grid-template-columns:23% minmax(0,1fr);gap:8px;align-items:baseline }
+  .obv .ow-table td:not([data-field=title]) .ow-column-label { display:block }
+  .obv .ow-table .ow-title { font-size:15px }
+  .obv .ow-table .ow-row-actions { margin-top:1px }
+}
+@container ow-widget (max-width:370px) {
+  .obv .fb-content .ow-entries:not([data-reading=true]) .ow-fields>.ow-title { order:-1 }
+  .obv .fb-content .ow-entries:not([data-reading=true]) .ow-fields>.ow-image img { max-height:72px;object-fit:contain }
+  .obv .ow-widget-actions .ow-mark-read :is(svg,span) { display:none }
+  .obv .ow-widget-actions .ow-sort { max-width:33% }
+  .obv .ow-fields { column-gap:9px }
+}
+@container ow-widget (max-width:300px) {
+  .obv .ow-widget-actions:has(.ow-mark-read) .ow-count { display:none }
+  .obv .ow-widget-actions .om-box[aria-pressed=true] svg { display:none }
+  .obv .ow-widget-actions .ow-sort { margin-inline-end:auto }
+  .obv .ow-row-actions .om-action-label { display:none }
+}
+@container ow-widget (max-width:210px) {
+  .obv .ow-widget-actions .om-box svg { display:none }
+  .obv .ow-widget-actions .ow-sort { order:1;flex:1 1 100%;max-width:100% }
+  .obv .ow-table td[data-field]:not([data-field=title]),.obv .ow-fields .ow-custom { grid-template-columns:minmax(0,1fr);gap:1px }
+}
+.obv .ow-pages { justify-content:center;gap:9px;border-top:1px solid var(--ob-line);font-variant-numeric:tabular-nums;font-size:12px;padding:5px }

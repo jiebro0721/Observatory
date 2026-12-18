@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { check, text } from './layout.js'
+import { check } from './layout.js'
 import { consumeCitations } from './citations.js'
 import { createProjectTool, toolName } from './project-tool.js'
 import { scheduledDelivery } from './routines.js'
-import { naturalTask, permissions, readSkill, taskText } from './tasks.js'
+import { budgetView } from './budget.js'
+import { guidance, permissions, readSkill, restrictions, taskText } from './tasks.js'
 
 const plainText = message => typeof message.content === 'string' ? message.content
   : message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
 const note = (kind, value) => ({ id: randomUUID(), role: 'user', source: { kind }, content: [{ type: 'text', text: value }] })
 const commandSource = 'observatory-command'
+const budgetSource = 'observatory-budget'
 const denied = '此对话或轮次没有当前观测站任务的权限'
 const sameInput = (a,b) => !!b && a?.id === b.id && a?.source?.kind === b.source.kind && a.role === b.role && isDeepStrictEqual(a.content,b.content)
 
@@ -18,6 +20,7 @@ const sameInput = (a,b) => !!b && a?.id === b.id && a?.source?.kind === b.source
 export function createAccess(ctx, desk, routines, { skill = readSkill, consume = consumeCitations } = {}) {
   const states = new Map()
   const claims = new WeakMap()
+  const reservations = new WeakMap()
   let closed = false
   const warn = error => ctx.logger?.warn?.(`观测站任务已拒绝。${error.message}`)
 
@@ -31,7 +34,7 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
   function stateOf(agent) {
     let state = states.get(agent)
     if (!state) {
-      state = { pending: new Map(), natural: new Set(), citations: new Map() }
+      state = { agent, pending: new Map(), citations: new Map(), enabled: false, generation: 0 }
       states.set(agent, state)
     }
     return state
@@ -40,15 +43,8 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
   function status(sid) {
     const project = desk.current(sid)
     const state = states.get(ctx.agents.get(sid))
-    const on = !!project && !project.archived && state?.enabled === project.id && project.routine?.sessionId !== sid
-    return { on, project: project?.id ?? null }
-  }
-
-  function enable(agent, project) {
-    checkAgent(agent)
-    check(!project.archived && desk.current(agent.id)?.id === project.id && project.routine?.sessionId !== agent.id,
-      '请先关联未归档的普通工程')
-    stateOf(agent).enabled = project.id
+    const on = state?.enabled === true && project?.routine?.sessionId !== sid
+    return { on, ...(state?.opening && {opening:true}), project: project?.id ?? null }
   }
 
   // Revoke first. A failed catalog write must never keep a tool alive.
@@ -56,6 +52,10 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     if (ticket.released) return
     ticket.released = true
     if (state.active === ticket) delete state.active
+    if (state.opening === ticket) delete state.opening
+    if (ticket.update) {
+      try { state.agent.inbox.remove(ticket.update.id) } catch (error) { warn(error) }
+    }
     state.pending.delete(ticket.message.id)
     ticket.stop?.()
     try { ticket.remove?.() } catch (error) { warn(error) }
@@ -69,35 +69,40 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     } catch (error) { warn(error) }
   }
 
-  function reset(agent, state) {
-    states.delete(agent)
+  function revoke(agent, state, keepGuidance = false) {
+    state.generation++
+    delete state.completed
     state.citations.clear()
-    if (state.active) release(state, state.active, '本轮授权已撤销', true)
+    if (state.active && !(keepGuidance && state.active.advice)) release(state, state.active, '本轮授权已撤销', true)
     for (const ticket of [...state.pending.values()]) {
+      if (keepGuidance && ticket.advice) continue
       release(state, ticket, '待处理授权已撤销', true)
       try { agent.inbox?.remove?.(ticket.message.id) } catch (error) { warn(error) }
     }
   }
 
   function clear(sid) {
-    for (const [agent, state] of states) if (agent.id === sid) reset(agent, state)
+    for (const [agent, state] of states) if (agent.id === sid) {
+      state.enabled = false
+      state.closedNotice = state.guided
+      revoke(agent, state)
+    }
   }
 
-  function queue(agent, { task, project, prompt, signal, skill: guide, requestId }) {
-    checkAgent(agent)
-    check(!project.archived && desk.current(agent.id)?.id === project.id, '工程已归档或对话关联已变化')
-    check(typeof agent.followup === 'function', '当前对话无法给 Agent 排队')
-    signal?.throwIfAborted()
-    const run = desk.start(project.id, agent.id, prompt, undefined, { task, requestId })
-    const state = stateOf(agent)
-    const message = note(commandSource, taskText(task, guide, project, { runId: run.id, prompt }))
-    const ticket = { task, message: structuredClone(message), project: project.id, runId: run.id, design: project.allowAgentComponents === true }
+  function bindingChanged(sid) {
+    // Choosing another project revokes all old work, not the conversation's
+    // opt-in. In particular `/ob new` itself creates a fresh binding.
+    for (const [agent, state] of states) if (agent.id === sid) revoke(agent, state, true)
+  }
+
+  function submit(agent, state, ticket, content, signal) {
+    const message = note(commandSource, content)
+    ticket.message = structuredClone(message)
     // While idle followup() may *synchronously* claim before it returns.
     state.pending.set(message.id, ticket)
     try {
       agent.followup(message)
       signal?.throwIfAborted()
-      return run
     } catch (error) {
       release(state, ticket, error.message, signal?.aborted)
       try { agent.inbox?.remove?.(message.id) } catch (error) { warn(error) }
@@ -105,9 +110,75 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     }
   }
 
+  function advise(agent, body, blocked, signal, menu = false) {
+    checkAgent(agent)
+    check(typeof agent.followup === 'function', '当前对话无法给 Agent 排队')
+    const state = stateOf(agent)
+    check(!state.opening, '开启说明正在排队，请等待送达后再单独提交任务。')
+    const ticket = { advice: blocked ? 'blocked' : 'on' }
+    // The inbox can be edited, discarded or cancelled independently of the
+    // command receipt. Enable only when the exact original guide is committed.
+    if (!blocked && !state.enabled) state.opening = ticket
+    submit(agent, state, ticket, guidance(body, blocked, menu), signal)
+  }
+
+  function queue(agent, { task, project, prompt, signal, skill: guide, requestId, rest = [], continued }) {
+    checkAgent(agent)
+    const state = states.get(agent)
+    check(state?.enabled && !project.archived && desk.current(agent.id)?.id === project.id
+      && project.routine?.sessionId !== agent.id, '请先开启当前对话并关联未归档的普通工程')
+    check(typeof agent.followup === 'function', '当前对话无法给 Agent 排队')
+    signal?.throwIfAborted()
+    const scope = restrictions(task, prompt)
+    const actions = permissions(task, project.allowAgentComponents, false, scope)
+    const run = continued ?? desk.start(project.id, agent.id, prompt, undefined, { task, requestId, search: !scope.offline })
+    const ticket = { task, project: project.id, runId: run.id, actions, scope, rest, generation: state.generation }
+    submit(agent, state, ticket, taskText(task, guide, project, {
+      runId: run.id, prompt, actions, scope, continuedFrom: run.continuedFrom, remaining: rest.length,
+    }), signal)
+    return run
+  }
+
+  function extend(agent, project, increment, signal) {
+    checkAgent(agent)
+    signal?.throwIfAborted()
+    const state = states.get(agent)
+    check(state?.enabled && project && project.routine?.sessionId !== agent.id, '请先开启并关联要续搜的工程')
+    const ticket = state.active
+    if (ticket && !ticket.advice) {
+      const { run } = current(agent, ticket)
+      check(ticket.committed && run?.budget && !ticket.delivery && !ticket.asked, '本轮没有可追加的搜索预算')
+      // The command receipt is not a model message. Wake the next step of this
+      // exact turn, coalescing any further additions before it reads current.
+      const update = !ticket.update && note(budgetSource, '用户已主动追加本轮搜索预算，请先重新读取 current 的实际余额，再按原要求续搜。')
+      if (update) {
+        check(typeof agent.inject === 'function', '当前对话无法接收追加通知，请等待本轮结束。')
+        ticket.update = structuredClone(update)
+      }
+      try {
+        if (update) agent.inject(update)
+        current(agent, ticket)
+        const extended = desk.extendBudget(project.id, agent.id, increment, run.id)
+        ticket.budgetSeen = false
+        return extended
+      } catch (error) {
+        if (update) {
+          delete ticket.update
+          agent.inbox.remove(update.id)
+        }
+        throw error
+      }
+    }
+    check(!state.completed && typeof agent.followup === 'function', '请等待当前任务序列完成')
+    const guide = skill('search')
+    const run = desk.extendBudget(project.id, agent.id, increment)
+    return queue(agent, { task: 'search', project, prompt: run.prompt, signal, skill: guide, continued: run })
+  }
+
   function current(agent, ticket) {
     checkAgent(agent)
-    check(ticket && !ticket.released && states.get(agent)?.active === ticket, denied)
+    const state = states.get(agent)
+    check(ticket && !ticket.advice && !ticket.released && state?.active === ticket && (ticket.delivery || state.enabled), denied)
     const boundary = ctx.agents.turnBoundaryOf(agent.session)
     check(boundary.lastTurn === ticket.turn && boundary.openTurnStartSeq === ticket.start, denied)
     const p = desk.current(agent.id)
@@ -127,6 +198,9 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     const { p, run, boundary } = current(agent, ticket)
     check(ticket.committed && boundary.lastStepBoundary?.kind === 'start' && boundary.lastStepBoundary.seq > ticket.start, denied)
     check(ticket.actions.includes(input?.action), '当前任务未授权此操作')
+    if (input.action === 'finish' && !input.failed && !input.needsClarification && !ticket.asked) {
+      check(ticket.budgetSeen !== false && !ticket.update, '用户已追加预算，请先重新读取 current 再收尾')
+    }
     if (input.action === 'design') check(p.allowAgentComponents === true, '工程未允许 Agent 创建新组件')
     check(input.project === undefined || input.project === p.id, '工程不符')
     check(input.runId === undefined || (input.project === p.id && run && input.runId === run.id), '工程或轮次不符')
@@ -137,13 +211,17 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     if (state.active) release(state, state.active, '已收到新的用户任务', true)
     const start = ctx.agents.turnBoundaryOf(agent.session).openTurnStartSeq
     check(Number.isSafeInteger(start), denied)
-    Object.assign(ticket, { turn, start, actions: permissions(ticket.task, ticket.design, !!ticket.delivery) })
-    if (!ticket.runId) ticket.actions.push('begin')
+    Object.assign(ticket, { turn, start })
     state.active = ticket
+    if (ticket.advice) return
+    state.taskTurn = turn
     try {
       current(agent, ticket)
       const definition = createProjectTool(desk, routines, ticket,
-        (input, exec) => authorize(ticket, input, exec), () => release(state, ticket))
+        (input, exec) => authorize(ticket, input, exec), completed => {
+          release(state, ticket)
+          if (completed && ticket.rest?.length && !ticket.asked) state.completed = ticket
+        })
       ticket.definition = definition
       // Scope is the actual viewing Agent, including for inherited and PTC
       // lookups. The unscoped registry and all other Agents get no entry.
@@ -169,8 +247,12 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     // batch. A second independent input cannot borrow the first one's grant.
     const mixed = claims.get(agent) === turn
     claims.set(agent, turn)
-    if (state?.active) release(state, state.active, '收到另一条用户输入，原任务授权已结束', true)
-    if (source === 'user' && !state && !plainText(message).includes('[ob-ref:')) return
+    if (state) {
+      delete state.completed
+      delete state.taskTurn
+      if (state.active) release(state, state.active, '收到另一条用户输入，原任务授权已结束', true)
+    }
+    if (source === 'user' && !plainText(message).includes('[ob-ref:')) return
     checkAgent(agent)
     if (source === commandSource) {
       const ticket = state?.pending.get(message.id)
@@ -184,7 +266,6 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
       return
     }
     if (source === 'user') {
-      const natural = state?.natural.delete(message.id)
       const refs = consume(desk, agent.id, message)
       if (refs.length) {
         const quoted = stateOf(agent)
@@ -192,21 +273,17 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
         quoted.citations.set(message.id, { turn, refs, message })
         return
       }
-      if (!natural || !state.enabled) return
+      return
     }
     if (mixed || state?.citationTurn === turn) return
     const project = desk.current(agent.id)
     if (!project || project.archived) return
-    const delivery = source === 'schedule' ? scheduledDelivery(project, agent.id, message) : undefined
-    if (source === 'schedule') {
-      if (!delivery || project.runs.some(run => run.deliveryId === delivery.messageId)) return
-    } else if (state.enabled !== project.id || project.routine?.sessionId === agent.id) return
-    const prompt = delivery ? '按工程当前目标、渠道、每轮上限和长期要求跟进一轮。' : text(plainText(message), 18000, true)
-    if (!delivery && /^\/(?:ob|observatory)\b/i.test(prompt)) return
-    const task = delivery ? 'update' : naturalTask(prompt)
-    const context = taskText(task, skill(task), project, { scheduled: !!delivery })
-    activate(agent, stateOf(agent), { message, task, project: project.id, prompt, delivery, context,
-      design: project.allowAgentComponents === true }, turn)
+    const delivery = scheduledDelivery(project, agent.id, message)
+    if (!delivery || project.runs.some(run => run.deliveryId === delivery.messageId)) return
+    const prompt = '按工程当前目标、渠道、每轮上限和长期要求跟进一轮。'
+    const actions = [...permissions('update', false, true), 'begin']
+    const context = taskText('update', skill('update'), project, { scheduled: true, actions })
+    activate(agent, stateOf(agent), { message, task: 'update', project: project.id, prompt, delivery, context, actions }, turn)
   }
 
   // ToolStep is already captured here. This hook only admits the exact claimed
@@ -223,12 +300,16 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
       if (ticket) release(state, ticket, '排队消息已变化', true)
       return { kind: 'reject' }
     }
+    for (let i=messages.length-1;i>=0;i--) {
+      const m = messages[i]
+      if (m.source?.kind === budgetSource && !(ticket?.turn === turn && sameInput(m,ticket.update))) messages.splice(i,1)
+    }
     if (ticket && !ticket.committed) {
       try {
         check(ticket.turn === turn && messages.some(m => sameInput(m,ticket.message)), denied)
         if (ticket.delivery) await routines.assertSession(ticket.project, agent.id, ticket.delivery, signal)
         signal.throwIfAborted()
-        current(agent, ticket)
+        if (!ticket.advice) current(agent, ticket)
         const abort = () => release(state, ticket, 'DSH 已取消本轮任务', true)
         signal.addEventListener('abort', abort, { once: true })
         ticket.stop = () => signal.removeEventListener('abort', abort)
@@ -239,6 +320,10 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
         return { kind: 'reject' }
       }
     }
+    if (state?.closedNotice && !state.enabled && !ticket && messages.some(m => m.source?.kind === 'user')) {
+      messages.push(note('observatory-closed', '观测站已关闭，先前的命令说明不再生效。请按普通对话处理。'))
+      delete state.closedNotice
+    }
     for (const [id, item] of state?.citations ?? []) {
       state.citations.delete(id)
       if (item.turn !== turn || !messages.some(m => sameInput(m,item.message))) continue
@@ -246,7 +331,7 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     }
     // Start a fresh declaration series after withdrawal, so an in-history
     // adapter does not keep sending a deprecated schema as a deferred tool.
-    const resetSeries = !ticket && agent.session.requestHeader()?.tools?.some(t => t.name === toolName)
+    const resetSeries = !ticket?.task && agent.session.requestHeader()?.tools?.some(t => t.name === toolName)
     return { ...decision, messages, ...(resetSeries ? { startsRequestSeries: true } : {}) }
   }
 
@@ -258,7 +343,26 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     if (!state) return
     const ticket = state.active
     if (event.type === 'user/message') {
-      if (ticket && sameInput(event.data,ticket.message)) ticket.committed = true
+      if (ticket?.update && sameInput(event.data,ticket.update)) {
+        delete ticket.update
+        ticket.budgetSeen = false
+      }
+      if (ticket && !ticket.committed && sameInput(event.data,ticket.message)) {
+        if (ticket.advice) {
+          state.guided = true
+          state.adviceTurn = ticket.turn
+          delete state.closedNotice
+          if (state.opening === ticket) {
+            state.enabled = true
+            delete state.opening
+          }
+        }
+        else if (ticket.runId && ticket.actions.includes('collect')) {
+          try { desk.activateBudget(ticket.project, agent.id, ticket.runId) }
+          catch (error) { release(state, ticket, error.message); warn(error); return }
+        }
+        ticket.committed = true
+      }
       return
     }
     state.citations.clear()
@@ -266,33 +370,89 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     if (ticket && (event.type === 'turn/start' || ticket.turn === event.data.turn)) {
       release(state, ticket, '本轮已结束，未收到任务完成报告', event.data.reason?.kind === 'aborted')
     }
+    delete state.taskTurn
+    delete state.adviceTurn
+    const completed = state.completed
+    delete state.completed
+    if (event.type === 'turn/end' && completed?.turn === event.data.turn && event.data.reason?.kind === 'completed') {
+      // A microtask alone races the driver's final inbox check: followup can
+      // land after the check but before idle, which would lose the wakeup.
+      void agent.whenIdle().then(() => {
+        if (states.get(agent) !== state || !state.enabled || state.active || state.generation !== completed.generation
+          || agent.inbox.hasPending || ctx.agents.turnBoundaryOf(session).lastTurn !== completed.turn) return
+        const [step, ...rest] = completed.rest
+        const project = desk.current(agent.id)
+        check(project?.id === completed.project && !project.archived, '工程已切换，后续任务已暂停')
+        queue(agent, { ...step, project, rest })
+      }).catch(warn)
+    }
+  }
+
+  function guard(exec) {
+    const state = states.get(exec.agent)
+    const ticket = state?.active
+    if (ticket?.advice || state?.adviceTurn != null) return '本轮仅说明或推荐观测站命令，不能调用工具执行任务。'
+    if (exec.name === toolName) {
+      try { authorize(ticket, exec.arguments, exec) } catch (error) { return error.message }
+      return
+    }
+    if (!ticket && state?.taskTurn == null) return
+    if (exec.name === 'ask_user_question') {
+      if (ticket) ticket.asked = true
+      delete state.completed
+    }
+    if (exec.name !== 'web_search' && exec.name !== 'web_fetch') return
+    try {
+      check(ticket?.committed && ticket.actions.includes('collect'), '本轮没有联网搜集权限，请使用已有资料。')
+      const { run, boundary } = current(exec.agent, ticket)
+      check(exec.toolStep?.agent === exec.agent && boundary.lastStepBoundary?.kind === 'start' && run?.budget && ticket.budgetSeen && !ticket.update,
+        '请先读取当前任务和预算，再开始搜索')
+      const {reservation} = desk.chargeBudget(ticket.project, exec.agent.id, run.id, exec.name, exec.arguments)
+      reservations.set(exec,{ticket,...reservation})
+    } catch (error) { return error.message }
   }
 
   const unregister = [
-    ctx.tools.guard(exec => {
-      if (exec.name !== toolName) return
-      try { authorize(states.get(exec.agent)?.active, exec.arguments, exec) } catch (error) { return error.message }
+    ctx.tools.guard(guard),
+    ctx.on('tools/execute', (exec,next) => {
+      const reservation = reservations.get(exec)
+      if (reservation) {
+        const {run} = current(exec.agent,reservation.ticket)
+        check(budgetView(run,desk.now()).remaining.minutes > 0, '搜索时长已用尽，请整理已有结果')
+        reservation.dispatched = true
+      }
+      return next()
     }),
-    ctx.on('agent/inbox/inserted', ({ agent, message }) => {
-      const state = states.get(agent)
-      if (state?.enabled && message.source?.kind === 'user') state.natural.add(message.id)
+    ctx.on('tools/result', (exec,result) => {
+      const reservation = reservations.get(exec)
+      if (!reservation) return
+      reservations.delete(exec)
+      // DSH validates tool-specific arguments after guards. Return only
+      // confirmed non-dispatches, never timeouts or failed network attempts.
+      if (result.isError && (!reservation.dispatched || ['INVALID_ARGS','UNKNOWN_TOOL','ABORTED_BEFORE_DISPATCH'].includes(result.error?.info?.code))) {
+        try { desk.refundBudget(reservation) } catch (error) { warn(error) }
+      }
     }),
     ctx.on('agent/inbox/discarded', ({ agent, message }) => {
       const state = states.get(agent)
-      state?.natural.delete(message.id)
+      if (state?.active?.update?.id === message.id) delete state.active.update
       const ticket = state?.pending.get(message.id)
       if (ticket) release(state, ticket, '排队消息已丢弃', true)
     }),
     ctx.on('agent/inbox/claimed', input => { try { claim(input) } catch (error) { warn(error) } }),
     ctx.on('agent/pre-step', prepare),
     ctx.on('session/event', sessionEvent),
-    ctx.on('agent/disposed', ({ agent }) => { if (states.has(agent)) reset(agent, states.get(agent)) }),
+    ctx.on('agent/disposed', ({ agent }) => {
+      if (states.has(agent)) revoke(agent, states.get(agent))
+      states.delete(agent)
+    }),
   ]
-  desk.onBindingChange = clear
-  return { checkAgent, status, enable, queue, clear, skill, dispose() {
+  desk.onBindingChange = bindingChanged
+  return { checkAgent, status, advise, queue, extend, clear, skill, dispose() {
     closed = true
-    if (desk.onBindingChange === clear) delete desk.onBindingChange
-    for (const [agent, state] of states) reset(agent, state)
+    if (desk.onBindingChange === bindingChanged) delete desk.onBindingChange
+    for (const [agent, state] of states) revoke(agent, state)
+    states.clear()
     for (const remove of unregister) remove()
   } }
 }

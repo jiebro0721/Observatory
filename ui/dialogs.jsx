@@ -1,13 +1,13 @@
 import { Icon } from './icons.jsx'
 import { Forms } from './forms.jsx'
+import { RunBudget,budgetSummary,tierNames } from './budget.jsx'
 import { Studio } from './studio.jsx'
-import { Action, statuses, stamp } from './project.jsx'
+import { Action, statuses, stamp, runOwner } from './project.jsx'
 import { Transfer } from './transfer.jsx'
 import { TaskMenu,taskName,reportsCounts } from './tasks.jsx'
 import { referenceInfo } from './references.js'
 import { MaterialEditor,MaterialDetail } from './materials.jsx'
 import { projectFrames,placeWidgets } from './board-math.js'
-import { cameraKey } from './view-state.js'
 
 const headings={manual:'手动创建',detail:'资料详情',settings:'工程设置',record:'添加资料',routine:'自动跟进',library:'个人库',widgets:'组件与模板',templates:'面板模板',
   chat:'继续对话',menu:'/ob',history:'运行与改版记录',more:'工程操作',backup:'数据与备份',archive:'归档工程',rebind:'更改对话关联'}
@@ -18,7 +18,7 @@ export function Alert({error,dismiss,refresh,t}){
     <Action label={t('重新读取')} name="refresh" onClick={refresh}/><Action label={t('关闭')} name="close" onClick={dismiss}/></div>
 }
 
-function History({project:p,t,act,readOnly,dirty}){
+function History({project:p,t,act,readOnly,dirty,sessionId,host}){
   const [tab,setTab]=React.useState(p.runs.length?'runs':'layout')
   const reason=value=>{
     const prefix=value?.match(/^(追加模板|应用模板|创建组件)(?=「.*」$)|^切换组件版本(?= v\d+$)/)?.[0]
@@ -31,7 +31,9 @@ function History({project:p,t,act,readOnly,dirty}){
     {p.history.length?p.history.map((v,i)=><div className="ob-log" key={i}><span className="ob-meta">{stamp(v.time)} · {v.by==='agent'?'Agent':t('手动')}</span><div>{reason(v.reason)}</div></div>):<p className="ob-meta">{t('还没有排版改动')}</p>}
     </>:<>{p.runs.length?p.runs.map(r=><div key={r.id} className="ob-log"><div className="ob-flex"><b className="ob-grow">{r.task&&`${t(taskName(r.task))} · `}{t(r.status==='running'?'任务进行中':statuses[r.status])} · {stamp(r.started)}</b>
       {r.status==='running'&&!readOnly&&<button type="button" className="ob-btn" title={t('只停止向本轮写入，Agent 可在对话中另行停止')} onClick={()=>act({action:'run.stop',runId:r.id}).catch(()=>{})}>{t('停止收录')}</button>}</div>
+      {r.sessionId&&<div className="ob-meta">{runOwner(r,sessionId,host,t)}</div>}
       <p>{r.summary||r.prompt}</p>{r.summary&&r.prompt&&r.prompt!==r.summary&&<details><summary>{t('本次任务要求')}</summary>{r.prompt}</details>}
+      <RunBudget run={r} t={t}/>
       {(reportsCounts(r.task)||!!(r.added||r.updated||r.skipped||r.limited))&&<><div className="ob-meta">{t('新增')} {r.added||0} · {t('更新')} {r.updated||0} · {t('跳过')} {r.skipped||0} · {t('超出上限')} {r.limited||0}</div>
       {Object.keys({...r.limits,...r.counts}).map(k=><span className="ob-badge" key={k}>{k} {r.counts?.[k]||0} / {r.limits?.[k]??'∞'}</span>)}</>}</div>):<div className="ob-meta">{t('还没有运行记录')}</div>}</>}
   </div>
@@ -90,12 +92,13 @@ function Backup({root,backup,t,library,transfer}){
 function Conflict({conflict,modal,t,acceptLatest,library}){
   const {project,fields}=conflict
   const source=modal.mode==='record'?project.records.find(x=>x.id===modal.value?.id):project
-  const labels={title:modal.mode==='record'?'标题':'工程名称',text:'摘要或笔记',author:'作者',url:'原件链接',image:'图片链接',date:'发布日期',channel:'渠道',goal:'工程目标',group:'分组',instructions:'长期要求',limits:'每轮新增上限',allowed:'允许 Agent 使用'}
+  const labels={title:modal.mode==='record'?'标题':'工程名称',text:'摘要或笔记',author:'作者',url:'原件链接',image:'图片链接',date:'发布日期',channel:'渠道',goal:'工程目标',group:'分组',instructions:'长期要求',budget:'搜索预算',limits:'每轮新增上限',allowed:'允许 Agent 使用'}
   Object.assign(labels,{allowAgentComponents:'允许 Agent 创建新组件',type:'类型',tags:'标签',values:'自定义字段',data:'结构化数据',file:'本地文档',table:'表格'})
-  const components=new Map([['cards',t('资料卡')],['table',t('对照表')],['timeline',t('时间线预设')],['path',t('路径图')],['notes',t('便签')],...library.components.map(c=>[c.id,c.title]),...project.layout.widgets.filter(w=>w.component).map(w=>[w.type,w.title])])
+  const components=new Map([['cards',t('资料卡')],['overview',t('资料概览')],['table',t('对照表')],['timeline',t('时间线')],['path',t('路径图')],['notes',t('便签')],...library.components.map(c=>[c.id,c.title]),...project.layout.widgets.filter(w=>w.component).map(w=>[w.type,w.title])])
   const content=key=>{
     const v=source?.[key]
     if(key==='allowed')return v?.map(id=>components.get(id)||t('已移除')).join(' · ')
+    if(key==='budget'&&v)return `${t(tierNames[v.tier])} · ${budgetSummary(v,t)}`
     if(key==='limits')return Object.entries(v||{}).map(([k,n])=>`${k} ${n}`).join(' · ')
     if(key==='file')return v?.name
     if(key==='image'&&v?.startsWith('data:'))return t('本地图片')
@@ -109,7 +112,7 @@ function Conflict({conflict,modal,t,acceptLatest,library}){
 }
 
 function Chat({sessions,t,ask,value,project,host,busy}){
-  return <div className="ob-stack"><p>{t(value?.length?'只插入引用，保留草稿。发送时才允许读取选中内容。':'打开对话及 /ob 菜单，保留当前草稿。')}</p>
+  return <div className="ob-stack"><p>{t(value?.length?'只插入引用并保留草稿。发送后仅提供所选内容的只读快照，不会开启观测站或授权工具。':'打开对话及 /ob 菜单，保留当前草稿。')}</p>
     {!!value?.length&&<div className="ob-log ow-ref-list">{value.map((x,i)=>{
       const {title,source,excerpt}=referenceInfo(project,x,t)
       return <div key={i}><strong>{title}</strong> · {source}{excerpt&&<div className="ow-excerpt">{excerpt}</div>}</div>
@@ -137,15 +140,11 @@ export function Dialog(props){
   const done=mode==='settings'&&modal.fromMenu?()=>open('menu',value):close
   const requestClose=()=>leave(done)
   async function insert(type){
-    const independent=!!((props.view.sideLayout??props.side)&&project.layout.sideIndependent)
-    const canvas=props.view[cameraKey(independent)]
-    const frames=projectFrames(project.layout,independent),sheet=canvas?.board||'main'
-    const board=project.layout.boards?.some(b=>b.id===sheet)?sheet:'main'
-    const active=frames.filter(x=>x.board===board)
+    const active=projectFrames(project.layout)
     const point={x:24,y:Math.max(0,...active.map(f=>f.y+f.height))+24}
-    const add=placeWidgets(type,{point,components:library.components,board,top:Math.max(0,...active.map(f=>f.z)),independent})
+    const add=placeWidgets(type,{point,components:library.components,top:Math.max(0,...active.map(f=>f.z))})
     const saved=await act({action:'layout',layout:{...project.layout,widgets:[...project.layout.widgets,...add]},reason:t('添加组件')})
-    open('jump',{widgetId:saved.layout.widgets.at(-1).id,side:independent})
+    open('jump',{widgetId:saved.layout.widgets.at(-1).id})
   }
   const resume=()=>{
     setConfirm(null)

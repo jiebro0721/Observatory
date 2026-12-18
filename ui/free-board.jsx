@@ -1,18 +1,17 @@
-import { boardLimit } from '../server/board-layout.js'
 import { widgetLimit } from '../server/template-plan.js'
 import { Icon } from './icons.jsx'
 import {
-  GRID, MAX_COORD, MAX_SIZE, arrangeFrames, bindRecords, boardsOf, bounds, changeLayer, clamp,
-  duplicateWidgets, expandGroups, fitView, groupBoxes, inMarquee, inView, marquee, miniMap, patchFrames,
-  placeWidgets, projectFrames, recordIdsOf, removeFrames, revealCamera, scaleFrames, selectFrames, toBoard, toScreen, transformFrames, zoomAt,
+  GRID, MAX_COORD, MAX_SIZE, arrangeFrames, bindRecords, bounds, changeLayer, clamp, composing,
+  duplicateWidgets, expandGroups, fitView, groupBoxes, inMarquee, inView, keyStep, marquee, miniMap, patchFrames,
+  frameView, placeInGap, placeWidgets, projectFrames, recordIdsOf, removeFrames, revealCamera, scaleFrames, selectFrames, toBoard, toScreen, transformFrames, zoomAt,
 } from './board-math.js'
 
 export const boardEnglish = {
-  '自由画板': 'Free board', '画板': 'Board', '切换画板': 'Switch board', '画板选项': 'Board options',
-  '添加画板': 'Add board', '重命名画板': 'Rename board', '画板名称': 'Board name', '删除画板': 'Delete board',
-  '删除这张空画板？': 'Delete this empty board?', '请先移走主区和侧栏中的组件': 'Move the main and sidebar widgets first',
-  '新建画板': 'New board', '移动到画板': 'Move to board', '主画板': 'Main board', '画板已满': 'Board limit reached',
-  '组件': 'Widget', '资料': 'Record', '资料卡': 'Cards', '路径图': 'Path', '时间线预设': 'Timeline preset', '便签': 'Note', '表格': 'Table',
+  '自由画板': 'Free board', '画板': 'Board', '画板选项': 'Board options',
+  '主区和侧栏共用内容与排版，视野各自保存。': 'The main tab and sidebar share content and layout. Each keeps its own view.',
+  '资料概览': 'Record overview', '阅读模式': 'Reading mode',
+  '连线': 'Connections', '放大查看': 'Zoom to view',
+  '组件': 'Widget', '资料': 'Record', '资料卡': 'Cards', '路径图': 'Path', '时间线': 'Timeline', '便签': 'Note', '表格': 'Table',
   '添加组件': 'Add widget', '添加资料': 'Add record', '面板预设': 'Panel presets', '组件库': 'Widget library',
   '个人预设': 'My presets', '点击添加或拖到画板': 'Click to add or drag onto the board',
   '这张画板还没有组件': 'This board is empty', '组件已隐藏': 'All widgets are hidden', '查看图层': 'View layers',
@@ -37,9 +36,8 @@ export const boardEnglish = {
   '上移一层': 'Bring forward', '下移一层': 'Send backward', '置于顶层': 'Bring to front', '置于底层': 'Send to back',
   '组件操作': 'Widget actions', '移动组件': 'Move widgets', '调整尺寸': 'Resize', '位置和尺寸': 'Position and size',
   '宽度': 'Width', '高度': 'Height', '重命名组件': 'Rename widget', '组件名称': 'Widget name', '移除组件': 'Remove widgets',
-  '移除选中的组件？资料仍会保留在工程中。': 'Remove the selected widgets? Records will stay in this project.',
+  '从预设移除选中的组件？': 'Remove the selected widgets from this preset?',
   '从主区和侧栏移除选中的组件？资料仍会保留在工程中。': 'Remove these widgets from both the main board and the sidebar? The records will stay in this project.',
-  '仅在侧栏隐藏': 'Hide in sidebar only',
   '选中的便签内容也会移除。': 'Selected notes will also be removed.', '先保存或取消笔记修改': 'Save or cancel note edits first',
   '复制': 'Copy', '粘贴': 'Paste', '创建副本': 'Duplicate', '已复制组件': 'Widgets copied',
   '编组': 'Group', '取消编组': 'Ungroup', '对齐与分布': 'Align and distribute',
@@ -49,6 +47,9 @@ export const boardEnglish = {
   '缩小': 'Zoom out', '放大': 'Zoom in', '实际大小': 'Actual size', '适配画板': 'Fit board', '聚焦选中组件': 'Fit selection',
   '缩略图': 'Minimap', '平移画板': 'Pan board', '框选组件': 'Select widgets', '网格吸附': 'Snap to grid',
   '智能吸附': 'Smart guides', '快捷键': 'Shortcuts', '按住空格拖动': 'Hold Space and drag', '缩放': 'Zoom',
+  '在 Mac 上用 ⌘ 代替 Ctrl。': 'On Mac, use ⌘ instead of Ctrl.', '首尾节点': 'First / last node',
+  '选择全部节点': 'Select all nodes', '编辑节点': 'Edit node', '保存节点': 'Save node', '移除节点或连线': 'Remove nodes or connection',
+  '添加起点': 'Start a path',
   '滚轮': 'Wheel', '多选': 'Multi-select', '单击': 'Click', '暂时关闭吸附': 'Bypass snapping',
   '拖动': 'Drag', '移动': 'Move', '方向键': 'Arrow keys', '拖动标题移动，双击改名': 'Drag to move, double-click to rename',
   '组件内容缩放范围为 25% 到 300%': 'Widget content can be scaled from 25% to 300%',
@@ -56,15 +57,15 @@ export const boardEnglish = {
   '恢复到 100%': 'Reset to 100%', '同时缩放组件和内容': 'Scale widget and content together', '拖动角点': 'Drag a corner',
   '拖动调整大小，按住 Shift 拖动可连同内容一起缩放': 'Drag to resize. Hold Shift while dragging to scale the contents too.',
   '拖动空白处': 'Drag empty space', '拖动空白处平移，按住 Shift 拖动可框选': 'Drag empty space to pan. Shift-drag to select widgets.',
-  '拖动任意位置平移': 'Drag anywhere to pan', '拖动空白处框选组件': 'Drag empty space to select widgets', '框选': 'Select',
+  '拖动任意位置平移': 'Drag anywhere to pan',
   '只改变内容大小，组件边框保持不动。': 'Change content size while keeping the frame in place.',
   '按住 Shift 拖动角点，可同时缩放组件和内容。': 'Shift-drag a corner to scale the widget and its contents together.',
 }
 
 const recordMime = 'application/x-observatory-records'
 const widgetMime = 'application/x-observatory-widget'
-const names = { cards: '资料卡', path: '路径图', timeline: '路径图', notes: '便签', table: '表格' }
-const icons = { cards: 'card', path: 'link', timeline: 'clock', notes: 'note', table: 'table' }
+const names = { cards: '资料卡', path: '路径图', timeline: '时间线', notes: '便签', table: '表格', overview: '资料概览' }
+const icons = { cards: 'card', path: 'link', timeline: 'clock', notes: 'note', table: 'table', overview: 'chart' }
 const alignments = { left: '左对齐', center: '水平居中', right: '右对齐', top: '顶部对齐', middle: '垂直居中',
   bottom: '底部对齐', spaceX: '水平等距', spaceY: '垂直等距' }
 const layers = { front: '置于顶层', up: '上移一层', down: '下移一层', back: '置于底层' }
@@ -80,9 +81,9 @@ const localPoint = (e, node) => {
   return { x: e.clientX - rect.left, y: e.clientY - rect.top }
 }
 
-function titleOf(w, t) {
+export function titleOf(w, t) {
   if (w.component) return w.title || w.component.title
-  const defaults = { timeline: '时间线', notes: '笔记', table: '对照表' }
+  const defaults = { notes: '笔记', table: '对照表' }
   if (w.title && w.title !== defaults[w.type] && w.title !== names[w.type]) return w.title
   return t(names[w.type] || '组件')
 }
@@ -115,7 +116,7 @@ function Popup({ anchor, size, label, close, children }) {
   </div>
 }
 
-function Overview({ frames, view, size, selected, onChange, t }) {
+function MiniMap({ frames, view, size, selected, onChange, t }) {
   const { transform, windowBox } = miniMap(frames, view, size, mapSize)
   const drag = React.useRef(null)
   function pan(e) {
@@ -153,22 +154,24 @@ function ContentZoom({frame,t,busy,resize,compact}) {
   </div>
 }
 
-function Frame({ frame, rank, selected, target, readOnly, busy, t, children, lock, menu, resize }) {
+function Frame({ frame, presentation, rank, selected, target, readOnly, busy, t, children, lock, menu, resize, reading, locate }) {
   const { widget, locked, id, group } = frame, title = titleOf(widget, t)
-  return <section className="fb-frame" style={{ ...cssBox(frame), zIndex: rank }} data-widget-id={id}
+  const {box,scale,compact}=presentation
+  return <section className="fb-frame" style={{ ...cssBox(box), zIndex: rank }} data-widget-id={id} data-compact={!reading&&compact}
     aria-label={title} tabIndex={-1} data-selected={selected} data-target={target} data-locked={locked}>
-    <div className="fb-head" title={readOnly ? title : t(locked ? '已锁定' : '拖动标题移动，双击改名')}>
+    {!reading&&<div className="fb-head" title={readOnly ? title : t(locked ? '已锁定' : '拖动标题移动，双击改名')}>
       <Icon name={group ? 'stack' : icons[widget.type] || 'grid'} size={15}/>
       <h3>{title}</h3>
-      {!readOnly&&!locked&&<ContentZoom {...{frame,t,busy,resize}} compact/>}
+      {!readOnly&&!locked&&selected&&<ContentZoom {...{frame,t,busy,resize}} compact/>}
       {locked && readOnly && <Icon name="lock" size={14}/>}
       {!readOnly && <>
-        <Tool aria-pressed={locked} label={t(locked ? '解锁组件' : '锁定组件')} icon={locked ? 'lock' : 'unlock'}
-          disabled={busy} onClick={() => lock([frame], !locked)}/>
+        {(locked||selected)&&<Tool aria-pressed={locked} label={t(locked ? '解锁组件' : '锁定组件')} icon={locked ? 'lock' : 'unlock'}
+          disabled={busy} onClick={() => lock([frame], !locked)}/>}
         <Tool label={t('组件操作')} data-popup="selection" icon="more" onClick={e => menu(e, frame)}/>
       </>}
-    </div>
-    <div className="fb-content" style={{zoom:frame.contentScale,'--fb-content-scale':frame.contentScale}}>{children}</div>
+    </div>}
+    {!reading&&compact&&<button type="button" className="fb-mini-open" aria-label={`${t('放大查看')} · ${title}`} onClick={()=>locate(frame)}><Icon name="expand" size={14}/><span>{t('放大查看')}</span></button>}
+    <div className="fb-content" style={{zoom:scale,'--fb-effective-scale':scale,'--fb-content-scale':frame.contentScale}}>{children}</div>
   </section>
 }
 
@@ -211,46 +214,65 @@ function SizeForm({ frame, t, busy, save }) {
 function Shortcuts({ t, readOnly }) {
   const shortcuts = [['平移画板', t('拖动空白处')], ['拖动任意位置平移', t('按住空格拖动')],
     ['多选', `Shift + ${t('单击')}`], ['框选组件', `Shift + ${t('拖动空白处')}`], ['选择全部组件', 'Ctrl + A'],
-    ['缩放', `Ctrl + ${t('滚轮')}`], ['适配画板', 'Ctrl + 0'], ['实际大小', 'Ctrl + 1'], ['取消当前操作', 'Esc'], ['查看快捷键', '?']]
+    ['缩放', `Ctrl + ${t('滚轮')} / + / −`], ['适配画板', 'Ctrl + 0'], ['实际大小', 'Ctrl + 1'], ['取消当前操作', 'Esc'], ['查看快捷键', '?']]
   if (!readOnly) shortcuts.push(['同时缩放组件和内容', `Shift + ${t('拖动角点')}`], ['暂时关闭吸附', `Alt + ${t('拖动')}`],
     ['微调位置', t('方向键')], ['移动 10 个单位', `⇧ + ${t('方向键')}`], ['放在画板中央', 'Enter'],
     ['复制', 'Ctrl + C'], ['粘贴', 'Ctrl + V'], ['创建副本', 'Ctrl + D'], ['编组', 'Ctrl + G'], ['取消编组', 'Ctrl + ⇧ + G'],
-    ['撤销', 'Ctrl + Z'], ['重做', 'Ctrl + Y'], ['重命名组件', 'F2'], ['移除组件', 'Delete'])
-  return <div className="fb-shortcuts">{shortcuts.map(([label, key]) => <div key={label}>{t(label)}<kbd>{key}</kbd></div>)}</div>
+    ['撤销', 'Ctrl + Z'], ['重做', 'Ctrl + Y / ⇧ + Ctrl + Z'], ['重命名组件', 'F2'], ['移除组件', 'Delete / ⌫'])
+  const path = [['首尾节点', 'Home / End'], ['选择全部节点', 'Ctrl + A']]
+  if (!readOnly) path.push(['添加起点', 'Enter'], ['编辑节点', 'F2'], ['保存节点', 'Ctrl + Enter / Ctrl + S'],
+    ['微调位置', t('方向键')], ['移动 10 个单位', `⇧ + ${t('方向键')}`], ['移除节点或连线', 'Delete / ⌫'])
+  const rows = items => items.map(([label, key]) => <div key={label}>{t(label)}<kbd>{key}</kbd></div>)
+  return <div className="fb-shortcuts"><span className="ob-meta">{t('在 Mac 上用 ⌘ 代替 Ctrl。')}</span>
+    <strong>{t('画板')}</strong>{rows(shortcuts)}<strong>{t('路径图')}</strong>{rows(path)}</div>
 }
 
-function useBoardView({ viewport, view, onView, frames, boards, side, setMenu, gesture }) {
+const padding = size => size.width < 500 ? 12 : 24
+function useBoardView({ viewport, view, onView, frames, setMenu, gesture, reading }) {
   const [size, setSize] = React.useState({ width: 0, height: 0 })
   const [camera, setCamera] = React.useState(() => ({
-    board: view?.board || 'main', x: view?.x ?? 24, y: view?.y ?? 24, zoom: view?.zoom || 1,
+    x: view?.x ?? 24, y: view?.y ?? 24, zoom: view?.zoom || 1,
     selected: view?.selected || [], grid: view?.grid ?? true, snap: view?.snap ?? true,
-    minimap: view?.minimap ?? false, sheets: view?.sheets || [],
+    minimap: view?.minimap ?? false,
   }))
   const current = React.useRef(camera), initialized = React.useRef(!!view?.zoom), lastJump = React.useRef(null)
-  const notify = React.useRef(onView)
+  const notify = React.useRef(onView), editingView = React.useRef(null)
   React.useLayoutEffect(() => { notify.current = onView }, [onView])
   const change = React.useCallback(patch => {
     const next = { ...current.current, ...patch }
     current.current = next
     setCamera(next)
-    notify.current?.(next)
+    if (!editingView.current) notify.current?.(next)
   }, [])
-  const switchBoard = (board, patch = {}) => {
-    const { x, y, zoom, selected, board: from, sheets } = current.current
-    if (board === from) { change(patch); return }
-    const saved = sheets.find(v => v.board === board)
-    const visible = frames.filter(f => f.board === board && !f.hidden)
-    const target = saved || { board, selected: [], ...fitView(bounds(visible), size) }
-    const history = sheets.filter(v => v.board !== from && v.board !== board && boards.some(b => b.id === v.board))
-    if (boards.some(b => b.id === from)) history.push({ board: from, x, y, zoom, selected })
-    change({ ...target, ...patch, sheets: history })
-  }
+  // Reading is a temporary camera on this same world. Keep the point in the
+  // middle of the canvas in view when the header and toolbars disappear.
+  React.useLayoutEffect(() => {
+    if (reading && !editingView.current) {
+      const saved = editingView.current = current.current, node = viewport.current
+      const width = node.clientWidth, height = node.clientHeight
+      if (size.width && size.height) {
+        const active = frames.filter(f => !f.hidden)
+        change(active.length && !active.some(f => inView(f, saved, size))
+          ? fitView(bounds(active), {width,height}, padding({width}))
+          : { x: saved.x + (width-size.width)/2, y: saved.y + (height-size.height)/2 })
+      }
+      node.focus({ preventScroll: true })
+    } else if (!reading && editingView.current) {
+      current.current = editingView.current
+      setCamera(current.current)
+      editingView.current = null
+    }
+  }, [reading])
   function locate(frame, nodeId) {
     setMenu(frame.hidden ? { kind: 'layers', x: 8, y: 8 } : null)
     // After unhiding a layer the previous render still has its hidden flag.
-    const sheet = frames.filter(f => f.board === frame.board).map(f => f.id === frame.id ? frame : f)
-    const selected = expandGroups(sheet, [frame.id])
-    switchBoard(frame.board, { selected, ...fitView(frame, size, side ? 12 : 24) })
+    const selected = expandGroups(frames.map(f => f.id === frame.id ? frame : f), [frame.id])
+    const fit=fitView(frame, size, padding(size))
+    // A very tall or narrow widget could remain a thumbnail even on its own.
+    // Make its top edge reachable at 1:1 instead of zooming to the same tile.
+    const inset=padding(size)
+    change({ selected, ...(frameView(frame,fit.zoom).compact
+      ? { zoom:1, x:Math.max(inset,(size.width-frame.width)/2)-frame.x, y:inset-frame.y } : fit) })
     if (!frame.hidden) requestAnimationFrame(() => {
       const section = [...(viewport.current?.querySelectorAll('.fb-frame') || [])].find(n => n.dataset.widgetId === frame.id)
       const node = nodeId && [...(section?.querySelectorAll('[data-path-node]') || [])].find(n => n.dataset.pathNode === nodeId)
@@ -267,27 +289,31 @@ function useBoardView({ viewport, view, onView, frames, boards, side, setMenu, g
     return () => observer.disconnect()
   }, [])
   React.useLayoutEffect(() => {
-    if (!size.width || !size.height) return
-    const board = boards.some(b => b.id === camera.board) ? camera.board : 'main'
-    if (!initialized.current || camera.board !== board) {
+    if (reading || !size.width || !size.height) return
+    if (!initialized.current) {
       initialized.current = true
-      const active = frames.filter(f => f.board === board && !f.hidden)
-      change({ board, selected: expandGroups(active, camera.selected), ...fitView(bounds(active), size, side ? 12 : 24) })
+      const active = frames.filter(f => !f.hidden)
+      change({ selected: expandGroups(active, camera.selected), ...fitView(bounds(active), size, padding(size)) })
     }
     if (!view?.jump) lastJump.current = null
     else if (lastJump.current !== view.jump) {
       lastJump.current = view.jump
+      const added = frames.filter(f => !f.hidden && view.jump.widgetIds?.includes(f.id))
+      if (added.length) {
+        change({ selected: [], ...fitView(bounds(added), size, padding(size)) })
+        return
+      }
       const target = frames.find(f => f.id === view.jump.widgetId)
       if (target) locate(target, view.jump.nodeId)
       else change({})
     }
-  }, [view?.jump, size, frames, camera.board, boards])
+  }, [view?.jump, size, frames, reading])
   React.useEffect(() => {
     const node = viewport.current
     function wheel(event) {
-      if (event.defaultPrevented || event.target.closest('.fb-popup,.fb-map')) return
+      if (event.defaultPrevented || event.target.closest('.fb-popup,.fb-map,.ow-inspector')) return
       if (gesture.current) { event.preventDefault(); return }
-      if (nativeControl(event.target)) {
+      if (!editingView.current && nativeControl(event.target)) {
         if (event.ctrlKey || event.metaKey) event.preventDefault()
         return
       }
@@ -304,18 +330,17 @@ function useBoardView({ viewport, view, onView, frames, boards, side, setMenu, g
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
   }, [change])
-  return { size, camera, change, switchBoard, locate }
+  // Use the original scale on the very first frame back, before the parent
+  // restores each widget's scroll offsets in its layout effect.
+  return { size, camera: !reading && editingView.current ? editingView.current : camera, change, locate }
 }
 
-export function FreeBoard({ t, project, library, readOnly, side, independent, renderWidget, act, open, dirty, mayLeaveField,
-  view, onView, onDropRecords, designing, placing, onCancelPlace }) {
-  const separate = !!(side && independent)
-  return <Board key={`${project.id}.${separate}`} independent={separate} {...{ t, project, library, readOnly, side,
-    renderWidget, act, open, dirty, mayLeaveField, view, onView, onDropRecords, designing, placing, onCancelPlace }}/>
+export function FreeBoard(props) {
+  return <Board key={props.project.id} {...props} readOnly={!!(props.readOnly || props.reading)}/>
 }
 
-function Board({ t, project, library, readOnly, side, independent, renderWidget, act, open, dirty, mayLeaveField,
-  view, onView, onDropRecords, designing, placing, onCancelPlace }) {
+function Board({ t, project, library, readOnly, renderWidget, act, open, dirty,
+  view, onView, onDropRecords, designing, placing, onCancelPlace, children, viewTools, reading = false }) {
   const { layout, records = [] } = project, components = library?.components || []
   const viewport = React.useRef(null), pending = React.useRef(false), gesture = React.useRef(null)
   const mounted = React.useRef(true)
@@ -324,22 +349,18 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     return () => { mounted.current = false }
   }, [])
   const [busy, setBusy] = React.useState(false), [menu, setMenu] = React.useState(null)
-  const [hand, setHand] = React.useState(false), [space, setSpace] = React.useState(false)
-  const [boxMode, setBoxMode] = React.useState(false)
+  const [space, setSpace] = React.useState(false)
   const [over, setOver] = React.useState(null), [preview, setPreview] = React.useState(null)
   const [clipboard, setClipboard] = React.useState(null), [notice, setNotice] = React.useState('')
   const memoryKey = `obv.recordDrop.${project.id}`
   const [remembered, setRemembered] = React.useState(() => {
     try { return localStorage.getItem(memoryKey) } catch { return null }
   })
-  const frames = React.useMemo(() => projectFrames(layout, independent), [layout, independent])
-  const boards = React.useMemo(() => boardsOf(layout, `${t('画板')} 1`), [layout, t])
-  const { size, camera, change, switchBoard, locate } = useBoardView({ viewport, view, onView, frames, boards, side, setMenu, gesture })
-  const { board, zoom } = camera, sheet = boards.find(b => b.id === board) || boards[0]
-  const all = React.useMemo(() => frames.filter(f => f.board === board), [frames, board])
+  const all = React.useMemo(() => projectFrames(layout), [layout])
+  const { size, camera, change, locate } = useBoardView({ viewport, view, onView, frames: all, setMenu, gesture, reading })
+  const { zoom } = camera
   const visible = React.useMemo(() => all.filter(f => !f.hidden), [all])
-  const contents = React.useMemo(() => visible.map(f => renderWidget(f.widget)), [visible, renderWidget])
-  const selected = preview?.selected || expandGroups(visible, camera.selected)
+  const selected = reading ? [] : preview?.selected || expandGroups(visible, camera.selected)
   const picked = visible.filter(f => selected.includes(f.id))
   const locked = picked.some(f => f.locked), editable = !readOnly && !busy
   const hasNote = items => items.some(f => f.widget.type === 'notes')
@@ -347,6 +368,7 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
   const moving = preview?.frames || picked, selection = bounds(moving)
   const shown = preview?.frames ? visible.map(f => moving.find(m => m.id === f.id) || f) : visible
   const display = preview?.camera || camera
+  const contents = React.useMemo(()=>visible.map(f=>renderWidget(f.widget,frameView(f,zoom).scale)),[visible,renderWidget,zoom])
   const order = [...visible].sort((a, b) => a.z - b.z)
   const top = Math.max(0, ...all.map(f => f.z))
   const placingRecords = !!(!readOnly && !designing && placing?.length)
@@ -354,32 +376,33 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
   const historyBlocked = !editable || !!dirty
   const canUndo = !historyBlocked && !!project.history?.length
   const canRedo = !historyBlocked && !!project.redo?.length
-  const options = ['cards', 'path', 'table', 'notes', 'timeline'].map(id => ({
-    id, title: t(id === 'timeline' ? '时间线预设' : names[id]), icon: icons[id],
+  const options = ['cards', 'path', 'table', 'notes', 'timeline', 'overview'].map(id => ({
+    id, title: t(names[id]), icon: icons[id],
   }))
   const personal = components.map(c => ({ id: c.id, title: c.title, icon: icons[c.kind] || 'grid' }))
   const recordOptions = [{ id: 'individual', title: t('独立卡片'), icon: 'card' },
-    { id: 'cards', title: t('组合为一组资料卡'), icon: 'stack' }, ...options.slice(1, 3)]
-  const fit = (items = visible) => change(fitView(bounds(items), size, side ? 12 : 24))
+    { id: 'cards', title: t('组合为一组资料卡'), icon: 'stack' }, ...options.filter(o => ['path','table','overview'].includes(o.id))]
+  const fit = (items = visible) => change(fitView(bounds(items), size, padding(size)))
   const outside = !!(size.width && size.height && visible.length && !visible.some(f => inView(f, camera, size)))
   const scale = target => change(zoomAt(camera, middle(size), target))
   const focus = () => viewport.current?.focus({ preventScroll: true })
   const close = () => { setMenu(null); focus() }
   const launch = key => { close(); open(key) }
   const boardPoint = e => localPoint(e, viewport.current)
-  function popup(kind, data = {}) { setMenu({ x: 8, y: 8, ...data, kind }) }
+  function popup(kind, data = {}) {
+    setMenu({ x: 8, y: 8, ...data, kind, revision: project.revision, selected })
+  }
   function toggle(kind) {
     if (menu?.kind === kind) close()
     else popup(kind)
   }
   React.useLayoutEffect(() => {
-    if (placingRecords) {
-      setMenu(null)
-      setHand(false)
-      setBoxMode(false)
-      focus()
-    }
+    if (placingRecords) { setMenu(null); focus() }
   }, [placementKey])
+  React.useLayoutEffect(() => {
+    cancelGesture()
+    setPreview(null); setSpace(false); setOver(null); setMenu(null); setNotice('')
+  }, [reading])
   function remember(choice) {
     setRemembered(choice)
     try {
@@ -412,7 +435,7 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     if (saved && !keepOpen) close()
     return saved
   }
-  const geometry = (changes, reason, keepOpen) => changes.length && save(patchFrames(layout, changes, independent), reason, keepOpen)
+  const geometry = (changes, reason, keepOpen) => changes.length && save(patchFrames(layout, changes), reason, keepOpen)
   function resize(frame,contentScale){
     if(!editable||frame.locked||!Number.isFinite(contentScale)||frame.contentScale===contentScale)return
     return geometry([{id:frame.id,contentScale}], '缩放组件内容',true)
@@ -439,7 +462,7 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
       if (readOnly || frame.locked || busy) return
       const saved = await hide([frame], false)
       if (!saved?.layout) return
-      frame = projectFrames(saved.layout, independent).find(f => f.id === frame.id)
+      frame = projectFrames(saved.layout).find(f => f.id === frame.id)
       if (!frame || frame.hidden) return
     } else if (modifying(event)) {
       change({ selected: selectFrames(visible, selected, [frame.id], true) })
@@ -451,12 +474,6 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     if (locked || (clear ? !picked.some(f => f.group) : groupBoxes(picked).length < 2)) return
     const group = clear ? '' : freshId()
     geometry(picked.map(f => ({ id: f.id, group })), clear ? '取消编组' : '编组')
-  }
-  async function moveTo(board) {
-    if (locked || !board) return
-    if (await geometry(picked.map(f => ({ ...f, board })), '移动到画板')) {
-      switchBoard(board, { selected, ...fitView(bounds(picked), size) })
-    }
   }
   async function remove() {
     if (unsavedNote || locked || !picked.length) return
@@ -471,28 +488,10 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     event.preventDefault()
     const title = menu.text.trim()
     if (!title || !editable) return
-    if (menu.kind === 'rename') {
-      const widget = layout.widgets.find(w => w.id === menu.id)
-      if (!widget || widget.locked || titleOf(widget, t) !== menu.original) { setNotice(t('画板已更新，请重试')); return }
-      const widgets = layout.widgets.map(w => w === widget ? { ...w, title } : w)
-      await save({ ...layout, widgets }, '重命名组件')
-    } else if (menu.kind === 'newBoard') {
-      const id = freshId()
-      if (await save({ ...layout, boards: [...boards, { id, title }] }, '添加画板')) {
-        switchBoard(id, { selected: [], ...fitView(null, size) })
-      }
-    } else {
-      if (sheet.title !== menu.original) { setNotice(t('画板已更新，请重试')); return }
-      await save({ ...layout, boards: boards.map(b => b.id === board ? { ...b, title } : b) }, '重命名画板')
-    }
-  }
-  const canDeleteBoard = board !== 'main' && !layout.widgets.some(w => w.board === board || w.side?.board === board)
-  async function deleteBoard() {
-    if (canDeleteBoard && await save({ ...layout, boards: boards.filter(b => b.id !== board) }, '删除画板')) switchBoard('main')
-  }
-  function newBoard() {
-    if (boards.length >= boardLimit) { setNotice(t('画板已满')); return }
-    popup('newBoard', { text: `${t('画板')} ${boards.length + 1}` })
+    const widget = layout.widgets.find(w => w.id === menu.id)
+    if (!widget || widget.locked || titleOf(widget, t) !== menu.original) { setNotice(t('画板已更新，请重试')); return }
+    const widgets = layout.widgets.map(w => w === widget ? { ...w, title } : w)
+    await save({ ...layout, widgets }, '重命名组件')
   }
   function copy() {
     if (!picked.length) return
@@ -508,25 +507,26 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     }
     const saved = await save({ ...layout, widgets: [...layout.widgets, ...widgets] }, reason)
     if (!saved?.layout) return
-    const added = projectFrames(saved.layout, independent).slice(layout.widgets.length)
+    const added = projectFrames(saved.layout).slice(layout.widgets.length)
     const ids = added.map(f => f.id)
-    change({ selected: ids, ...revealCamera(camera, bounds(added), size, side ? 12 : 24) })
+    change({ selected: ids, ...revealCamera(camera, bounds(added), size, padding(size)) })
     return ids
   }
   async function paste(duplicate = false) {
     const source = duplicate ? picked : clipboard?.frames
     if (!source?.length || !editable) return
-    if (!source.every(f => frames.some(item => item.id === f.id))) { setNotice(t('画板已更新，请重试')); return }
+    if (!source.every(f => all.some(item => item.id === f.id))) { setNotice(t('画板已更新，请重试')); return }
     const count = duplicate ? 1 : clipboard.count + 1
     const offset = { x: 24 * count, y: 24 * count }
-    const items = duplicateWidgets(source, { board, top, independent, offset, newId: freshId })
+    const items = duplicateWidgets(source, { top, offset, newId: freshId })
     if (await append(items, duplicate ? '创建副本' : '粘贴') && !duplicate) setClipboard({ ...clipboard, count })
   }
   async function insert(choice, point, ids, store = false) {
     if (!editable || (designing && ids)) return
     if (ids && recordIdsOf(ids, records).length !== ids.length) { setNotice(t('请选择当前工程中的资料')); return }
-    const widgets = placeWidgets(choice, { point, center: toBoard(middle(size), camera), offset: ids ? 0 : visible.length % 5 * GRID,
-      ids, components, board, top, independent })
+    const widgets = placeWidgets(choice, { point, center: toBoard(middle(size), camera),
+      ids, components, top })
+    if(!point&&!ids)widgets[0]=placeInGap(widgets[0],visible,camera,size)
     const added = await append(widgets, ids ? '放置资料' : '添加组件')
     if (added && ids) {
       if (store) remember(choice)
@@ -563,7 +563,7 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
   }
   function dragOver(e) {
     const types = e.dataTransfer.types
-    if (!editable || (!types.includes(widgetMime) && (designing || !types.includes(recordMime)))) return
+    if (!editable || e.target.closest('.ow-inspector') || (!types.includes(widgetMime) && (designing || !types.includes(recordMime)))) return
     e.preventDefault()
     e.stopPropagation()
     const id = types.includes(recordMime) && e.target.closest('.fb-frame')?.dataset.widgetId
@@ -572,7 +572,7 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
   }
   function drop(e) {
     setOver(null)
-    if (!editable) return
+    if (!editable || e.target.closest('.ow-inspector')) return
     const type = e.dataTransfer.getData(widgetMime), ids = e.dataTransfer.getData(recordMime)
     if (!type && !ids) return
     e.preventDefault()
@@ -587,13 +587,14 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     popup('selection', boardPoint(event))
   }
   function begin(event) {
-    if (gesture.current || ![0, 1].includes(event.button) || event.target.closest('.fb-map,.fb-popup,.fb-empty button')) return
+    if (gesture.current || ![0, 1].includes(event.button) || event.target.closest('.fb-map,.fb-popup,.fb-empty button,.ow-inspector')) return
     const point = boardPoint(event), world = toBoard(point, camera)
     const id = event.target.closest('.fb-frame')?.dataset.widgetId
     const edge = event.target.closest('[data-resize]')?.dataset.resize
-    const forcePan = event.button === 1 || space || (hand && !placingRecords)
+    const forcePan = event.button === 1 || space
     const background = !id && !edge && !nativeControl(event.target)
-    const pan = forcePan || placingRecords || (background && !boxMode && !modifying(event))
+    const pan = forcePan || placingRecords || (background && (reading || !modifying(event)))
+    if (reading && !pan) return
     if (!pan && (event.target.closest('.fb-content') || nativeControl(event.target))) return
     if (!pan && busy) return
     if (event.pointerType === 'mouse' && event.detail > 1) return
@@ -650,7 +651,7 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     if (start?.pointer !== event.pointerId) return
     const result = updateGesture(event, start)
     gesture.current = null
-    if (start.camera.board !== board || start.placementKey !== placementKey) { setPreview(null); return }
+    if (start.placementKey !== placementKey) { setPreview(null); return }
     if (start.kind === 'place' && !result) {
       if (project.revision !== start.revision) setNotice(t('画板已更新，请重试'))
       else await placeRecords(placing, start.point, start.id, start.alt || event.altKey)
@@ -662,12 +663,12 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
       }
     } else if (result?.camera) change({ x: result.camera.x, y: result.camera.y })
     else if (result?.rect) change({ selected: result.selected })
-    else if (!start.toggle && (start.kind === 'box'||start.kind==='pan'&&!start.forcePan)) change({ selected: [] })
+    else if (!reading && !start.toggle && (start.kind === 'box'||start.kind==='pan'&&!start.forcePan)) change({ selected: [] })
     else if (!start.toggle && start.kind === 'frame' && start.id) change({ selected: expandGroups(visible, [start.id]) })
     setPreview(null)
   }
   function doubleClick(e) {
-    if (!editable || placingRecords || hand || space || nativeControl(e.target) || e.target.closest('.fb-content,.fb-popup,.fb-map,.fb-handle')) return
+    if (!editable || placingRecords || space || nativeControl(e.target) || e.target.closest('.fb-content,.fb-popup,.fb-map,.fb-handle')) return
     const id = e.target.closest('.fb-frame')?.dataset.widgetId
     if (id) rename(visible.find(f => f.id === id))
     else {
@@ -676,24 +677,30 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     }
   }
   function onKey(e) {
-    if (e.defaultPrevented || e.nativeEvent.isComposing || e.target.closest('.fb-content')) return
+    if (e.defaultPrevented || composing(e)) return
+    if (e.target.closest('.ow-modes,.ow-read-mode,.fb-view-tools,.ow-inspector')) return
     const command = e.metaKey || e.ctrlKey, key = e.key.toLowerCase()
+    const zoomKey = command && ['=', '+', '-', '0', '1'].includes(key)
+    if (reading && !zoomKey && key !== ' ') return
+    // Inside a path, selection and editing belong to the diagram. Only board
+    // history, zoom and help should bubble out of an idle diagram.
+    if (!reading && e.target.closest('.fb-content') && (!e.target.closest('.op-path') ||
+      !(zoomKey || key === '?' || (command && (key === 'z' || key === 'y'))))) return
     const stop = () => { e.preventDefault(); e.stopPropagation() }
     if (key === 'escape') {
       if (gesture.current) cancelGesture()
       else if (menu) close()
       else if (placingRecords) onCancelPlace?.()
-      else if (hand) setHand(false)
-      else if (boxMode) setBoxMode(false)
       else if (selected.length) change({ selected: [] })
       else return
       stop()
       return
     }
-    if (gesture.current || e.target.closest('input,textarea,select,[contenteditable="true"],.fb-popup')) return
+    if (gesture.current || e.target.closest('input,textarea,select,[contenteditable="true"],.fb-popup') ||
+      (e.altKey && !(placingRecords && key === 'enter'))) return
     if (key === '?' && !command && !e.altKey) { stop(); if (!e.repeat) toggle('shortcuts'); return }
-    if (key === ' ' && !e.target.closest('button')) { stop(); setSpace(true); return }
-    if (command && ['=', '+', '-', '0', '1'].includes(key)) {
+    if (key === ' ' && !command && !e.target.closest('button')) { stop(); setSpace(true); return }
+    if (zoomKey) {
       stop()
       if (key === '0') fit()
       else scale(key === '1' ? 1 : zoom * (key === '-' ? .8 : 1.25))
@@ -706,6 +713,7 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
       }
       return
     }
+    if (e.shiftKey && command && key !== 'z' && key !== 'g') return
     if (command && key === 'a') { stop(); change({ selected: visible.map(f => f.id) }); return }
     if (readOnly) return
     if (command && ['z', 'y', 'd', 'g', 'v', 'c'].includes(key)) {
@@ -720,24 +728,22 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
       return
     }
     if (!picked.length || locked || busy || command || e.altKey || nativeControl(e.target)) return
-    if (key === 'f2' && picked.length === 1) { stop(); rename(picked[0]); return }
-    if (key === 'delete' || key === 'backspace') { stop(); popup('remove'); return }
-    const direction = { arrowup: [0, -1], arrowdown: [0, 1], arrowleft: [-1, 0], arrowright: [1, 0] }[key]
-    if (direction) {
+    if (!e.shiftKey && key === 'f2' && picked.length === 1) { stop(); rename(picked[0]); return }
+    if (!e.shiftKey && (key === 'delete' || key === 'backspace')) { stop(); if (!e.repeat) popup('remove'); return }
+    const delta = keyStep(e)
+    if (delta) {
       stop()
-      const step = e.shiftKey ? 10 : 1
-      const moved = transformFrames(picked, { x: direction[0] * step, y: direction[1] * step }).frames
+      const moved = transformFrames(picked, delta).frames
       geometry(moved, '移动组件').then(saved => {
         if (saved && size.width && size.height && !moved.some(f => inView(f, camera, size)))
-          change(revealCamera(camera, bounds(moved), size, side ? 12 : 24))
+          change(revealCamera(camera, bounds(moved), size, padding(size)))
       })
     }
   }
 
   const popupNames = {
     insert: '添加组件', placement: '放置资料', settings: '画板选项', layers: '图层', selection: '组件操作',
-    size: '位置和尺寸', rename: '重命名组件', remove: '移除组件', newBoard: '新建画板', boardTitle: '重命名画板',
-    deleteBoard: '删除画板', shortcuts: '快捷键',
+    size: '位置和尺寸', rename: '重命名组件', remove: '移除组件', shortcuts: '快捷键',
   }
   function palette(items, placement, limitCards = false) {
     return <div className="fb-list fb-palette">{items.map(({ id, title, icon }) =>
@@ -782,11 +788,6 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
             <Tool key={action} label={t(label)} disabled={locked || busy || (action.startsWith('space') && count < 3)}
               onClick={() => geometry(arrangeFrames(picked, action), label)}>{t(label)}</Tool>)}</div>
         </>}
-        {boards.length > 1 && <select className="ob-field" value="" disabled={locked || busy} aria-label={t('移动到画板')}
-          onChange={event => moveTo(event.target.value)}>
-          <option disabled value="">{t('移动到画板')}</option>
-          {boards.filter(b => b.id !== board).map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
-        </select>}
         <div className="fb-grid">
           <Tool icon={locked ? 'unlock' : 'lock'} label={t(locked ? '解锁组件' : '锁定组件')} disabled={busy}
             onClick={() => lock(picked, !locked)}>{t(locked ? '解锁组件' : '锁定组件')}</Tool>
@@ -798,6 +799,9 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
   }
   function popupContents() {
     const kind = menu.kind
+    if ((kind === 'size' || kind === 'remove') && (project.revision !== menu.revision ||
+      menu.selected.length !== selected.length || menu.selected.some(id => !selected.includes(id))))
+      return <p role="alert">{t('画板已更新，请重试')}</p>
     if (kind === 'layers') return <LayerList frames={readOnly ? visible : all} {...{ t, readOnly, busy, lock, hide, selected, locate: locateWidget }}/>
     if (kind === 'shortcuts') return <Shortcuts t={t} readOnly={readOnly}/>
     if (kind === 'selection') return picked.length ? selectionTools() : null
@@ -816,12 +820,8 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
       </>
     }
     if (kind === 'settings') return <div className="fb-list">
+      {!designing && <span className="ob-meta">{t('主区和侧栏共用内容与排版，视野各自保存。')}</span>}
       {!readOnly && <>
-        <Tool icon="plus" label={t('添加画板')} disabled={busy} onClick={newBoard}>{t('添加画板')}</Tool>
-        <Tool icon="edit" label={t('重命名画板')} disabled={busy}
-          onClick={() => popup('boardTitle', { text: sheet.title, original: sheet.title })}>{t('重命名画板')}</Tool>
-        {board !== 'main' && <Tool icon="trash" label={t(canDeleteBoard ? '删除画板' : '请先移走主区和侧栏中的组件')}
-          disabled={!canDeleteBoard || busy} onClick={() => popup('deleteBoard')}>{t('删除画板')}</Tool>}
         {!designing && <Tool icon="columns" label={t('面板预设')} onClick={() => launch('templates')}>{t('面板预设')}</Tool>}
         {clipboard && <Tool label={t('粘贴')} icon="copy" disabled={busy} onClick={() => paste()}>{t('粘贴')}</Tool>}
         <div className="fb-grid">
@@ -834,33 +834,31 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
       </>}
       <Tool label={t('快捷键')} onClick={() => popup('shortcuts')}>{t('快捷键')}</Tool>
     </div>
-    if (kind === 'remove' || kind === 'deleteBoard') {
-      const removing = kind === 'remove'
+    if (kind === 'remove') {
       return <>
-        <p>{t(removing ? layout.sideIndependent ? '从主区和侧栏移除选中的组件？资料仍会保留在工程中。' : '移除选中的组件？资料仍会保留在工程中。' : '删除这张空画板？')}</p>
-        {removing&&independent&&<button type="button" className="ob-btn" disabled={busy||locked} onClick={()=>hide(picked,true)}>{t('仅在侧栏隐藏')}</button>}
-        {removing && picked.some(f => f.widget.type === 'notes' && f.widget.content) && <p>{t('选中的便签内容也会移除。')}</p>}
-        {removing && unsavedNote && <p>{t('先保存或取消笔记修改')}</p>}
+        <p>{t(designing ? '从预设移除选中的组件？' : '从主区和侧栏移除选中的组件？资料仍会保留在工程中。')}</p>
+        {picked.some(f => f.widget.type === 'notes' && f.widget.content) && <p>{t('选中的便签内容也会移除。')}</p>}
+        {unsavedNote && <p>{t('先保存或取消笔记修改')}</p>}
         <div className="fb-grid"><button className="ob-btn" type="button" onClick={close}>{t('取消')}</button>
-          <button className="ob-btn fb-remove" type="button" disabled={busy || (removing && (unsavedNote || locked))}
-            onClick={removing ? remove : deleteBoard}>{t(removing ? '移除' : '删除画板')}</button></div>
+          <button className="ob-btn fb-remove" type="button" disabled={busy || unsavedNote || locked || !picked.length}
+            onClick={remove}>{t('移除')}</button></div>
       </>
     }
     return <form className="fb-list" onSubmit={saveTitle}>
-      <input className="ob-field" aria-label={t(kind === 'rename' ? '组件名称' : '画板名称')} autoFocus required maxLength={64}
+      <input className="ob-field" aria-label={t('组件名称')} autoFocus required maxLength={64}
         onFocus={e => e.target.select()} value={menu.text} onChange={e => setMenu({ ...menu, text: e.target.value })}
-        onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }}/>
+        onKeyDown={e => { if (e.key === 'Enter' && composing(e)) e.preventDefault() }}/>
       <button className="ob-btn ob-primary" type="submit" disabled={!menu.text.trim() || busy}>{t('保存')}</button>
     </form>
   }
 
   const grid = GRID * display.zoom
-  const spaceBetween = grid * 2 ** Math.max(0, Math.ceil(Math.log2(8 / grid)))
-  const gridStyle = camera.grid ? {
+  const spaceBetween = grid * 2 ** Math.max(0, Math.ceil(Math.log2(14 / grid)))
+  const gridStyle = !reading && camera.grid ? {
     backgroundSize: `${spaceBetween}px ${spaceBetween}px`,
     backgroundPosition: `${display.x - spaceBetween / 2}px ${display.y - spaceBetween / 2}px`,
   } : { backgroundImage: 'none' }
-  const aim = placingRecords ? 'place' : hand || space ? 'hand' : boxMode ? 'select' : 'auto'
+  const aim = placingRecords ? 'place' : space ? 'hand' : 'auto'
   const showHandles = !readOnly && !locked && !preview?.rect && !placingRecords && selection
   const percentage = `${Number((display.zoom * 100).toFixed(display.zoom < .01 ? 3 : 0))}%`
   return <div className="fb-board" aria-label={t('自由画板')} aria-busy={busy} role="region" onKeyDown={onKey} data-readonly={!!readOnly}
@@ -869,38 +867,36 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
     onPointerDownCapture={e => {
       if (menu && !e.target.closest('.fb-popup,[data-popup]')) setMenu(null)
     }}>
-    <div className="fb-bar fb-top">
-      <select className="ob-field fb-switch" aria-label={t('切换画板')} value={board} title={sheet.title}
-        onChange={e => { if (mayLeaveField && !mayLeaveField()) return; close(); switchBoard(e.target.value) }}>
-        {boards.map(b => <option value={b.id} key={b.id}>{b.title}</option>)}
-      </select>
+    {!reading&&<div className="fb-bar fb-top" role="group" aria-label={t('画板')}>
+      {children}
       {!readOnly && <>
-        <Tool className="fb-wide" icon="plus" label={t('添加画板')} disabled={busy} onClick={newBoard}/>
         <Tool className="fb-add" icon="plus" label={t('添加组件')} data-popup="insert" aria-expanded={menu?.kind === 'insert'}
           disabled={busy} onClick={() => toggle('insert')}>{t('组件')}</Tool>
-        {!designing && <Tool icon="book" label={t('添加资料')} onClick={() => launch('record')}>{t('资料')}</Tool>}
+        {!designing && <Tool icon="plus" label={t('添加资料')} onClick={() => launch('record')}>{t('资料')}</Tool>}
       </>}
       <span className="fb-spacer"/>
       {!readOnly && <>
-        <Tool className="fb-wide" icon="undo" label={t('撤销')} disabled={!canUndo} onClick={() => history('undo')}/>
-        <Tool className="fb-wide fb-redo" icon="undo" label={t('重做')} disabled={!canRedo} onClick={() => history('redo')}/>
+        <Tool className="fb-history" icon="undo" label={t('撤销')} disabled={!canUndo} onClick={() => history('undo')}/>
+        <Tool className="fb-history fb-redo" icon="undo" label={t('重做')} disabled={!canRedo} onClick={() => history('redo')}/>
         {!designing && <Tool className="fb-wide" icon="columns" label={t('面板预设')} onClick={() => launch('templates')}>{t('面板预设')}</Tool>}
       </>}
       <Tool icon="stack" label={t('图层')} data-popup="layers" aria-expanded={menu?.kind === 'layers'} onClick={() => toggle('layers')}/>
       <Tool icon="more" label={t('画板选项')} data-popup="settings" aria-expanded={menu?.kind === 'settings'} onClick={() => toggle('settings')}/>
-    </div>
+      {viewTools&&<div className="fb-view-tools">{viewTools}</div>}
+    </div>}
     {placingRecords && <div className="fb-placing" role="status">
       <span>{placing.length} {t('条资料')}<span className="fb-wide"> · {t('点击空白处放置，或点组件加入资料。拖动可平移。')}</span></span>
       <Tool label={t('放在画板中央')} disabled={busy} onClick={e => placeRecords(placing, null, null, e.altKey)}>{t('放在画板中央')}</Tool>
       <Tool label={t('取消')} icon="close" onClick={() => { close(); onCancelPlace?.() }}><span className="fb-wide">{t('取消')}</span></Tool>
     </div>}
-    <div className="fb-viewport" ref={viewport} tabIndex={0} aria-label={t('自由画板')} style={gridStyle}
+    <div className="fb-viewport" ref={viewport} tabIndex={0} aria-label={t(reading?'阅读模式':'自由画板')} style={gridStyle}
+      aria-keyshortcuts={'Control+0 Meta+0 Control+1 Meta+1' + (reading ? ' Escape' : ' Control+a Meta+a') + (readOnly ? '' : ' F2 Delete Backspace Control+z Meta+z Control+Shift+z Meta+Shift+z')}
       data-board-zoom={display.zoom} data-aim={aim} data-dragging={!!preview} data-over={over === 'board'}
       onPointerDownCapture={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={cancelGesture}
       onLostPointerCapture={cancelGesture} onDoubleClick={doubleClick} onDragOver={dragOver} onDrop={drop}
       onDropCapture={() => setOver(null)} onDragEndCapture={() => setOver(null)}
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(null) }}>
-      {outside && !preview && !menu && !placingRecords && <div className="fb-empty">
+      {!reading && outside && !preview && !menu && !placingRecords && <div className="fb-empty">
         <strong>{t('组件在当前视野之外')}</strong>
         <button className="ob-btn ob-primary" type="button" onClick={() => { fit(); focus() }}>
           <Icon name="expand" size={15}/>{t('找回画板上的组件')}<kbd>Ctrl + 0</kbd>
@@ -919,9 +915,9 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
           </div>
         </>}
       </div>}
-      <div className="fb-world" style={{ transform: `translate(${display.x}px,${display.y}px) scale(${display.zoom})` }}>
-        {shown.map((frame, index) => <Frame key={frame.id} frame={frame} rank={order.indexOf(visible[index])}
-          selected={selected.includes(frame.id)} target={over === frame.id} menu={selectForMenu} {...{ t, readOnly, busy, lock, resize }}>
+      <div className="fb-world" style={{ transform: `translate(${display.x}px,${display.y}px)` }}>
+        {shown.map((frame, index) => <Frame key={frame.id} frame={frame} presentation={frameView(frame,display.zoom)} rank={order.indexOf(visible[index])}
+          selected={selected.includes(frame.id)} target={over === frame.id} menu={selectForMenu} {...{ t, readOnly, busy, lock, resize, reading, locate }}>
           {contents[index]}
         </Frame>)}
       </div>
@@ -932,33 +928,25 @@ function Board({ t, project, library, readOnly, side, independent, renderWidget,
       {preview?.rect && <div className="fb-marquee" style={cssBox(toScreen(preview.rect, display))}/>}
       {preview?.guides?.x != null && <i className="fb-guide" style={{ left: preview.guides.x * zoom + display.x, top: 0, height: '100%' }}/>}
       {preview?.guides?.y != null && <i className="fb-guide" style={{ top: preview.guides.y * zoom + display.y, left: 0, width: '100%' }}/>}
-      {camera.minimap && !!shown.length && !!size.width && !!size.height && <Overview frames={shown} view={display}
+      {!reading && camera.minimap && !!shown.length && !!size.width && !!size.height && <MiniMap frames={shown} view={display}
         size={size} selected={selected} onChange={change} t={t}/>}
-      {menu && <Popup key={menu.kind} anchor={menu} size={size} label={t(popupNames[menu.kind])}
+      {!reading && menu && <Popup key={menu.kind} anchor={menu} size={size} label={t(popupNames[menu.kind])}
         close={{ label: t('关闭'), run: close }}>{popupContents()}</Popup>}
-      {notice && <div role="status" className="fb-notice">{notice}</div>}
+      {!reading && notice && <div role="status" className="fb-notice">{notice}</div>}
     </div>
-    <div className="fb-bar fb-bottom">
-      <Tool label={t('拖动任意位置平移')} aria-pressed={hand || space} disabled={placingRecords}
-        onClick={() => { setHand(!hand); setBoxMode(false) }}>
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8c0 4-2 7-7 7-3 0-4.5-1.7-6-4l-3-5c-1-1.7 1-3 2.4-1.7z"/>
-        </svg>
-      </Tool>
-      <Tool label={t('框选组件')} aria-pressed={boxMode} disabled={placingRecords}
-        onClick={() => {setHand(false);setBoxMode(!boxMode)}}><Icon name="marquee" size={15}/><span className="fb-wide">{t('框选')}</span></Tool>
+    {!reading&&<div className="fb-bar fb-bottom">
       {picked.length > 0 && <Tool icon="settings" data-popup="selection" label={t('组件操作')} aria-expanded={menu?.kind === 'selection'}
         onClick={() => toggle('selection')}><span className="fb-wide">{t('已选')}</span>{picked.length}</Tool>}
       <span className="fb-spacer"/>
       {!placingRecords&&<button type="button" className="fb-pan-hint ob-meta" data-popup="shortcuts" aria-label={t('查看快捷键')}
         aria-expanded={menu?.kind === 'shortcuts'} title={t('查看快捷键')} onClick={() => toggle('shortcuts')}>
-        <span>{t(hand||space?'拖动任意位置平移':boxMode?'拖动空白处框选组件':'拖动空白处平移，按住 Shift 拖动可框选')}</span><kbd>?</kbd>
+        <span>{t(space?'拖动任意位置平移':'拖动空白处平移，按住 Shift 拖动可框选')}</span><kbd>?</kbd>
       </button>}
       <Tool label={t('缩小')} disabled={zoom <= .00001} onClick={() => scale(zoom * .8)}>−</Tool>
       <Tool className="fb-percent" label={t('实际大小')} onClick={() => scale(1)}>{percentage}</Tool>
       <Tool label={t('放大')} icon="plus" disabled={zoom >= 4} onClick={() => scale(zoom * 1.25)}/>
-      <Tool label={t('适配画板')} icon="expand" onClick={() => fit()}/>
+      <Tool label={t('适配画板')} icon="fit" onClick={() => fit()}/>
       <Tool label={t('缩略图')} icon="grid" aria-pressed={camera.minimap} onClick={() => change({ minimap: !camera.minimap })}/>
-    </div>
+    </div>}
   </div>
 }

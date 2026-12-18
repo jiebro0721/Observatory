@@ -12,16 +12,17 @@ export function referenceInfo(project,ref,t){
   const issue=referenceProblem(project,[ref])
   if(issue)return {title:r?.title||t('已移除'),source:t(issue),invalid:true}
   const widget=project.layout.widgets.find(x=>x.id===ref.widgetId)
-  const graph=ref.side?widget?.side?.path??widget?.path:widget?.path
+  const graph=widget?.path
   const node=ref.nodeId?graph?.nodes.findIndex(n=>n.id===ref.nodeId):-1
   const field=project.fields?.find(x=>'values.'+x.id===ref.field)?.name||t(labels[ref.field]||'整条资料')
-  const source=[widget?.title||t('资料库'),ref.side&&t('侧栏排版'),ref.nodeId&&(node>=0?`${t('节点')} ${node+1}`:t('节点')),field,ref.start!=null&&t('文字片段')].filter(Boolean).join(' · ')
+  const source=[widget?.title||t('资料库'),ref.nodeId&&(node>=0?`${t('节点')} ${node+1}`:t('节点')),field,ref.start!=null&&t('文字片段')].filter(Boolean).join(' · ')
   return {title:r.title,source,excerpt:ref.start!=null?r[ref.field].slice(ref.start,ref.end):''}
 }
 export function referenceProblem(project,refs){
   if(!refs?.length||refs.length>100)return '一次请选择 1 至 100 个引用'
   const records=new Map(project.records.map(r=>[r.id,r]))
   for(const ref of refs){
+    if(ref.side)return '引用已过期或资料已变化，请重新选择资料'
     const r=records.get(ref.recordId)
     if(!r||(ref.project&&ref.project!==project.id)||ref.version!==(r.version||1))return '部分引用版本已变化，请重新选择后再带入对话。'
     if(ref.field!=null){
@@ -33,8 +34,8 @@ export function referenceProblem(project,refs){
       const w=project.layout.widgets.find(w=>w.id===ref.widgetId)
       if(!w||(w.recordIds&&!w.recordIds.includes(r.id))||w.excluded?.includes(r.id))return '引用已过期或资料已变化，请重新选择资料'
       if(ref.nodeId){
-        const graph=ref.side?w.side?.path??w.path:w.path
-        if(ref.side&&!project.layout.sideIndependent||!['timeline','path'].includes(w.component?.kind||w.type)||
+        const graph=w.path
+        if(!['timeline','path'].includes(w.component?.kind||w.type)||
           !(graph?graph.nodes.some(n=>n.id===ref.nodeId&&n.recordIds?.includes(r.id)):ref.nodeId===`tl-${r.id}`&&(w.type!=='path'||w.recordIds?.includes(r.id))))return '引用已过期或资料已变化，请重新选择资料'
       }
     }

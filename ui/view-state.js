@@ -30,7 +30,7 @@ export function briefStatus(item){
 
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const editable=['title','text','author','url','channel','date','image','type','values','tags','data','file','table']
-const settings=['title','group','goal','instructions','limits','allowed','allowAgentComponents']
+const settings=['title','group','goal','instructions','limits','allowed','allowAgentComponents','budget']
 export function changesBetween(base,latest,payload){
   if(payload.action==='settings')return settings.filter(key=>!same(base[key],latest[key]))
   if(['record','materials.save'].includes(payload.action)&&payload.item.id){
@@ -81,11 +81,10 @@ export function storeDrafts(storage,key,drafts){
 const keyOf=key=>`${key}.board`
 const id=value=>typeof value==='string'&&/^[\w-]{1,128}$/.test(value)
 function camera(value){
-  if(!value || !id(value.board)||![value.x,value.y,value.zoom].every(Number.isFinite)||value.zoom<=0||value.zoom>20)return
-  const {board,x,y,zoom}=value
-  return {board,x,y,zoom,selected:Array.isArray(value.selected)?value.selected.filter(id).slice(0,32):[]}
+  if(!value||![value.x,value.y,value.zoom].every(Number.isFinite)||value.zoom<=0||value.zoom>4)return
+  const {x,y,zoom}=value
+  return {x,y,zoom,selected:Array.isArray(value.selected)?value.selected.filter(id).slice(0,32):[]}
 }
-export function cameraKey(independent){return independent?'sideCanvas':'canvas'}
 // An empty session ID is a deliberate request for a new conversation. While
 // changing destinations, a previous access response cannot authorize a send.
 export function taskTarget(sessionId, initial, sessions){
@@ -94,7 +93,7 @@ export function taskTarget(sessionId, initial, sessions){
 export const ordinarySession=(project,sid)=>sid&&project?.routine?.sessionId===sid?null:sid
 export function taskAccess(sid,status){
   const mode=!sid?'off':status?.sid===sid?status.mode:'loading'
-  return {mode,continuous:mode==='on',ready:mode==='on'||mode==='off'}
+  return {mode,enabled:mode==='on',ready:mode==='on'||mode==='off'}
 }
 
 // An RPC can fail after the command was queued. Keep the id for that exact
@@ -126,29 +125,25 @@ export function taskSessions(sessions=[],runs=[],created){
 
 export function taskBlock(task,body,allowed){
   if(!task)return '先选择一项任务'
+  if(task==='off')return ''
   if(task==='component'&&!allowed)return '请先在工程设置中允许创建组件'
-  if(!body.trim())return '请填写本次任务要求'
+  if(task!=='on'&&!body.trim())return '请填写本次任务要求'
   if(body.includes('[ob-ref:'))return '引用只能随普通消息发送，本次没有提交工程任务。'
   return ''
 }
 function boardSettings(view){
-  const {mode,sideLayout,tab,focus}=view
+  const {tab,canvas}=view
   const state={tab:tab==='materials'?'materials':'board'}
-  if(['canvas','focus','read'].includes(mode))state.mode=mode
-  if(typeof sideLayout==='boolean')state.sideLayout=sideLayout
-  if(id(focus))state.focus=focus
-  for(const name of ['canvas','sideCanvas']){
-    const canvas=view[name],saved=camera(canvas)
-    if(!saved)continue
-    state[name]={...saved,sheets:[]}
-    for(const key of ['snap','grid','minimap'])if(typeof canvas[key]==='boolean')state[name][key]=canvas[key]
-    if(Array.isArray(canvas.sheets))state[name].sheets=canvas.sheets.slice(0,32).map(camera).filter(Boolean)
+  const saved=camera(canvas)
+  if(saved){
+    state.canvas=saved
+    for(const key of ['snap','grid','minimap'])if(typeof canvas[key]==='boolean')saved[key]=canvas[key]
   }
   return state
 }
 function locators(refs){
-  const allowed=['widgetId','project','recordId','nodeId','version','side','field','start','end']
-  return refs.filter(r=>id(r?.project)&&id(r.recordId)&&id(r.widgetId)&&Number.isSafeInteger(r.version))
+  const allowed=['widgetId','project','recordId','nodeId','version','field','start','end']
+  return refs.filter(r=>id(r?.project)&&!r.side&&id(r.recordId)&&id(r.widgetId)&&Number.isSafeInteger(r.version))
     .map(r=>Object.fromEntries(allowed.filter(k=>['boolean','number','string'].includes(typeof r[k])).map(k=>[k,r[k]])))
 }
 export function rememberBoard(storage,key,view,refs){

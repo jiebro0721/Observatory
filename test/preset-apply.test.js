@@ -20,7 +20,7 @@ test('追加保留原列数和组件，使用保存时的独立快照，不传�
   source.component.instructions='源工程要求'
   const template = saved([{...note('源工程笔记'),locked:true},source])
   assert.doesNotMatch(JSON.stringify(template),/源工程/)
-  // A template from an older library can have extra fields. Never copy them.
+  // Never copy extra fields out of a template.
   Object.assign(template.layout,{records:['源工程资料'],allowed:[v2.id]})
   Object.assign(template.layout.widgets[0],{locked:true,content:'源工程旧笔记',component:{text:'源工程片段'}})
   Object.assign(template.layout.widgets[1].component,{content:'源工程片段',allowed:['notes']})
@@ -92,6 +92,16 @@ test('追加与替换分别按保留项计入 32 个上限，预览与写入一�
   assert.throws(()=>applyTemplate(project([]),saved(cards(33)),'replace'),/32/)
 })
 
+test('预设预览与应用只按主区组件计算上限，不引入其他画板',()=>{
+  const p = project(cards(31)), template=saved([widget('timeline')])
+  template.layout.widgets.push({...widget('table'),board:'other'})
+  const preview=planTemplate(p.layout,template,'append')
+  assert.equal(preview.slots.length,32)
+  const applied=applyTemplate(p,template,'append')
+  assert.equal(applied.widgets.length,32)
+  assert.equal(applied.widgets.at(-1).type,'timeline')
+})
+
 test('拒绝库外布局、未知模板版本、不匹配的组件快照和无效方式',()=>{
   const p = project([]), valid = saved([widget('cards')])
   assert.throws(()=>applyTemplate(p,valid.layout,'replace'),/模板不存在/)
@@ -132,7 +142,7 @@ test('工作台按库 ID 套用，拒绝过期或重复写入，撤销只还原�
   assert.throws(()=>edit(p,'template.apply',{...request,template:library.templates[0]}),/模板不存在/)
   assert.deepEqual(desk.get(p.id),p)
   const changed = edit(p,'template.apply',request)
-  assert.deepEqual(changed.layout.widgets.map(w=>w.type),['notes','cards','timeline'])
+  assert.deepEqual(changed.layout.widgets.map(w=>w.type),['notes','cards','timeline','overview'])
   assert.deepEqual(changed.layout.widgets[0],p.layout.widgets[0])
   assert.deepEqual(changed.allowed,[])
   assert.equal(changed.history.length,p.history.length+1)

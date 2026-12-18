@@ -5,13 +5,14 @@ import test from 'node:test'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { starterLayout } from '../server/board-layout.js'
 import { applyTemplate, asTemplate, definition, designTemplate, firstLayout, widget } from '../server/layout.js'
+import { normalizeBudget } from '../server/budget.js'
 import { exportLibrary, importLibrary } from '../server/library-transfer.js'
 import { planTemplate } from '../server/template-plan.js'
 import { Workbench } from '../server/workbench.js'
 
 const empty=()=>({components:[],templates:[],preferences:{},revision:0})
-const boards=[{id:'main',title:'主画板'},{id:'b2',title:'看板'}]
 const sourceGraph={nodes:[
   {id:'tl-private-a',x:10,y:20,label:'私有标签',date:'2026-07-04',labelPosition:'top',recordIds:['private-a']},
   {id:'tl-private-b',x:-72,y:35,datePosition:'left',recordIds:['private-b']}],
@@ -26,10 +27,9 @@ const style={title:'自定义',kind:'cards',fields:['title','url'],accent:false,
 function sample() {
   const library=empty(), c=definition(style,null,10)
   library.components.push(c)
-  const layout={columns:1,boards,sideIndependent:true,records:['私有资料'],widgets:[
-    {...widget('path'),x:30.5,y:4,width:640,height:420,z:2,board:'b2',group:'g',path:sourceGraph,showRead:true,
-      recordIds:['private-a'],excluded:['private-b'],side:{board:'main',group:'',x:-50,width:290,z:1,hidden:true,
-        path:{...sourceGraph,order:'manual'},content:'私有侧栏内容',recordIds:['private-a']}},
+  const layout={columns:1,records:['私有资料'],widgets:[
+    {...widget('path'),x:30.5,y:4,width:640,height:420,z:2,group:'g',path:sourceGraph,showRead:true,
+      recordIds:['private-a'],excluded:['private-b']},
     {...widget('notes'),content:'私有笔记',draft:'私有草稿',locked:true,noteStyle:{color:'gold',opacity:0,
       references:[{widgetId:'library',recordId:'private-a'}]},group:'g'},
     {...widget(c.id,library),disabled:true,hidden:false,content:'私有文字',recordIds:[]},
@@ -38,17 +38,59 @@ function sample() {
   return {layout,library,c,saved:library.templates[0]}
 }
 
-test('保存与实例化预设只携带主画板和侧栏几何、空白路径、样式及展示规则',()=>{
+test('新建默认面板共用三组件布局，默认、另存和导入后追加均按原几何整体避让',()=>{
+  const library=empty(), layout=firstLayout('default',library)
+  const frames=l=>projectFrames(l).map(({x,y,width,height})=>[x,y,width,height])
+  assert.deepEqual(layout.widgets.map(w=>w.type),['cards','timeline','overview'])
+  assert.deepEqual(frames(layout),[[0,0,488,608],[504,216,384,392],[504,0,384,200]])
+  assert.deepEqual(starterLayout().widgets,layout.widgets.map(({id,locked,content,...w})=>w))
+  const saved={id:'starter',title:'另存',layout:asTemplate(layout)}
+  library.templates.push(saved)
+  const [imported]=importLibrary(empty(),exportLibrary(library)).library.templates
+  for (const preset of [{id:'default',layout:starterLayout()},saved,imported]) {
+    const current=firstLayout(undefined,library), before=structuredClone({current,preset})
+    const preview=previewPreset(current,preset,'append')
+    const appended=applyTemplate({layout:current},preset,'append')
+    assert.equal(preview.plan.autoPlace,true)
+    assert.deepEqual(frames(preview.after),frames(appended))
+    assert.deepEqual(frames(appended),[...frames(layout),[0,624,488,608],[504,840,384,392],[504,624,384,200]])
+    assert.equal(new Set(appended.widgets.map(w=>w.id)).size,6)
+    assert.deepEqual({current,preset},before)
+  }
+  const single={columns:1,widgets:[]}
+  assert.deepEqual(frames(applyTemplate({layout:single},saved,'append')),frames(layout))
+
+  assert.deepEqual(firstLayout('blank',library),{columns:2,widgets:[]})
+  const grid={columns:2,widgets:[widget('cards'),widget('timeline')]}
+  library.templates.push({id:'grid',layout:grid})
+  assert.deepEqual(frames(firstLayout('grid',library)),[[0,0,480,420],[504,0,480,420]])
+})
+
+test('替换保留锁定有效坐标，自动避让仅针对未指定落点的预设，手动重叠照原样应用',()=>{
+  const lock={...widget('cards'),locked:true,x:0}, starter={id:'default',layout:starterLayout()}
+  const current={columns:2,widgets:[...Array.from({length:5},()=>widget('table')),lock]}
+  const preview=previewPreset(current,starter,'replace')
+  const applied=applyTemplate({layout:current},starter,'replace')
+  const frame=(layout,id)=>projectFrames(layout).find(w=>w.id===id)
+  const position=({x,y,width,height,z})=>({x,y,width,height,z})
+  assert.deepEqual(position(frame(current,lock.id)),position(frame(applied,lock.id)))
+  assert.deepEqual(position(frame(preview.after,lock.id)),position(frame(applied,lock.id)))
+  assert.equal(preview.plan.slots.at(-1).original,lock)
+  assert.equal(lock.y,undefined)
+  const manual={id:'manual',layout:{columns:2,widgets:[{...widget('cards'),x:0,y:0},{...widget('table'),x:0,y:0}]}}
+  const user=firstLayout('default',empty())
+  const plan=planTemplate(user,manual,'append')
+  assert.equal(plan.autoPlace,false)
+  const result=applyTemplate({layout:user},manual,'append')
+  for (const w of result.widgets.slice(-2)) assert.partialDeepStrictEqual(w,{x:0,y:0})
+})
+
+test('预设实例化只携带共享几何、空白路径、样式及展示规则',()=>{
   const {layout,library,c,saved}=sample()
   assert.equal(layout.widgets[0].path.nodes[0].label,'私有标签')
-  assert.deepEqual(saved.layout.boards,boards)
-  assert.equal(saved.layout.sideIndependent,true)
+  assert.deepEqual(Object.keys(saved.layout),['columns','widgets'])
   const [path,note,custom]=saved.layout.widgets
   assert.deepEqual(path.path,expectedGraph)
-  assert.deepEqual(path.side.path,{...expectedGraph,order:'manual'})
-  assert.equal(path.side.group,'')
-  assert.equal(path.side.hidden,true)
-  assert.equal(path.board,'b2')
   assert.equal(path.width,640)
   assert.equal(path.showRead,true)
   assert.equal(path.group,note.group)
@@ -59,6 +101,7 @@ test('保存与实例化预设只携带主画板和侧栏几何、空白路径�
   assert.equal(custom.disabled,true)
   assert.doesNotMatch(JSON.stringify(saved),/私有|private|2026-07-04|recordIds|excluded|references|draft/)
   const fresh=firstLayout(saved.id,library)
+  assert.equal(fresh.widgets[0].group,fresh.widgets[1].group)
   assert.deepEqual(fresh.widgets[0].path,expectedGraph)
   assert.notEqual(fresh.widgets[0].id,path.id)
   fresh.widgets[0].path.edges[0].points[0].x=99
@@ -121,7 +164,7 @@ test('中英文副本名称始终可保存，截断处遇到双码元字符也�
   }
 })
 
-test('追加受限时预览不自动切换替换，明确选择后展示实际侧栏设置和受保护组件',()=>{
+test('追加受限时预览不自动切换替换，明确选择后展示共享画板和受保护组件',()=>{
   const {saved}=sample()
   const fixed={...widget('cards'),locked:true},note={...widget('notes'),noteStyle:{references:[{widgetId:'library',recordId:'a'}]}}
   const current={columns:2,widgets:[fixed,note,...Array.from({length:30},()=>widget('cards'))]}
@@ -134,33 +177,31 @@ test('追加受限时预览不自动切换替换，明确选择后展示实际�
   const replace=previewPreset(current,saved,'replace')
   assert.equal(replace.mode,'replace')
   assert.deepEqual([...replace.kept],[fixed,note])
-  assert.equal(replace.after.sideIndependent,true)
   const applied=applyTemplate({layout:current},saved,'replace')
   assert.deepEqual(replace.after.widgets.map(w=>w.type),applied.widgets.map(w=>w.type))
-  assert.equal(replace.after.sideIndependent,applied.sideIndependent)
+  assert.equal(replace.after.columns,applied.columns)
   const blank={id:'blank',layout:{columns:2,widgets:[]}}
   assert.equal(previewPreset(current,blank,'append').mode,null)
   assert.equal(previewPreset(current,blank,'replace').after.widgets.length,2)
-  const append=previewPreset({columns:2,sideIndependent:false,widgets:[]},saved,'append')
+  const append=previewPreset({columns:2,widgets:[]},saved,'append')
   assert.equal(append.mode,'append')
-  assert.equal(append.after.sideIndependent,false)
+  assert.equal(append.after.widgets.length,saved.layout.widgets.length)
 })
 
-test('侧栏复制保留独立路径、比例与新的落点，撤销后无草稿，无效修改不清除重做',()=>{
+test('预设只编辑新副本，复制共享路径、比例与新的落点，撤销后无草稿，无效修改不清除重做',()=>{
   const {saved,library}=sample()
   const original=saved.layout.widgets[0]
-  original.side={...original.side,hidden:false,contentScale:1.5}
-  const first=beginPreset(saved),source=projectFrames(first.layout,true)[0]
-  const copies=duplicateWidgets([source],{independent:true,board:'main',top:5,offset:{x:20,y:25}})
+  original.contentScale=1.25
+  const before=structuredClone(saved)
+  const first=beginPreset(saved),source=projectFrames(first.layout)[0]
+  const copies=duplicateWidgets([source],{top:5,offset:{x:20,y:25},newId:()=>'copy-group'})
   const change={...first.layout,widgets:[...first.layout.widgets,...copies]}
   const next=updatePreset(first,{action:'layout',layout:change},library)
   const copy=next.layout.widgets.at(-1)
-  assert.equal(copy.side.contentScale,1.5)
-  assert.deepEqual(copy.side.path,original.side.path)
-  assert.notEqual(copy.side.path.order,copy.path.order)
-  assert.equal(copy.side.x,source.x+20)
-  assert.equal(copy.side.y,source.y+25)
-  assert.deepEqual(original.side,first.layout.widgets[0].side)
+  assert.equal(copy.contentScale,1.25)
+  assert.deepEqual(copy.path,original.path)
+  assert.equal(copy.x,source.x+20)
+  assert.equal(copy.y,source.y+25)
   assert.equal(sameLayout(first.layout,next.layout),false)
   const undo=updatePreset(next,{action:'undo'},library)
   assert.equal(sameLayout(first.layout,undo.layout),true)
@@ -168,28 +209,29 @@ test('侧栏复制保留独立路径、比例与新的落点，撤销后无草�
   assert.equal(noop,undo)
   const redo=updatePreset(noop,{action:'redo'},library)
   const result=designTemplate(redo.layout,library,saved.id)
-  assert.equal(result.widgets.at(-1).side.contentScale,1.5)
-  assert.deepEqual(result.widgets.at(-1).side.path,original.side.path)
+  assert.equal(result.widgets.at(-1).contentScale,1.25)
+  assert.deepEqual(result.widgets.at(-1).path,original.path)
+  assert.deepEqual(saved,before)
 })
 
-test('替换坐标画板时保留锁定项、仅有引用的便签和涉及的画板，追加时不合并同名组',()=>{
+test('替换和追加均保留锁定项和仅有引用的便签，同名组与原有组分开且不占用其他组名',()=>{
   const {saved}=sample()
-  const fixed={...widget('cards'),locked:true,board:'b2',group:'g',x:20,y:315,z:15}
+  saved.layout.widgets[2].group='group-1'
+  const fixed={...widget('cards'),locked:true,group:'g',x:20,y:315,z:15}
   const note={...widget('notes'),noteStyle:{references:[{widgetId:'library',recordId:'r'}]}}
-  const current={columns:2,boards:[boards[0],{id:'b2',title:'现有画板'}],widgets:[
-    ...Array.from({length:6},()=>widget('table')),note,fixed]}
+  const current={columns:2,widgets:[...Array.from({length:6},()=>widget('table')),note,fixed]}
   for (const mode of ['replace','append']) {
     const plan=planTemplate(current,saved,mode)
     const applied=applyTemplate({layout:current},saved,mode)
-    assert.deepEqual(plan.boards,applied.boards)
-    assert.equal(applied.boards.length,3)
+    assert.deepEqual(plan.slots.map(s=>s.widget.group),applied.widgets.map(w=>w.group))
     assert.deepEqual(applied.widgets.find(w=>w.id===fixed.id),fixed)
     assert.deepEqual(applied.widgets.find(w=>w.id===note.id),note)
     const path=applied.widgets.find(w=>w.type==='path')
-    assert.equal(applied.boards.find(b=>b.id===path.board).title,'看板')
     assert.notEqual(path.group,'g')
-    assert.equal(path.group,applied.widgets.find(w=>w.type==='notes' && w.id!==note.id).group)
-    assert.equal(path.side.group,'')
+    assert.notEqual(path.group,'group-1')
+    assert.equal(applied.widgets.find(w=>w.component).group,'group-1')
+    const newNote=applied.widgets.find(w=>w.type==='notes' && w.id!==note.id)
+    assert.equal(path.group,newNote.group)
     assert.deepEqual(path.path,expectedGraph)
   }
 })
@@ -198,7 +240,6 @@ test('个人库 JSON 往返保留几何、设计和展示规则，重复导入�
   const {library,c,saved}=sample()
   const [path,note]=saved.layout.widgets
   path.path=sourceGraph
-  path.side.path={...sourceGraph,order:'manual'}
   note.content='私有笔记'
   note.noteStyle.references=[{widgetId:'library',recordId:'private-a'}]
   const bundle=exportLibrary(library)
@@ -209,7 +250,7 @@ test('个人库 JSON 往返保留几何、设计和展示规则，重复导入�
   assert.deepEqual(exportLibrary(restored),bundle)
   assert.equal(importLibrary(restored,bundle).report.added,0)
   const changed=structuredClone(bundle)
-  changed.templates[0].layout.widgets[0].side.x++
+  changed.templates[0].layout.widgets[0].x++
   assert.equal(importLibrary(restored,changed).report.templates.added,1)
   const revised=structuredClone(bundle)
   revised.components[0].design.width++
@@ -225,10 +266,10 @@ test('导入拒绝模板中夹带的正文、引用、额外字段、非数据�
   const getter={enumerable:true,get(){read=true;return 5}}
   for (const patch of [
     (l,[w])=>w.recordIds=['private-a'],(l,[w])=>w.path.nodes[0].recordIds=['private-a'],
-    (l,[w])=>w.path.nodes[0].label='私有', (l,[w])=>w.side.content='私有',
-    (l,[w])=>w.side.path.edges[0].points[0].data='私有',(l,[,n])=>n.noteStyle.references=[],
-    (l,[w])=>w.side.path.nodes[0].date='2026-07-04',(l,[w])=>w.side.board='other',
-    (l,[w])=>w.side.schema=2,(l,[w])=>w.width=-5,l=>l.boards[1].records=[],l=>l.sideIndependent=1,
+    (l,[w])=>w.path.nodes[0].label='私有', (l,[w])=>w.side={x:1},
+    (l,[w])=>w.path.edges[0].points[0].data='私有',(l,[,n])=>n.noteStyle.references=[],
+    (l,[w])=>w.path.nodes[0].date='2026-07-04',(l,[w])=>w.board='main',
+    (l,[w])=>w.schema=2,(l,[w])=>w.width=-5,l=>l.boards=[{id:'main',title:'单板'}],l=>l.sideIndependent=false,
     (l,[w])=>Object.defineProperty(w.path.nodes[0],'x',getter),
     (l,[,,w])=>Object.defineProperty(w.component.design.nodes[0],'field',getter),
     (l,[,,w])=>w.component.design.nodes[0].records=[],(l,[,,w])=>w.component.design.width++,
@@ -275,15 +316,15 @@ test('工作台独立预设不创建临时工程，拒绝旧库修订，重新�
   const {layout}=sample()
   layout.widgets.pop()
   const request={action:'template.design',title:'阅读',layout,libraryRevision:0}
+  assert.throws(()=>desk.action({...request,layout:{...layout,sideIndependent:true}}),/共享画板/)
   const lib=desk.action(request)
   assert.throws(()=>desk.action(request),/个人库已更新/)
   assert.equal(desk.overview().projects.length,0)
   assert.doesNotMatch(JSON.stringify(lib),/私有|private/)
   desk.close()
   const p=open().create({title:'新工程',template:lib.templates[0].id})
-  assert.deepEqual(p.layout.boards,boards)
+  assert.deepEqual(Object.keys(p.layout),['columns','widgets'])
   assert.deepEqual(p.layout.widgets[0].path,expectedGraph)
-  assert.equal(p.layout.sideIndependent,true)
   assert.equal(p.records.length,0)
   assert.ok(p.allowed.includes('path'))
 })
@@ -303,8 +344,10 @@ test('从旧工程的格式 1 备份恢复后，读取不写入新字段，撤�
   const other=open(restoredFolder), copy=join(restoredFolder,'projects',id,'project.json')
   const raw=readFileSync(copy,'utf8')
   assert.deepEqual(JSON.parse(raw),old)
-  assert.deepEqual(other.current('旧会话'),old)
-  assert.deepEqual(other.details(id).project,old)
+  const view={...old,budget:normalizeBudget()}
+  assert.deepEqual(other.current('旧会话'),view)
+  assert.deepEqual(other.details(id).project,view)
+  assert.deepEqual(other.catalog.get(id),old)
   assert.equal(readFileSync(copy,'utf8'),raw)
   const previous=other.action({action:'undo',project:id,revision:1})
   assert.equal(previous.layout.columns,2)
@@ -314,16 +357,17 @@ test('从旧工程的格式 1 备份恢复后，读取不写入新字段，撤�
   assert.deepEqual(p.allowed,old.allowed)
   assert.deepEqual(p.layout,old.layout)
   assert.deepEqual(p.records,old.records)
-  assert.deepEqual(desk.get(id),old)
+  assert.deepEqual(desk.get(id),view)
+  assert.deepEqual(desk.catalog.get(id),old)
 })
 
-test('个人组件切换不同展示类型的版本时仍可移动，切回后主画板和侧栏路径都能复用',t=>{
+test('个人组件切换不同展示类型的版本时仍可移动，切回后共享路径仍能复用',t=>{
   const {desk}=fixture(t)
   const lib=desk.action({action:'component.save',libraryRevision:0,component:{...style,kind:'timeline'}})
   const [c]=lib.components
   const created=desk.create({title:'切换版本',template:'blank'})
   const edit=(p,action,patch)=>desk.action({action,project:p.id,revision:p.revision,...patch})
-  const first=edit(created,'layout',{layout:{columns:1,widgets:[{type:c.id,path:expectedGraph,side:{path:expectedGraph}}]}})
+  const first=edit(created,'layout',{layout:{columns:1,widgets:[{type:c.id,path:expectedGraph}]}})
   const item=first.layout.widgets[0]
   desk.action({action:'component.save',libraryRevision:lib.revision,component:{...c,kind:'cards'}})
   const switched=edit(first,'instance.version',{widget:item.id,version:2})

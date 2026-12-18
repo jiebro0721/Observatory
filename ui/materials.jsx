@@ -1,8 +1,9 @@
 import { Icon } from './icons.jsx'
+import { useInspector } from './inspector.js'
 import { referenceKey } from './references.js'
 import {
   accepts, beginQuickEdit, boxHits, checkPayload, chooseMaterials, detailRef, draftStatus, excludedContent,
-  fieldChanged, fieldDraft, fieldNames, fieldValue, filterMaterials, importWouldReplace, isInline, keys, materialDay,
+  fieldChanged, fieldDraft, fieldNames, fieldValue, filterMaterials, importWouldReplace, inputLimit, isInline, keys, materialDay,
   materialFragment, materialList, materialNames, materialPrompt, materialRange, materialRef, materialSelection,
   materialTarget, materialType, parseData, parseTable, patchField, prepareMaterialFile, recordMime, splitTags, tableText,
 } from './material-model.js'
@@ -10,7 +11,6 @@ import {
 export { materialsEnglish } from './material-messages.js'
 
 const icons = { text:'note', link:'link', image:'image', document:'book', table:'table', data:'stack' }
-const inputLimit = { title:240, author:240, channel:256, url:8192, image:8192, date:64, text:256000 }
 const stamp = time => Number.isFinite(time) ? new Date(time).toLocaleString() : ''
 const selections = props => Array.isArray(props.selected) ? props.selected : props.refs ?? []
 const labelOf = (r, t) => !r.title || r.title === '我的笔记' ? t('我的笔记') : r.title
@@ -18,10 +18,56 @@ const format = (value, t) => typeof value === 'boolean' ? t(value ? '是' : '否
 const composing = e => e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229
 const preventIme = e => { if (e.key === 'Enter' && composing(e)) e.preventDefault() }
 
-function Tool({ icon, label, children, className = '', ...props }) {
-  return <button type="button" className={`ob-btn ob-quiet ${className}`} title={label} aria-label={label} {...props}>
+export function Tool({ icon, label, children, className = '', buttonRef, ...props }) {
+  return <button type="button" ref={buttonRef} className={`ob-btn ob-quiet ${className}`} title={label} aria-label={label} {...props}>
     {icon && <Icon name={icon} size={15}/>}{children}
   </button>
+}
+
+// Mount the inspector only for the open panel, not once per record in a long list.
+function ToolPanel({ t, id, label, title, trigger, dismiss, close, children }) {
+  const panel = React.useRef(null)
+  useInspector(panel, true, dismiss, { width:300, trigger })
+  React.useLayoutEffect(() => {
+    panel.current?.querySelector(':enabled')?.focus({ preventScroll:true })
+  }, [])
+  return <div ref={panel} id={id} role="dialog" aria-label={title} popover="manual" className="ow-inspector om-tool-panel">
+    <div className="ob-flex om-tool-heading"><strong className="ob-grow">{label}</strong>
+      <Tool icon="close" label={t('关闭')} onClick={close}/></div>
+    {children}
+  </div>
+}
+
+export function useToolPanel(t, label, title = label) {
+  const [expanded, setExpanded] = React.useState(false)
+  const trigger = React.useRef(null), id = React.useId()
+  const dismiss = () => setExpanded(false)
+  const close = () => { dismiss(); trigger.current?.focus({ preventScroll:true }) }
+  const button = { label, 'aria-label':title, buttonRef:trigger, 'aria-haspopup':'dialog',
+    'aria-expanded':expanded, 'aria-controls':expanded ? id : undefined, onClick:() => setExpanded(!expanded) }
+  const onKeyDown = e => {
+    if (expanded && e.key === 'Escape' && !composing(e)) { e.stopPropagation(); e.preventDefault(); close() }
+  }
+  const panel = children => expanded && <ToolPanel {...{ t, id, label, title, trigger, dismiss, close }}>{children()}</ToolPanel>
+  return { button, panel, close, onKeyDown }
+}
+
+export function RecordActions({ t, title, children, more, starred, onStar, busy, starLabel = t(starred ? '取消收藏' : '收藏') }) {
+  const { button, panel, close, onKeyDown } = useToolPanel(t, t('更多操作'), `${t('更多操作')} · ${title}`)
+  const run = fn => () => { close(); fn() }
+  const star = onStar && <Tool icon="star" className="om-star" label={starLabel} aria-label={`${starLabel} · ${title}`}
+    disabled={busy} aria-pressed={!!starred} onClick={run(onStar)}>{!starred && starLabel}</Tool>
+  return <div className="om-record-tools" onKeyDown={onKeyDown}>
+    <div className="ob-flex om-actions" role="group" aria-label={`${t('资料操作')} · ${title}`}>
+      {children}
+      {starred && (star || <span role="img" className="om-star" aria-label={t('已收藏')}><Icon name="star" size={15}/></span>)}
+      {more && <Tool icon="more" {...button}>
+        <span className="om-action-label">{t('更多')}</span></Tool>}
+    </div>
+    {more && panel(() => <div className="om-secondary">
+      {!starred && star}{more(run)}
+    </div>)}
+  </div>
 }
 
 function Choices({ options, ...props }) {
@@ -61,13 +107,13 @@ function ValueInput({ t, fieldKey, field, initial, ...props }) {
   const common = { name:fieldKey, className:'ob-field', ...props }
   if (common.value == null) common.defaultValue = initial ?? ''
   if (field?.type === 'boolean') return <Choices {...common} options={[[ '', t('留空') ], ['true', t('是')], ['false', t('否')]]}/>
-  if (fieldKey === 'text') return <textarea {...common} rows={4} maxLength={inputLimit.text}/>
+  if (fieldKey === 'text') return <textarea {...common} rows={4} maxLength={inputLimit(fieldKey)}/>
   const type = field?.type ?? (['url','image'].includes(fieldKey) ? 'url' : 'text')
   return <input {...common} type={type} step={type === 'number' ? 'any' : undefined}
-    maxLength={inputLimit[fieldKey] ?? (type === 'url' ? 8192 : 12000)}/>
+    maxLength={inputLimit(fieldKey,type)}/>
 }
 
-function MaterialPrompt({ t, prompt, cancel, confirm }) {
+export function MaterialPrompt({ t, prompt, cancel, confirm }) {
   const dialog = React.useRef(null)
   const heading = React.useId()
   React.useLayoutEffect(() => {
@@ -295,7 +341,7 @@ function Picture({ r, t, small }) {
 
 function Thumbnail({ r, t }) {
   const type = materialType(r)
-  return <div className="om-kind">
+  return <div className="om-kind" data-picture={!!(r.image || r.illustration)}>
     {r.image || r.illustration ? <Picture r={r} t={t} small/> : <Icon name={icons[type]} size={20}/>}
     <span>{t(materialNames[type])}</span>
   </div>
@@ -318,7 +364,7 @@ function MaterialRow({ r, state }) {
       e.dataTransfer.effectAllowed = 'copy'
       e.dataTransfer.setData(recordMime, JSON.stringify(picked ? ids : [r.id]))
     },
-    onClick:e => { if (!e.target.closest('button, input, select, textarea, a, label, form')) pick(r,e) },
+    onClick:e => { if (!e.target.closest('button, input, select, textarea, a, label, form, .om-record-tools')) pick(r,e) },
   }
   const mixed = picked && !state.whole.has(r.id)
   const mark = <input className="om-check" type="checkbox" checked={picked && !mixed} readOnly disabled={busy}
@@ -332,15 +378,14 @@ function MaterialRow({ r, state }) {
   }}>
     {r.unread && <span className="ob-dot ob-live" role="img" aria-label={t('未读')}/>}{title}
   </button>
-  const actions = <div className="ob-flex om-actions">
-    {trash ? !readOnly && <Tool icon="undo" label={t('恢复资料')} disabled={busy} onClick={() => perform('restore',[r.id])}>{t('恢复资料')}</Tool>
-      : writable ? <>
-        <Tool icon="star" className="om-star" label={t(r.star ? '取消星标' : '星标')} disabled={busy} aria-pressed={!!r.star} onClick={() => perform(r.star ? 'unstar' : 'star',[r.id])}/>
-        <Tool icon="edit" label={t('快速编辑')} aria-pressed={editing} disabled={busy} onClick={() => editing ? quick.leave() : start('title')}/>
-        <Tool icon="plus" label={t('加入画板')} onClick={() => place([r.id])}/>
-        <Tool icon="trash" label={t('删除资料')} disabled={busy} className="om-danger" onClick={() => remove([r.id])}/>
-      </> : r.star && <Icon name="star" size={15}/>}
-  </div>
+  const actions = <RecordActions {...{ t, title, busy }} starred={!trash && !!r.star} starLabel={t(r.star ? '取消星标' : '星标')}
+    onStar={writable && (() => perform(r.star ? 'unstar' : 'star',[r.id]))} more={writable && (run => <>
+      <Tool icon="edit" label={t('快速编辑')} aria-pressed={editing} disabled={busy} onClick={run(() => editing ? quick.leave() : start('title'))}>{t('快速编辑')}</Tool>
+      <Tool icon="plus" label={t('加入画板')} disabled={busy} onClick={run(() => place([r.id]))}>{t('加入画板')}</Tool>
+      <Tool icon="trash" label={t('删除资料')} disabled={busy} className="om-danger" onClick={run(() => remove([r.id]))}>{t('删除资料')}</Tool>
+    </>)}>
+    {trash && !readOnly && <Tool icon="undo" label={t('恢复资料')} disabled={busy} onClick={() => perform('restore',[r.id])}>{t('恢复资料')}</Tool>}
+  </RecordActions>
   const editor = editing && <QuickEdit key={edit.key} {...{t, quick, project}} record={r}/>
   const valueButton = (key, label, value) => {
     const summary = value === '' ? '—' : String(value).slice(0,240)
@@ -360,7 +405,7 @@ function MaterialRow({ r, state }) {
       <div className="ob-meta">{[r.channel === '我的笔记' ? t('我的笔记') : r.channel, r.author, materialDay(r)].filter(Boolean).join(' · ')}</div>
       {r.text && <div className="ob-snippet" onDoubleClick={() => writable && start('text')}>{r.text.slice(0,300)}</div>}
       {trash && <div className="ob-meta">{t('删除于')} {stamp(r.deletedAt)}</div>}
-      {!!r.tags?.length && <div><Tags tags={r.tags}/></div>}
+      {!!r.tags?.length && <div className="om-tags"><Tags tags={r.tags}/></div>}
       {!!project.fields?.length && <div className="om-values">{project.fields.map(f =>
         <span key={f.id}>{f.name} {valueButton('values.'+f.id, f.name, format(r.values?.[f.id],t))}</span>)}</div>}
       {editing && <div className="om-inline">
@@ -372,43 +417,80 @@ function MaterialRow({ r, state }) {
   </article>
 }
 
-export function useMarquee(boxMode, choose) {
+export function useMarquee(t, choose, { available, busy, mayStart } = {}) {
   const drag = React.useRef(null)
+  const [armed, setArmed] = React.useState(false)
   const [box, setBox] = React.useState(null)
-  const reset = () => { drag.current = null; setBox(null) }
+  const boxMode = armed && available
+  const hintId = React.useId()
+  const label = t(boxMode ? '退出框选' : '框选')
+  const help = t('单击选一条，拖动选多条。Shift 增选，Esc 退出。')
+  const reset = e => {
+    const start = drag.current
+    if (!start || e && start.id !== e.pointerId) return
+    drag.current = null
+    if (!e && start.root.hasPointerCapture(start.id)) start.root.releasePointerCapture(start.id)
+    setBox(null)
+  }
+  const exit = () => { reset(); setArmed(false) }
+  React.useEffect(() => { if (!available) exit() }, [available])
+  const scope = {
+    onKeyDown(e) {
+      if ((!boxMode && !drag.current) || e.key !== 'Escape' || composing(e) || e.defaultPrevented) return
+      e.stopPropagation(); e.preventDefault(); exit()
+    },
+    onBlur(e) { if (boxMode && !e.currentTarget.contains(e.relatedTarget)) exit() },
+  }
+  const button = available && <Tool icon="marquee" label={label} title={help} className="om-box" aria-pressed={boxMode}
+    aria-describedby={boxMode ? hintId : undefined} disabled={busy && !boxMode} onClick={e => {
+      if (boxMode) return exit()
+      if (mayStart && !mayStart()) return
+      e.currentTarget.focus({ preventScroll:true })
+      setArmed(true)
+    }}><span>{label}</span></Tool>
+  const hint = boxMode && <div id={hintId} className="om-box-hint" role="status">{help}</div>
+  const hitTest = (e, start) => {
+    if (Math.abs(e.clientX - start.x) + Math.abs(e.clientY - start.y) < 4) return null
+    const area = { left:Math.min(start.x,e.clientX), top:Math.min(start.y,e.clientY), right:Math.max(start.x,e.clientX), bottom:Math.max(start.y,e.clientY) }
+    return { area, hits:boxHits(start.root.querySelectorAll('[data-material-id]'), area) }
+  }
   const events = {
     onPointerDown(e) {
-      if (e.button !== 0 || !e.isPrimary || !boxMode && (e.pointerType === 'touch' || e.target.closest('[data-material-id],thead'))) return
-      if (e.target.closest('input, form, textarea, select') || !boxMode && e.target.closest('button')) return
+      if (busy || !available || drag.current || e.button !== 0 || !e.isPrimary) return
+      const row = e.target.closest('[data-material-id]')
+      if (!boxMode && (e.pointerType === 'touch' || row)) return
+      if (e.target.closest('input, form, textarea, select, button, a, label, thead, [contenteditable=true], .om-record-tools, .ow-inspector')) return
       const el = e.currentTarget
       const rect = el.getBoundingClientRect(), scale = rect.width / el.offsetWidth || 1
       if (e.clientX >= rect.left + el.clientWidth*scale || e.clientY >= rect.top + el.clientHeight*scale) return
-      drag.current = { id:e.pointerId, x:e.clientX, y:e.clientY, append:e.shiftKey || e.ctrlKey || e.metaKey }
+      drag.current = { root:el, row:row?.dataset.materialId, id:e.pointerId, x:e.clientX, y:e.clientY, append:e.shiftKey || e.ctrlKey || e.metaKey }
       el.setPointerCapture(e.pointerId)
       e.preventDefault()
     },
     onPointerMove(e) {
       const start = drag.current
-      if (!start || start.id !== e.pointerId || Math.abs(e.clientX - start.x) + Math.abs(e.clientY - start.y) < 4) return
-      const area = { left:Math.min(start.x,e.clientX), top:Math.min(start.y,e.clientY), right:Math.max(start.x,e.clientX), bottom:Math.max(start.y,e.clientY) }
+      if (!start || start.id !== e.pointerId) return
+      const result = hitTest(e, start)
+      if (!result) { setBox(null); return }
+      const { area, hits } = result
       const root = e.currentTarget, rect = root.getBoundingClientRect()
-      const hits = boxHits(root.querySelectorAll('[data-material-id]'), area)
       const scale = rect.width / root.offsetWidth || 1
       const style = { left:(area.left - rect.left)/scale + root.scrollLeft, top:(area.top - rect.top)/scale + root.scrollTop,
         width:(area.right - area.left)/scale, height:(area.bottom - area.top)/scale }
-      drag.current.hits = hits
       setBox({ hits, style })
     },
     onPointerUp(e) {
-      if (drag.current?.id !== e.pointerId) return
-      const { hits, append } = drag.current
-      if (hits) choose(hits, append)
-      reset()
+      const start = drag.current
+      if (!start || start.id !== e.pointerId) return
+      const hits = hitTest(e, start)?.hits ?? (boxMode && start.row ? [start.row] : [])
+      reset(e)
+      setArmed(false)
+      if (hits.length && !busy) choose(hits, start.append)
     },
     onLostPointerCapture:reset,
     onPointerCancel:reset,
   }
-  return { box, events }
+  return { box, events, scope, boxMode, button, hint, exit }
 }
 
 export function Materials(props) {
@@ -425,7 +507,6 @@ export function Materials(props) {
     remember?.(old => ({ ...old, library:{ view, trash, ...list, otherList } }))
   }, [remember, view, trash, list, otherList])
   const quick = useQuickEdit(t,act,project)
-  const [boxMode, setBoxMode] = React.useState(false)
   const [feedback, setFeedback] = React.useState('')
   const anchor = React.useRef(null)
   const fields = project.fields ?? []
@@ -450,7 +531,7 @@ export function Materials(props) {
     done?.()
   },form)
   const remove = (ids, hidden) => quick.remove(ids, (confirmed, done, form) => perform('delete',confirmed,{},done,form), hidden)
-  const resetGesture = () => { anchor.current = null; setBoxMode(false) }
+  const resetGesture = () => { anchor.current = null; exit() }
   const update = (key, value) => {
     resetGesture()
     setList({ filter:key ? { ...filter, [key]:value } : {}, sort, limit:40 })
@@ -473,12 +554,10 @@ export function Materials(props) {
       else toggle(materialRef(project,r),e)
     }
   }
-  const { box, events } = useMarquee(boxMode, (hits, append) => {
-    if (busy) return
+  const { box, events, boxMode, scope, button, hint, exit } = useMarquee(t, (hits, append) => {
     choose(hits.map(id => records.get(id)).filter(Boolean), append)
     anchor.current = hits.at(-1)
-    setBoxMode(false)
-  })
+  }, { available:!!matches.length, busy })
   const clear = () => { anchor.current = null; choose([],false) }
   const narrow = () => {
     resetGesture()
@@ -515,7 +594,7 @@ export function Materials(props) {
   const state = { t, project, readOnly, open, place, trash, view, selected, whole, ids, busy, quick, perform, remove, pick, begin,
     columns, boxMode, hits:box?.hits ?? [] }
   const rows = shown.map(r => <MaterialRow key={r.id} r={r} state={state}/>)
-  return <section className="om-library" aria-label={t(trash ? '回收站' : '资料库')}>
+  return <section className="om-library" aria-label={t(trash ? '回收站' : '资料库')} {...scope}>
     <div className="ob-flex om-toolbar">
       <label className="ob-search ob-flex"><Icon name="search" size={15}/>
         <input type="search" placeholder={t(trash ? '搜索回收站' : '搜索工程资料')} aria-label={t(trash ? '搜索回收站' : '搜索工程资料')}
@@ -545,7 +624,7 @@ export function Materials(props) {
       <span className="ob-grow"/>
       {!trash && !readOnly && <Tool icon="columns" label={t('自定义字段')} aria-expanded={panel === 'fields'} onClick={() => showPanel('fields')}>{t('自定义字段')}</Tool>}
       {!!matches.length && <>
-        <Tool icon="expand" label={t('框选')} aria-pressed={boxMode} onClick={() => setBoxMode(!boxMode)}>{t('框选')}</Tool>
+        {button}
         <Tool label={t('全选匹配')} disabled={busy || matching.size === matches.length} onClick={() => choose(matches,true)}>{t('全选匹配')} {matches.length}</Tool>
         {!readOnly && !trash && <Tool icon="check" label={`${t('全部已读')} · ${matches.length}`} disabled={busy || !matches.some(r => r.unread)}
           onClick={() => perform('read', matches.map(r => r.id))}>{t('全部已读')} {matches.length}</Tool>}
@@ -560,7 +639,7 @@ export function Materials(props) {
       <QuickEdit key={`${quick.edit.id}/${quick.edit.key}`} {...{t, quick, project}} record={records.get(quick.edit.id)} outside/>
     </div>}
     {quick.dialog}
-    {boxMode && <div className="ob-meta">{t('拖动框选资料，按住 Shift 增选。')}</div>}
+    {hint}
     <ErrorLine t={t} message={problem}/>
     {!problem && feedback && <div className="ob-flex ob-meta om-feedback" role="status">{feedback}<Tool icon="close" label={t('关闭')} onClick={() => setFeedback('')}/></div>}
     {rows.length ? <div className={`om-results om-${view}`} data-box={boxMode} {...events}>

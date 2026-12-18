@@ -1,0 +1,30 @@
+.obv .ow-inspector[popover] {
+  position: absolute;
+  inset: 5px;
+  z-index: 4;
+  margin: 0;
+  width: auto;
+  height: fit-content;
+  min-width: 0;
+  max-width: none;
+  max-height: calc(100% - 10px);
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--ob-card);
+  color: var(--ob-ink);
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--ob-border);
+  border-radius: 12px;
+  box-shadow: 0 3px 10px var(--ob-shadow), 0 12px 40px var(--ob-shadow);
+  cursor: auto;
+  pointer-events: auto;
+}
+.obv .ow-inspector[popover]:popover-open {
+  position: fixed;
+  inset: auto;
+  zoom: calc(1 / var(--fb-effective-scale, 1));
+}
+.obv .ow-inspector[popover]:not(:popover-open) { display: none }

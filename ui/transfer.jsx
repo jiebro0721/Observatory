@@ -34,7 +34,7 @@ async function readBundle(file) {
   return bundle
 }
 
-function download(link, bundle) {
+export function downloadJson(link, bundle) {
   if (!link) return
   try {
     const file = new Blob([JSON.stringify(bundle, null, 2)], {type:'application/json;charset=utf-8'})
@@ -77,7 +77,7 @@ export function Transfer({library, transfer, t}) {
     try {
       if (action === 'export') {
         const bundle = await transfer('export', undefined, include)
-        download(link.current, bundle)
+        downloadJson(link.current, bundle)
         show({text:t('浏览器已收到下载请求')})
       } else if (action === 'review') {
         const bundle = file ? await readBundle(file) : preview.bundle

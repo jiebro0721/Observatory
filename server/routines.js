@@ -43,12 +43,28 @@ export function scheduledDelivery(project, sid, message) {
   return { id: mapping.id, messageId: message.id, scheduledAt: occurrence }
 }
 
-function timingFor({ frequency, time, day, timeZone }) {
-  if (frequency !== 'daily' && frequency !== 'weekly') throw new Error('请选择每天或每周')
+// DSH retains only the UTC instant for one-shot tasks. Keep the chosen zone
+// for display and editing, but always derive the wall time from that instant.
+function localTime(instant, timeZone) {
+  const format = new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const parts = Object.fromEntries(format.formatToParts(new Date(instant)).map(({ type, value }) => [type, value]))
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}`, timeZone }
+}
+
+function timingFor({ frequency, date, time, day, timeZone }) {
+  if (!['at', 'daily', 'weekly'].includes(frequency)) throw new Error('请选择单次、每天或每周')
   if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('时间请使用 24 小时制 HH:mm')
   if (typeof timeZone !== 'string' || !(timeZone === 'UTC' || timeZone.includes('/'))) throw new Error('请选择 IANA 时区')
   try { new Intl.DateTimeFormat('en', { timeZone }) } catch { throw new Error('时区无效') }
   const local = { time: `${time}:00`, time_zone: timeZone }
+  if (frequency === 'at') {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))
+      || new Date(date).toISOString().slice(0, 10) !== date) throw new Error('请填写有效日期（YYYY-MM-DD）')
+    const now = localTime(Date.now(), timeZone)
+    if (date < now.date || (date === now.date && time <= now.time)) throw new Error('请在所选时区选择未来的日期和时间')
+    return { kind: 'at', at: { date, ...local } }
+  }
   if (frequency === 'daily') return { kind: 'daily', daily: local }
   if (!Number.isInteger(day) || day < 1 || day > 7) throw new Error('请指定星期一至星期日（1–7）')
   return { kind: 'weekly', weekly: { ...local, weekdays: [day] } }
@@ -75,7 +91,16 @@ function verify(task, mapping, project, cwd) {
   }
 }
 
-function snapshot(task, targetArchived) {
+const oneShot = kind => kind === 'at' || kind === 'after'
+
+function checkOperation(task, operation) {
+  if (!oneShot(task.kind) || operation === 'view' || operation === 'remove') return
+  if (task.status === 'ended') throw new Error('单次计划已结束，如需再次跟进，请移除后新建计划')
+  // DSH's run-now does not consume the scheduled occurrence.
+  if (operation === 'run') throw new Error('单次计划不支持立即运行，请修改计划时间')
+}
+
+function snapshot(task, targetArchived, oneShotZone) {
   const { id, kind, status, scheduledAt, time, timeZone, weekdays, updatedAt, lastDelivery, executionActive,
     deliveryFloorEndsAt, expression, rrule, everySeconds, afterSeconds } = task
   const state = {
@@ -83,6 +108,7 @@ function snapshot(task, targetArchived) {
     time: time?.replace(/:00\.000$/, '') ?? null, day: weekdays?.length === 1 ? weekdays[0] : null,
     timeZone: timeZone ?? null, targetArchived, updatedAt, lastDelivery, executionActive: !!executionActive,
     deliveryFloorEndsAt, weekdays, expression, rrule, everySeconds, afterSeconds,
+    ...(oneShot(kind) && localTime(scheduledAt, oneShotZone || 'UTC')),
   }
   return Object.fromEntries(Object.entries(state).filter(([, value]) => value !== undefined))
 }
@@ -154,7 +180,7 @@ export function createRoutines(ctx, desk) {
       verify(task, { id: task.id, sessionId: task.target.sessionId }, project.id, cwd)
       const current = readProject(project.id)
       if (current.archived || current.routine) throw new Error('工程已归档或已有自动化任务')
-      const mapping = snapshot(task, false)
+      const mapping = snapshot(task, false, timing.at?.time_zone)
       desk.setRoutine(project.id, mapping)
       return mapping
     } catch (error) {
@@ -189,10 +215,13 @@ export function createRoutines(ctx, desk) {
     if (task?.code === 'schedule_not_found') {
       desk.setRoutine(id, null)
       if (operation === 'view' || operation === 'remove') return null
-      if (!timing) checkResponse(task)
+      if (!timing || oneShot(mapping.frequency)) checkResponse(task)
       task = null
     }
-    if (task) verify(task, mapping, id, path)
+    if (task) {
+      verify(task, mapping, id, path)
+      checkOperation(task, operation)
+    }
     if (arms) {
       if (task && archived(mapping.sessionId)) throw new Error('请先恢复已归档的自动化会话')
       await registerWorkspace(path)
@@ -209,14 +238,17 @@ export function createRoutines(ctx, desk) {
     if (operation === 'run') {
       // Unlike edit, run accepts no revision. Check for redirects that happened
       // during workspace registration and recheck the returned entry below.
-      verify(await schedule.view({ id: task.id }), mapping, id, path)
+      const latest = await schedule.view({ id: task.id })
+      verify(latest, mapping, id, path)
+      checkOperation(latest, operation)
       task = await schedule.run({ id: task.id })
     } else if (operation !== 'view') {
       const patch = timing ? { timing } : { active: operation === 'resume' }
       task = await schedule.edit({ ...request, action: 'update', patch })
     }
     verify(task, mapping, id, path)
-    const saved = snapshot(task, archived(mapping.sessionId))
+    const zone = timing?.at?.time_zone ?? (oneShot(mapping.frequency) ? mapping.timeZone : undefined)
+    const saved = snapshot(task, archived(mapping.sessionId), zone)
     if (!isDeepStrictEqual(mapping, saved)) {
       try { desk.setRoutine(id, saved) } catch (error) {
         if (operation === 'view') throw error

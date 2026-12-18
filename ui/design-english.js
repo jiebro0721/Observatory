@@ -1,7 +1,5 @@
 export const designEnglish={
   '无法追加。选择「替换未锁定区域」后，可以先查看哪些组件会被移出。':'Append is unavailable. Select “Replace unlocked widgets” to preview which widgets would be removed.',
-  '应用后，这个工程的侧栏会单独排版。':'The sidebar will use a separate layout for this project.',
-  '应用后，这个工程的侧栏会沿用主区排版。':'The sidebar will use the main layout for this project.',
   '可视化设计':'Visual editor','从示例开始':'Start with a sample','空白设计':'Blank design',
   '自由放置字段、图片和控件，设计每条资料的外观与交互。':'Place fields, pictures and controls to design each record card.',
   '卡片根容器':'Card container','默认宽度':'Default width','默认高度':'Default height','宽':'Width','高':'Height',

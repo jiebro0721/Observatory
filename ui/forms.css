@@ -22,12 +22,13 @@
   gap: 15px;
   align-content: start;
 }
-.obv .obf-pair, .obv .obf-choices, .obv .obf-timing {
+.obv .obf-pair, .obv .obf-choices, .obv .obf-timing, .obv .obf-budget {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(162px, 100%), 1fr));
   gap: 12px;
 }
-.obv .obf-timing { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)) }
+.obv .obf-timing, .obv .obf-budget { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)) }
+.obv .obf-budget { align-items: end }
 .obv .obf-field { gap: 6px; margin: 0 }
 .obv .obf-label, .obv .obf-row, .obv .obf-actions, .obv .obf-meta, .obv .obf-link {
   display: flex;

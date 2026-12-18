@@ -9,10 +9,10 @@ import { formEnglish } from './forms.jsx'
 import { workbenchEnglish } from './messages.js'
 import { Example,exampleEnglish } from './example.jsx'
 import { transferEnglish } from './transfer.jsx'
-import { canMerge,changesBetween,draftKey,loadDrafts,storeDrafts,taskAttempt,taskSessions,ordinarySession } from './view-state.js'
+import { canMerge,changesBetween,draftKey,loadDrafts,storeDrafts,taskAttempt,taskBlock,taskSessions,ordinarySession } from './view-state.js'
 import { noteDirty } from './note-state.js'
 import { selectReferences, referenceProblem } from './references.js'
-import { rememberBoard, recallBoard, cameraKey } from './view-state.js'
+import { rememberBoard, recallBoard } from './view-state.js'
 import css from './workbench.css'
 import { boardEnglish } from './free-board.jsx'
 import { pathEnglish } from './path.jsx'
@@ -23,6 +23,9 @@ import boardCss from './free-board.css'
 import designCss from './design.css'
 import materialsCss from './materials.css'
 import projectCss from './project.css'
+import entriesCss from './entries.css'
+import inspectorCss from './inspector.css'
+import overviewCss from './overview.css'
 
 export const inject=clientInject
 const {useState,useRef,useEffect,useCallback}=React
@@ -40,7 +43,7 @@ async function call(payload){
 
 const defaultHome={query:'',group:'',filter:'all'}
 function storage(){try{return window.sessionStorage}catch{return null}}
-const guardedFields=':is(.om-quick,.om-field-editor,.ow-inline,.od-value,.op-node-form):is([data-modified=true],[aria-busy=true])'
+const guardedFields=':is(.om-quick,.om-field-editor,.od-value,.op-node-form,.op-layout-form):is([data-modified=true],[aria-busy=true])'
 
 function App({host,sessionId,side,request,t}){
   // DSH can republish the same tab navigation object on a focus change.
@@ -62,11 +65,13 @@ function App({host,sessionId,side,request,t}){
   const [conflict,setConflict]=useState(null)
   const noteDrafts=useRef(new Map()),[,rerender]=useState(0)
   const latestToken=useRef(),positions=useRef(new Map())
+  const destination=useRef()
   const seq=useRef(0),scope=useRef(0),scroller=useRef(),pending=useRef(false)
-  const project=page?.project,library=page?.library,preview=route?.mode==='preview', readOnly=sample||preview||!!project?.archived
+  const project=page?.project,library=page?.library,preview=route?.mode==='preview'
+  const reading=!!view.reading,readOnly=reading||sample||preview||!!project?.archived
   const cacheKey=draftKey(sessionId,project?.id)
   React.useLayoutEffect(()=>{
-    if(project)rememberBoard(storage(),cacheKey,view,refs)
+    if(project&&!reading)rememberBoard(storage(),cacheKey,view,refs)
   },[project,cacheKey,view,refs])
   if(project&&!noteDrafts.current.has(cacheKey))noteDrafts.current.set(cacheKey,loadDrafts(storage(),cacheKey))
   const drafts=project?noteDrafts.current.get(cacheKey):{}
@@ -91,8 +96,8 @@ function App({host,sessionId,side,request,t}){
   const update=useCallback((nav)=>{
     ++scope.current;++seq.current;latestToken.current=null;openOnLoad.current=nav.dialog||null;setNotice('')
     setPage(null);close();setEditing(!!nav.editing);onSelect(nav.view?.selected||null);setFilter(nav.view?.filter||'')
-    const restored=nav.view??(nav.project?recallBoard(storage(),draftKey(sessionId,nav.project),nav.project):{})
-    setView({...restored,...(nav.editing?{tab:'board',mode:'canvas'}:{})});setRefs(restored.refs||[]);setPlacing([]);setRecentSession(null)
+    const restored={...(nav.project?recallBoard(storage(),draftKey(sessionId,nav.project),nav.project):{}),...nav.view}
+    setView({...restored,reading:false,...(nav.editing?{tab:'board'}:{})});setRefs(restored.refs||[]);setPlacing([]);setRecentSession(null)
     if(nav.query!==undefined)setHomeView({...defaultHome,query:nav.query})
     setFacet(nav.view?.facet||'all');setSample(false);setRoute(nav)
     if(scroller.current)scroller.current.scrollTop=0
@@ -104,15 +109,14 @@ function App({host,sessionId,side,request,t}){
         const request=JSON.parse(navigation)
         const bound=side?await call({action:'binding',sessionId}):null
         if(!live)return
-        setBinding(bound)
         const project=side&&request.mode!=='preview'?(request.mode==='list'?null:bound?.id):request.project
-        update({...request,project,...(request.mode==='menu'?{dialog:'menu'}:{})})
-      }catch(e){if(live){update({mode:'list'});setReadError(e.message)}}
+        destination.current({...request,project,...(request.mode==='menu'?{dialog:'menu'}:{})},bound)
+      }catch(e){if(live){if(!route)update({mode:'list'});setReadError(e.message)}}
     }
     void follow()
     return ()=>{live=false}
   },[navigation,sessionId,side,update])
-  const reload=useCallback(async(initial=false,force=false)=>{
+  const reload=useCallback(async(initial=false,force=false,keepTaskForm=false)=>{
     if(!route)return
     const token=++seq.current
     try{
@@ -123,16 +127,17 @@ function App({host,sessionId,side,request,t}){
       // Polling or a slow response must not unmount an inline edit when a new
       // record changes the page order. Do not consume its sync token either.
       if(!initial&&!force&&scroller.current?.querySelector(guardedFields))return
-      latestToken.current=data.token
       if(side){
         setBinding(data.binding)
         host.updateBinding(sessionId,data.binding)
         if(route.project&&route.mode!=='preview'&&data.binding?.id!==route.project){
+          if(keepTaskForm){setReadError(t('对话关联已变更，请重新选择'));return}
           update({mode:'list'})
           setNotice(t('对话关联已变更，请重新选择'))
           return
         }
       }
+      latestToken.current=data.token
       setPage(data)
       setRecentSession(id=>id&&data.sessions?.includes(id)?id:null)
       if(openOnLoad.current){setModal({mode:openOnLoad.current});openOnLoad.current=null}
@@ -145,15 +150,15 @@ function App({host,sessionId,side,request,t}){
     const timer=setTimeout(()=>void reload(true),1200)
     return ()=>clearTimeout(timer)
   },[page,readError,reload])
-  const positionKey=sample?'sample':route?.project||'home'
+  const positionKey=sample?'sample':route?.project?`${route.project}:${view.tab==='materials'?'materials':'canvas'}`:'home'
   React.useLayoutEffect(()=>{
     const el=scroller.current
-    if(!el||!page)return
+    if(!el||!page||reading)return
     el.scrollTop=positions.current.get(positionKey)||0
     const remember=()=>positions.current.set(positionKey,el.scrollTop)
     el.addEventListener('scroll',remember,{passive:true})
     return ()=>el.removeEventListener('scroll',remember)
-  },[positionKey,!!page])
+  },[positionKey,!!page,reading])
   useEffect(()=>{
     if(!route||busy||modal&&!['history','records'].includes(modal.mode))return
     const sync=()=>{if(!document.hidden&&!scroller.current?.querySelector(guardedFields))void reload()}
@@ -161,7 +166,7 @@ function App({host,sessionId,side,request,t}){
     window.addEventListener('focus',sync);document.addEventListener('visibilitychange',sync)
     return ()=>{clearInterval(id);window.removeEventListener('focus',sync);document.removeEventListener('visibilitychange',sync)}
   },[route,busy,modal,project?.runs,reload])
-  const refresh=()=>{if(!mayLeaveField())return;dismiss();void reload(false,true)}
+  const refresh=()=>{if(!mayLeaveField())return;dismiss();void reload(false,true,modal?.mode==='menu')}
   // Quick edits live in their row. Keep the row mounted until the user saves
   // or cancels. Editors inside a dialog have their own discard confirmation.
   function mayLeaveField(except){
@@ -171,6 +176,18 @@ function App({host,sessionId,side,request,t}){
     field.querySelector('textarea,input,select')?.focus({preventScroll:true})
     setNotice(t('请先保存或取消当前编辑。'))
     return false
+  }
+  // Header clicks and native command receipts carry fresh nonces. Resolve
+  // against the editor that is mounted *after* the binding request returns.
+  destination.current=(nav,bound)=>{
+    setBinding(bound)
+    if(route&&page&&nav.project&&route.project===nav.project&&preview===(nav.mode==='preview')&&
+        !nav.editing&&!nav.view&&(!nav.dialog||modal?.mode===nav.dialog)){
+      if(!modal&&!busy)void reload()
+      return
+    }
+    if(modal||pending.current){setReadError(t('请先保存或取消当前编辑。'));return}
+    if(mayLeaveField())update(nav)
   }
   function visit(id,mode='panel',dialog,editing=false){
     if(!mayLeaveField())return
@@ -217,27 +234,42 @@ function App({host,sessionId,side,request,t}){
     await host.introduce(project,sid,items)
     if(side)close()
   })
-  const submitTask=({task,sid,body,onSession})=>once(async()=>{
+  const submitTask=({task,sid,body='',onSession})=>once(async()=>{
     if(readOnly||!project)return
+    const switching=task==='on'||task==='off'
+    if(!sid&&task!=='on')throw new Error(t('请先在所选对话发送 /ob on，再单独提交任务。'))
+    if(sid&&!ordinarySession(project,sid))throw new Error(t('这是专用定时对话，请在普通对话中提交任务。'))
+    const block=taskBlock(task,body,project.allowAgentComponents)
+    if(block)throw new Error(t(block))
     host.taskService()
     const generation=scope.current
     const target=await host.prepareSession(project,sid)
     if(generation!==scope.current)return
     if(!sid){setRecentSession(target);onSession?.(target)}
+    if(!switching){
+      // A menu can outlive a disable or a rebind in another window. Check
+      // again before assigning a request ID; the Host still owns admission.
+      const state=await host.access(target)
+      if(generation!==scope.current)return
+      if(typeof state?.on!=='boolean')throw new Error(t('暂时无法核对对话状态'))
+      if(state.project!==project.id)throw new Error(t('对话关联已变更，请重新选择'))
+      if(!state.on)throw new Error(t('当前对话尚未开启观测站。请先发送 /ob on，本次未执行任务。'))
+    }
     const pending=taskAttempt(attempts.current,project.id,task,target,body)
     try{
       await host.runTask(target,project.id,task,pending.requestId,body)
     }catch(error){
       if(error.rejected)pending.clear()
-      if(generation===scope.current)await reload(false,true)
+      // Reloading a detached sidebar would close the form and discard its
+      // instructions. The menu rechecks access without leaving the project.
       throw error
     }
     pending.clear()
     if(generation!==scope.current)return
-    if(task!=='on'&&task!=='off'){
-      setRecentSession(target);close()
-      setNotice(t(pending.retry?'已确认提交，请查看运行记录':'任务已排队'))
-    }
+    setRecentSession(target)
+    if(switching)return target
+    close()
+    setNotice(t(pending.retry?'已确认提交，请查看运行记录':'任务已排队'))
     await reload(false,true)
     if(generation===scope.current)return target
   })
@@ -257,13 +289,14 @@ function App({host,sessionId,side,request,t}){
     if(filter||facet!=='all'){
       setFilter('');setFacet('all');setNotice(t('已清除画板筛选，方便查看放入的资料。'))
     }
-    setPlacing(ids);setView(v=>({...v,tab:'board',mode:'canvas'}));close()
+    setPlacing(ids);setView(v=>({...v,tab:'board'}));close()
   }
   const act=(payload,editor)=>guard(async()=>{
     dismiss()
-    if(['layout','undo','redo','instance.version','materials.batch','archive','template.apply','materials.field'].includes(payload.action)&&!mayLeaveField(editor))throw new Error(t('请先保存或取消当前编辑。'))
+    const checkEditor=editor&&payload.action==='materials.save'||['layout','undo','redo','instance.version','materials.batch','archive','template.apply','materials.field'].includes(payload.action)
+    if(checkEditor&&!mayLeaveField(editor))throw new Error(t('请先保存或取消当前编辑。'))
     if(dirty&&['undo','redo','archive','template.apply'].includes(payload.action))throw new Error(t('先保存或取消笔记修改'))
-    if(sample||preview)throw new Error(t('只读预览'))
+    if(sample||preview||reading)throw new Error(t('只读预览'))
     const generation=scope.current
     const base=modal?.base??project,rev=payload.revision??base.revision
     const write=revision=>call({...payload,project:base.id,revision})
@@ -277,7 +310,7 @@ function App({host,sessionId,side,request,t}){
       else{
         // A card or node may have disappeared in another window. Updating
         // the page would unmount its editor along with the unsaved text.
-        if(!modal&&scroller.current?.querySelector(':is(.ow-inline,.od-value,.op-node-form):is([data-modified=true],[aria-busy=true])')){
+        if(!modal&&scroller.current?.querySelector(guardedFields)){
           throw new Error(t('其他窗口已修改工程。请复制需要保留的输入，取消编辑后重新读取。'))
         }
         setPage(prev=>prev?.project?.id===base.id?latest:prev)
@@ -308,14 +341,11 @@ function App({host,sessionId,side,request,t}){
     return lib
   })
   const open=(mode,value,citation)=>{
-    if(!mayLeaveField())return
+    if(reading||!mayLeaveField())return
     dismiss();setConflict(null)
     if(mode==='records'){close();setPlacing([]);setView(v=>({...v,tab:'materials'}));return}
     if(mode==='jump'){
-      close();setView(v=>{
-        const sideLayout=!!((value.side??v.sideLayout??side)&&project.layout.sideIndependent),key=cameraKey(sideLayout)
-        return {...v,tab:'board',mode:'canvas',sideLayout,[key]:{...v[key],jump:value}}
-      });return
+      close();setView(v=>({...v,tab:'board',canvas:{...v.canvas,jump:value}}));return
     }
     setModal({mode,value,citation,fromMenu:modal?.mode==='menu',base:['settings','record'].includes(mode)?project:null})
     if(mode==='detail'&&!readOnly&&value.deletedAt==null&&value.unread)act({action:'read',record:value.id}).catch(()=>{})
@@ -341,7 +371,10 @@ function App({host,sessionId,side,request,t}){
     return data.report
   }
   const applyPreset=async(template,mode)=>{
-    await act({action:'template.apply',template,mode,libraryRevision:library.revision})
+    const saved=await act({action:'template.apply',template,mode,libraryRevision:library.revision})
+    const existing=new Set(project.layout.widgets.map(w=>w.id))
+    const widgetIds=saved.layout.widgets.filter(w=>!w.hidden&&!existing.has(w.id)).map(w=>w.id)
+    if(widgetIds.length)setView(v=>({...v,tab:'board',canvas:{...v.canvas,jump:{widgetIds}}}))
     close()
   }
   const example=()=>{setSample(true);onSelect(null)}
@@ -364,15 +397,15 @@ function App({host,sessionId,side,request,t}){
   }
   const common={t,side,binding,host,project,preview,readOnly,library,open,close,choose,act,ask,visit,save,busy,selected,onSelect,filter,setFilter,dirty,drafts,setDraftFor,facet,setFacet,
     refs,toggle,selectMany,bring,place,placing,setPlacing,view,setView,mayLeaveField,sessionId,submitTask,recentSession,projects:page?.projects,sessions:sessionChoices}
-  return <div className={'obv'+(side?' ob-side':'')}><style>{css+projectCss+boardCss+materialsCss+noteCss+designCss}</style>
-    {!modal&&<Alert {...{error:alert,dismiss,refresh,t}}/>}
+  return <div className={'obv'+(side?' ob-side':'')}><style>{css+projectCss+entriesCss+boardCss+materialsCss+noteCss+designCss+inspectorCss+overviewCss}</style>
+    {!reading&&!modal&&<Alert {...{error:alert,dismiss,refresh,t}}/>}
     <div className="ob-scroll" ref={scroller}>
       {!page?alert?<div className="ob-zero"><button className="ob-btn" onClick={()=>visit(null,'list')}>{t('我的工程')}</button></div>:<progress aria-label={t('读取中')}/>:
         sample?<Example {...{t,open,selected,onSelect}} back={()=>{setSample(false);onSelect(null)}}/>:
         project?<Project key={project.id} {...common} {...{editing,setEditing}}/>:
         <Home {...common} projects={page.projects} {...{homeView,setHomeView,example,launch,change,draft,setDraft}}/>}
     </div>
-    {!modal&&notice&&(notice.action?<div className="ob-notice ob-notice-action ob-flex" onMouseEnter={()=>setHoldNotice(true)} onMouseLeave={()=>setHoldNotice(false)} onFocus={()=>setHoldNotice(true)} onBlur={()=>setHoldNotice(false)}>
+    {!reading&&!modal&&notice&&(notice.action?<div className="ob-notice ob-notice-action ob-flex" onMouseEnter={()=>setHoldNotice(true)} onMouseLeave={()=>setHoldNotice(false)} onFocus={()=>setHoldNotice(true)} onBlur={()=>setHoldNotice(false)}>
       <span role="status">{notice.text}</span><button className="ob-btn" disabled={noticeBusy||readOnly} onClick={noticeAction}>{t(notice.action==='place'?'放入画板':'撤销删除')}</button>
       <button className="ob-btn" aria-label={t('关闭提示')} onClick={()=>setNotice('')}><Icon name="close" size={14}/></button></div>:<div className="ob-notice" role="status">{notice}</div>)}
     {modal&&page&&<Dialog key={modal.mode} {...common} {...{modal,error:alert,dismiss,refresh,create,backup,transfer,applyPreset,schedule,conflict}} root={page.root} path={page.path}

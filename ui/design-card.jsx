@@ -1,5 +1,7 @@
 import { cleanDesign } from '../server/design.js'
 import { Icon } from './icons.jsx'
+import { useInspector } from './inspector.js'
+import { inputLimit } from './material-model.js'
 import { canInteract, chooseActions, editValue, fieldValue, performActions } from './design-interaction.js'
 import { actionLabels, fieldLabels, nodeName } from './design-model.js'
 
@@ -9,7 +11,7 @@ const directions={horizontal:[0,50,100,50],vertical:[50,0,50,100],rising:[0,100,
 const handles=['nw','n','ne','e','se','s','sw','w']
 const fieldName=(t,fields,key)=>fields?.find(f=>`values.${f.id}`===key)?.name || (fieldLabels[key] ? t(fieldLabels[key]) : key.slice(7))
 
-function Picture({t,src,fit,sample}) {
+function Picture({t,src,fit,sample,reading}) {
   const [state,setState]=React.useState('closed')
   const embedded=typeof src==='string' && /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/i.test(src)
   let url
@@ -32,8 +34,9 @@ function Picture({t,src,fit,sample}) {
   }
   // A design cannot supply a URL. As on a built-in card, only the reader can
   // opt in to loading the current record's remote picture, never an action.
-  if (url && state!=='open') return <button className="ob-btn od-picture" type="button" onPointerDown={stop}
-    title={`${t('显示图片')} · ${url.hostname}`} onClick={e=>{stop(e);setState('open')}}>
+  if (reading && url && state!==src) return <div className="od-picture"><Icon name="image"/><span>{url.hostname}</span></div>
+  if (url && state!==src) return <button className="ob-btn od-picture" type="button" onPointerDown={stop}
+    title={`${t('显示图片')} · ${url.hostname}`} onClick={e=>{stop(e);setState(src)}}>
     <Icon name="image"/><span>{t(state==='failed'?'图片加载失败，重试':'显示图片')} · {url.hostname}</span>
   </button>
   return <img draggable={false} alt={t('图片')} referrerPolicy="no-referrer" src={url?.href||src}
@@ -43,9 +46,9 @@ function Picture({t,src,fit,sample}) {
 function FieldTools({t,name,field,quote,edit}) {
   if (!edit&&!quote) return null
   const tool=(label,icon,doIt)=><button className="ob-btn" type="button" title={`${t(label)} · ${name}`}
-    aria-label={`${t(label)} · ${name}`} onPointerDown={stop} onClick={e=>{stop(e);doIt()}}><Icon name={icon} size={13}/></button>
+    aria-label={`${t(label)} · ${name}`} onPointerDown={stop} onClick={e=>{stop(e);doIt(e.currentTarget)}}><Icon name={icon} size={13}/></button>
   return <span className="od-field-tools">
-    {edit && tool('编辑字段','edit',()=>edit(field))}
+    {edit && tool('编辑字段','edit',trigger=>edit(field,trigger))}
     {quote && tool('选中字段','check',()=>quote({field}))}
   </span>
 }
@@ -55,11 +58,11 @@ function Slot({t,node,live,fields}) {
   if (!live) return <span className="od-copy od-bound"><Icon name="link" size={13}/>{name}</span>
   const value=fieldValue(live.record,node.field)
   const boolean=fields?.some(f=>f.type==='boolean' && `values.${f.id}`===node.field)
-  // Large documents stay editable in full. Keep the visible text a prefix so
-  // selection offsets still map directly to the source, including surrogate pairs.
+  // Keep the editable preview a prefix so selection offsets match the source.
+  // In reading mode the slot scrolls in place and must contain the whole field.
   const display=node.field==='image' && value.startsWith('data:') ? t('内嵌图片')
-    : boolean && value ? t(value==='true'?'是':'否') : value.slice(0,4096).replace(/[\uD800-\uDBFF]$/,'')
-  const edit=event=>{ stop(event); if (!event.target.closest('button')) live.edit(node.field) }
+    : boolean && value ? t(value==='true'?'是':'否') : live.reading ? value : value.slice(0,4096).replace(/[\uD800-\uDBFF]$/,'')
+  const edit=event=>{ stop(event); if (!event.target.closest('button')) live.edit(node.field,event.currentTarget) }
   function selectText(e) {
     if (!live.quote || node.field!=='text' || !value || e.detail>1) return
     const selection=window.getSelection()
@@ -69,9 +72,9 @@ function Slot({t,node,live,fields}) {
       live.quote({field:'text',start:range.startOffset,end:range.endOffset})
     }
   }
-  return <div className="od-slot" title={display.slice(0,500)} data-field={node.field}
+  return <div className="od-slot" title={live.reading?undefined:display.slice(0,500)} data-field={node.field}
     onDoubleClick={live.edit?edit:undefined}>
-    <span className="od-copy" data-empty={!display} onMouseUp={selectText}>{display||name}</span>
+    <span className="od-copy" data-empty={!display} onMouseUp={live.quote?selectText:undefined}>{display||name}</span>
     <FieldTools {...{t,name}} field={node.field} edit={live.edit} quote={value&&live.quote}/>
   </div>
 }
@@ -99,7 +102,7 @@ function Content({node,t,live,fields}) {
     case 'field': return <Slot {...{node,t,live,fields}}/>
     case 'text': return <span className="od-copy">{node.text}</span>
     case 'image': return <><Picture key={live?.record.image?.startsWith('data:')?'embedded':live?.record.image}
-      src={live?.record.image} t={t} fit={node.fit} sample={live?.sample?'preview':!live}/>
+      src={live?.record.image} t={t} fit={node.fit} sample={live?.sample?'preview':!live} reading={live?.reading}/>
       {live?.record.image && <FieldTools t={t} name={t('图片')} field="image" quote={live.quote}/>}</>
     case 'button': case 'switch': return <Control {...{node,t,live}}/>
     case 'line': {
@@ -118,6 +121,7 @@ export function DesignSurface({design,t,fields,edit,live}) {
   const groups=new Map()
   for (const n of design.nodes) {
     if (live?.hidden.has(n.id)) continue
+    if (live?.reading && (n.type==='button' || n.type==='switch')) continue
     if (!groups.has(n.parent)) groups.set(n.parent,[])
     groups.get(n.parent).push(n)
   }
@@ -169,7 +173,7 @@ export function DesignSurface({design,t,fields,edit,live}) {
   </div>
 }
 
-function EditValue({t,record,fields,field,onEdit,close,sample}) {
+export function EditValue({t,record,fields,field,onEdit,close,sample,trigger}) {
   const definition=fields?.find(f=>`values.${f.id}`===field)
   const type=definition?.type
   const [initial]=React.useState(()=>fieldValue(record,field))
@@ -178,45 +182,52 @@ function EditValue({t,record,fields,field,onEdit,close,sample}) {
   const [error,setError]=React.useState('')
   const changed=initial!==fieldValue(record,field)
   const multiline=field==='text' || type==='text'
-  const control=React.useRef(null)
-  const input={ref:control,className:'ob-field',autoFocus:true,value,disabled:saving,onChange:e=>setValue(e.target.value)}
+  const modified=!sample && initial!==value
+  const control=React.useRef(null), panel=React.useRef(null), editorRef=React.useRef(null)
+  useInspector(panel,!sample,modified||saving?null:close,{width:320,trigger})
+  React.useLayoutEffect(()=>{ control.current?.focus({preventScroll:true}) },[])
+  const input={ref:control,className:'ob-field',value,disabled:saving,onChange:e=>setValue(e.target.value)}
+  const inputType=['number','date','url'].includes(type)?type:['url','image'].includes(field)?'url':'text'
   async function save() {
     if (saving || changed || !control.current.reportValidity()) return
     if (value===initial) return close()
     try {
       setSaving(true)
-      if (await onEdit(field,editValue(type,value))!==false) close()
+      if (await onEdit(field,editValue(type,value),editorRef.current)!==false) close()
       else setError(t('保存失败，请检查字段值。'))
     } catch { setError(t('保存失败，请检查字段值。')) }
     finally { setSaving(false) }
   }
-  return <div className="od-value" data-modified={!sample&&initial!==value} aria-busy={saving} onPointerDown={stop} onClick={stop} onDoubleClick={stop} onKeyDown={e=>{
+  const editor=<div className="od-value" ref={editorRef} data-modified={modified} aria-busy={saving} onPointerDown={stop} onClick={stop} onDoubleClick={stop} onKeyDown={e=>{
     stop(e)
     if (e.nativeEvent.isComposing) return
-    if (e.key==='Escape' && !saving) {e.preventDefault();close()}
-    if (e.key==='Enter' && (!multiline || e.ctrlKey || e.metaKey)) {e.preventDefault();void save()}
+    if (e.key==='Escape' && !saving && !modified) {e.preventDefault();close()}
+    if (e.key==='Enter' && e.target===control.current && (!multiline || e.ctrlKey || e.metaKey)) {e.preventDefault();void save()}
   }}>
     <label>{fieldName(t,fields,field)}
       {type==='boolean' ? <select {...input}><option value="">{t('留空')}</option>
         <option value="true">{t('是')}</option><option value="false">{t('否')}</option></select>
-        : multiline ? <textarea rows={3} {...input}/>
-        : <input {...input} type={['number','date','url'].includes(type)?type:'text'} step="any"/>}
+        : multiline ? <textarea rows={4} maxLength={inputLimit(field,type)} {...input}/>
+        : <input {...input} type={inputType} maxLength={inputLimit(field,type)} step={inputType==='number'?'any':undefined}/>}
     </label>
     <button type="button" className="ob-btn ob-primary" disabled={saving||changed} onClick={save}>{t('保存')}</button>
     <button type="button" className="ob-btn" disabled={saving} onClick={close}>{t('取消')}</button>
     {(changed||error) && <span className="od-warning" role="alert">{changed?t('字段已更新，请重新打开编辑。'):error}</span>}
   </div>
+  return sample ? editor : <div className="ow-inspector" role="dialog" aria-label={`${t('编辑字段')} · ${fieldName(t,fields,field)}`}
+    popover="manual" ref={panel}>{editor}</div>
 }
 
-function Card({t,design,record,fields,readOnly,disabled,onEdit,onAction,open,sample,quote,mayLeaveField}) {
+function Card({t,design,record,fields,readOnly,reading,disabled,onEdit,onAction,open,sample,quote,mayLeaveField}) {
   const [hidden,setHidden]=React.useState(()=>new Set(design.nodes.filter(n=>n.hidden).map(n=>n.id)))
   const [switches,setSwitches]=React.useState({})
   const [editing,setEditing]=React.useState('')
   const [busy,setBusy]=React.useState(false)
   const [error,setError]=React.useState('')
-  const pending=React.useRef(null)
-  const locked=!canInteract(record,readOnly,disabled,sample)
+  const pending=React.useRef(null), trigger=React.useRef(null)
+  const locked=reading || !canInteract(record,readOnly,disabled,sample)
   React.useLayoutEffect(()=>()=>pending.current?.abort(),[locked,record.version])
+  React.useLayoutEffect(()=>{ if (locked) { setEditing(''); setError('') } },[locked])
   function checked(node) {
     const rule=node.interaction
     if (!rule.when.length && rule.then.length===1) {
@@ -249,12 +260,16 @@ function Card({t,design,record,fields,readOnly,disabled,onEdit,onAction,open,sam
       setBusy(false)
     }
   }
-  const edit=!locked && onEdit ? field=>{ if (!mayLeaveField || mayLeaveField()) setEditing(field) } : null
-  const live={record,hidden,checked,locked,busy,run,edit,sample,quote:!readOnly && quote}
+  const edit=!locked && onEdit ? (field,button)=>{
+    if (mayLeaveField && !mayLeaveField()) return
+    trigger.current=button
+    setEditing(field)
+  } : null
+  const live={record,hidden,checked,locked,busy,run,edit,sample,reading,quote:!reading && !readOnly && quote}
   return <div className="od-card" aria-busy={busy}>
     <DesignSurface {...{design,t,fields,live}}/>
-    {edit && editing && <EditValue key={editing} {...{t,record,fields,onEdit,sample}} field={editing} close={()=>setEditing('')}/>}
-    {error && <span className="od-warning" role="alert">{error}</span>}
+    {edit && editing && <EditValue key={editing} {...{t,record,fields,onEdit,sample,trigger}} field={editing} close={()=>setEditing('')}/>}
+    {!reading && error && <span className="od-warning" role="alert">{error}</span>}
   </div>
 }
 
@@ -265,5 +280,6 @@ export function DesignedCard({design,record,t,...props}) {
   if (!clean || !record) return <span className="od-warning">{t('无法显示组件设计')}</span>
   // Reset local visibility and cancel in-flight decisions across instance
   // changes, design revisions and record navigation, even when React reuses a row.
-  return <Card key={JSON.stringify([record.id,clean,!!props.disabled,!!props.readOnly])} {...{...props,record,t}} design={clean}/>
+  // Entering reading mode does not remount an already permitted remote picture.
+  return <Card key={JSON.stringify([record.id,clean,!!props.disabled])} {...{...props,record,t}} design={clean}/>
 }

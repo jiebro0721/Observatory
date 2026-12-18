@@ -24,7 +24,7 @@ export function fixture(t, options={}) {
   const parent = resolve(tmpdir())
   const dir = mkdtempSync(join(parent, 'observatory-project-tool-'))
   let now = 1000, sequence = 0
-  const desk = new Workbench(dir, () => ++now)
+  const desk = new Workbench(dir, options.now ?? (() => ++now))
   const commands = new Map(), hooks = new Map(), providers = new Set(), agents = new Map(), guards = new Set()
   const add = (set, item) => { set.add(item); return () => set.delete(item) }
   const ctx = {
@@ -68,8 +68,8 @@ export function fixture(t, options={}) {
     const boundary={lastTurn:0,openTurnStartSeq:null,lastStepBoundary:null}
     const inbox=[]
     let seq=0, previous, lastPrompt='', header, controller
-    const agent={id,session:{id,header:{},boundary,requestHeader:()=>header},followup:insert,
-      inbox:{remove(mid){
+    const agent={id,session:{id,header:{},boundary,requestHeader:()=>header},followup:insert,inject:insert,whenIdle:async()=>{},
+      inbox:{get hasPending(){return inbox.length>0},remove(mid){
         const index=inbox.findIndex(m=>m.id===mid)
         if(index<0)return
         emit('agent/inbox/discarded',{agent,message:inbox.splice(index,1)[0]})
@@ -145,7 +145,17 @@ export function fixture(t, options={}) {
       assert.equal(result.kind,'success',result.text)
       return result.text
     }
+    async function enable() {
+      assert.equal(inbox.length,0)
+      command('on')
+      const result=await next()
+      assert.equal(result.kind,'enter')
+      assert.equal(lookup(agent),undefined)
+      assert.equal(access.status(id).on,true)
+      end()
+    }
     async function queue(rawInput) {
+      if(!access.status(id).on)await enable()
       command(rawInput)
       assert.equal(inbox.length,1)
       const result=await next()
@@ -156,7 +166,7 @@ export function fixture(t, options={}) {
       assert.equal(desk.get(project).runs[0].id,runId)
       return {project,runId}
     }
-    return {id,agent,inbox,insert,claim,prepare,commit,end,next,invoke,command,queue,exec,call,
+    return {id,agent,inbox,insert,claim,prepare,commit,end,next,invoke,command,enable,queue,exec,call,
       tool:()=>lookup(agent),prompt:()=>lastPrompt,abort:()=>controller.abort(),boundary}
   }
   const edit=(project,action,data)=>desk.action({project,action,revision:desk.get(project).revision,...data})

@@ -1,0 +1,52 @@
+.obv .ov-overview {
+  container: ov / size;
+  height: 100%; min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(125deg, var(--ob-tint), transparent 78%);
+}
+.obv .ov-content { padding: clamp(8px, 4cqw, 18px); display:grid; gap:clamp(7px, 7cqh, 15px); grid-template-columns:minmax(0,1fr) }
+.obv .ov-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+.obv .ov-metric, .obv .ov-source {
+  color:var(--ob-ink); background:transparent; min-width:0; border:1px solid transparent; text-align:start;
+  display:flex; gap:4px; padding:3px 6px; border-radius:8px; line-height:1.35;
+}
+.obv .ov-metric { flex-direction:column; gap:3px; align-items:start }
+.obv .ov-metric span { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--ob-muted) }
+.obv .ov-metric strong { font-size:clamp(20px,7cqw,32px); line-height:1.1; font-weight:620; letter-spacing:-.03em }
+.obv .ov-metric:first-child strong, .obv .ov-metric svg { color:var(--ob-accent) }
+.obv .ov-overview button:hover, .obv .ov-overview [aria-pressed=true] {
+  background:var(--ob-card); border-color:var(--ob-border); color:var(--ob-accent);
+}
+.obv .ov-overview :is([aria-pressed=true],[data-current=true]) span,.obv .ov-overview [data-current=true] strong { color:var(--ob-accent) }
+.obv .ov-channels { display:grid; grid-template-columns:minmax(0,1fr); gap:6px }
+.obv .ov-strip { display:flex; gap:2px; height:6px; overflow:hidden; border-radius:4px; margin-inline:5px }
+.obv .ov-channels i { flex:0 0 auto; background:var(--ob-muted); border-radius:2px }
+.obv .ov-channels i[data-rank="0"] { background:var(--ob-brand) }
+.obv .ov-channels i[data-rank="1"] { background:var(--dsw-alias-state-success-primary,var(--ob-accent)) }
+.obv .ov-channels i[data-rank="2"] { background:var(--dsw-alias-state-warning-primary,var(--ob-ink)) }
+.obv .ov-channels i[data-rank="3"] { background:color-mix(in srgb,var(--ob-brand) 46%,var(--ob-ink)) }
+.obv .ov-legend { display:flex; flex-wrap:wrap; gap:2px 6px }
+.obv .ov-source { font-size:12px; align-items:center; max-width:100%; padding:3px 4px; color:var(--ob-muted) }
+.obv .ov-source i { width:7px; height:7px }
+.obv .ov-source b { font-weight:600; color:var(--ob-ink) }
+.obv .ov-source span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.obv .ov-empty { padding-inline:5px; font-size:13px; color:var(--ob-muted); white-space:pre-wrap; overflow-wrap:anywhere }
+.obv .ov-scope { padding-inline:5px; gap:3px }
+.obv .ov-all { font-size:12px; padding:2px 5px; min-height:24px }
+@container ov (max-width:275px) or (max-height:120px) {
+  .obv .ov-content { padding:6px; gap:6px }
+  .obv .ov-metrics { gap:2px }
+  .obv .ov-metric { align-items:center; padding:3px 1px; gap:2px }
+  .obv .ov-metric strong { font-size:18px }
+  .obv .ov-metric span { font-size:11px }
+  .obv .ov-metric svg { display:none }
+  .obv .ov-channels { gap:3px }
+  .obv .ov-strip { height:4px }
+}
+@container ov (max-height:55px) {
+  .obv .ov-content { padding:1px 3px }
+  .obv .ov-metric { flex-direction:row; align-items:center; justify-content:center; gap:2px; padding:2px 0 }
+  .obv .ov-metric strong { font-size:13px }
+  .obv .ov-metric svg { display:block }
+  .obv .ov-metric span span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+}

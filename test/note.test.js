@@ -43,7 +43,7 @@ test('便签样式按字段重建，定位精确到版本和片段，模板反�
   assert.equal(cleanNoteStyle(undefined), undefined)
   assert.equal(cleanNoteStyle(null), undefined)
   assert.equal(cleanNoteStyle({ color: 'gold', opacity: 100 }).opacity, 100)
-  assert.deepEqual(cleanNoteReference({ widgetId: 'w', nodeId: 'n', side: true, body: '私有内容' }), { widgetId: 'w', nodeId: 'n', side: true })
+  assert.deepEqual(cleanNoteReference({ widgetId: 'w', nodeId: 'n', body: '私有内容' }), { widgetId: 'w', nodeId: 'n' })
   assert.equal(cleanNoteReference({ widgetId: 'library', recordId: 'r', field: 'values.a-b' }).field, 'values.a-b')
 })
 
@@ -54,7 +54,7 @@ test('便签拒绝非法颜色、透明度、引用位置、数组和超量引�
   }
   for (const invalid of [{}, { widgetId: 'w' }, { widgetId: 'w', nodeId: 'node', version: 1 }, { ...ref, field: 'secret' },
     { ...ref, end: 0 }, { ...ref, start: -1 }, { ...ref, end: undefined }, { ...ref, version: 0 }, { ...ref, field: 'url' },
-    { ...ref, widgetId: '../file' }, { ...ref, recordId: [] }, { ...ref, nodeId: 'a'.repeat(129) }, { ...ref, side: 1 }]) {
+    { ...ref, widgetId: '../file' }, { ...ref, recordId: [] }, { ...ref, nodeId: 'a'.repeat(129) }, { ...ref, side: true }]) {
     assert.throws(() => cleanNoteStyle({ references: [invalid] }), /引用/)
   }
 })
@@ -97,19 +97,17 @@ test('正文和样式冲突均保留原基线，允许对照后重新确认，�
   assert.equal(noteLimit, 20000)
 })
 
-test('便签资料和节点引用保留实例、版本、独立侧栏位置，旧时间线只投影绑定的资料', () => {
+test('便签引用保留实例及版本，时间线只投影绑定的资料', () => {
   const records = [{ id: 'r1', title: '月相', version: 3 }, { id: 'r2', title: '旧版本' }]
-  const project = { id: 'project', records, layout: { sideIndependent: true, widgets: [widget,
+  const project = { id: 'project', records, layout: { widgets: [widget,
     { id: 'timeline', type: 'timeline', excluded: ['r2'] },
-    { id: 'path', type: 'path', path: { nodes: [{ id: 'n-1', recordIds: ['r1'] }] },
-      side: { path: { nodes: [{ id: 'n-1', label: '侧栏' }] } } }] } }
+    { id: 'path', type: 'path', path: { nodes: [{ id: 'n-1', recordIds: ['r1'] }] } }] } }
   const before = structuredClone(project), targets = noteTargets(project)
   assert.equal(targets.nodes.get('timeline:tl-r1').label, '月相')
   assert.equal(targets.nodes.has('timeline:tl-r2'), false)
   assert.equal(targets.nodes.get('path:n-1').label, '月相')
-  assert.equal(targets.nodes.get('side:path:n-1').label, '侧栏')
   const drop = (type, item) => droppedReferences({ types: [type], getData: key => key === type ? JSON.stringify(item) : '' })
-  const node = { widgetId: 'path', nodeId: 'n-1', side: true }
+  const node = { widgetId: 'path', nodeId: 'n-1' }
   const rows = drop(recordMime, ['r1', 'r1', 'r2', 'outside'])
   const selection = [...rows, ...drop(nodeMime, node), { ...ref, text: '私有内容' }, { ...ref, project: 'other' }]
   const refs = addReferences([], selection, targets)

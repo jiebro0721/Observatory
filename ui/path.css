@@ -3,160 +3,218 @@
   display: flex;
   flex-flow: column;
   width: 100%; height: 100%; min-height: 0; min-width: 0;
-  overflow: auto; overflow-anchor: none; overscroll-behavior: contain;
-  color: var(--ob-ink); font-size: 12px; line-height: 1.45;
+  overflow: clip; overflow-anchor: none;
+  color: var(--ob-ink); font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums;
 }
 .obv .op-path > * { flex: none }
 .obv .fb-content:has(> .op-path) { display: flex; flex-direction: column }
-.obv .fb-content > .op-path { flex: 1; height: auto; container-type: size }
-.obv .op-path :where(button, select, input) { font-size: 12px; line-height: 1.4 }
+.obv .fb-content > .op-path { flex: 1; height: auto; min-height: 98px; container-type: size }
+.obv .fb-content > .op-reading { min-height: 0 }
+.obv .op-path :where(button, select, input) { font-size: 13px; line-height: 1.4 }
 .obv .op-path .ob-btn, .obv .op-path .ob-field {
-  font-size: 12px; line-height: 1.4; min-height: 27px; padding: 4px 7px; border-radius: 7px; gap: 4px;
+  font-size: 13px; line-height: 1.4; min-height: 30px; padding: 4px 7px; border-radius: 7px; gap: 5px;
 }
-.obv .op-path .ob-btn:has(>svg:only-child) { padding: 4px }
+.obv .op-path .ob-btn:has(>svg:only-child) { min-width: 30px; padding: 5px }
 .obv .op-path select.ob-field { width: auto; max-width: 100% }
 .obv .op-path .op-main { color: var(--ob-accent); background: var(--ob-tint); border-color: var(--ob-line) }
 .obv .op-path .op-danger, .obv .op-path .op-danger:hover { color: var(--ob-bad) }
 .obv .op-row { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 4px }
 .obv .op-row .op-end { margin-inline-start: auto }
-.obv .op-toolbar { padding: 5px 8px }
-.obv .op-path .op-toolbar .op-jump { width: 8.5em; min-width: 0; flex: 1 1 8.5em; max-width: 17em; margin-inline-start: auto }
-.obv .op-path .op-toolbar .op-end { margin-inline-start: 0 }
-.obv .op-toolbar .ob-meta { margin-inline-start: 5px; font-variant-numeric: tabular-nums }
-.obv .op-toolbar .ob-btn[aria-expanded=true] { color: var(--ob-accent); background: var(--ob-tint) }
-.obv .op-styles {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 2px;
-  background: var(--ob-subtle); border: 1px solid var(--ob-line); border-radius: 9px;
+/* Put navigation before thousands of possible tab stops, but visually below
+   the diagram, away from the widget's own header and record controls. */
+.obv .op-toolbar { flex-wrap: nowrap; padding: 5px 8px; border-top: 1px solid var(--ob-line); background: var(--ob-card) }
+.obv .op-toolbar:empty { display: none }
+.obv .op-toolbar .ob-btn { flex: none; white-space: nowrap }
+.obv .op-path .op-toolbar .op-jump {
+  width: 10.5em; min-width: 0; margin-inline-end: auto; color: var(--ob-muted); text-overflow: ellipsis;
+  background: var(--ob-card); border-color: transparent;
 }
-.obv .op-styles > span { min-width: 6em; padding: 0 5px; text-align: center; color: var(--ob-muted); font-weight: 500 }
-.obv .op-styles[data-current=true] { border-color: var(--ob-accent) }
+.obv .op-path .op-jump:is(:hover, :focus-visible) { color: var(--ob-ink); border-color: var(--ob-border) }
+.obv .op-path .ob-btn[aria-expanded=true] { color: var(--ob-accent); background: var(--ob-tint) }
+.obv .op-styles {
+  display: flex; align-items: center; flex-wrap: wrap; flex: 1 0 100%; gap: 3px; padding: 7px 9px;
+  background: var(--ob-subtle); border-bottom: 1px solid var(--ob-line);
+}
+.obv .op-styles > span { margin-inline-end: auto; color: var(--ob-muted); font-weight: 500 }
+.obv .op-panel .op-styles { padding: 0 0 6px }
 .obv .op-styles[data-current=true] > span { color: var(--ob-accent) }
-.obv .op-path .op-styles .ob-btn { padding: 3px 5px; min-height: 25px; border-radius: 6px }
+.obv .op-path .op-styles .ob-btn { padding: 4px 6px }
 .obv .op-path .op-styles .ob-btn[aria-pressed=true] {
   background: var(--ob-bg); border-color: var(--ob-accent); color: var(--ob-accent);
 }
 .obv .op-path .op-viewport {
-  position: relative; flex: 1 0 108px; min-height: 108px; width: 100%; min-width: 0; overflow: auto; isolation: isolate;
-  border-block: 1px solid var(--ob-line); background-color: var(--ob-bg);
-  background-image: radial-gradient(var(--ob-line) .85px, transparent .95px);
-  background-size: 18px 18px; background-attachment: local; scrollbar-width: thin;
+  order: -1; position: relative; flex: 1 1 0; min-height: 46px; width: 100%; min-width: 0; overflow: auto;
+  isolation: isolate; background: var(--ob-bg); scrollbar-width: thin;
 }
-.obv .op-viewport:focus-visible, .obv .op-viewport.op-over { outline: 2px solid var(--ob-accent); outline-offset: -2px }
-.obv .ow-reading > .op-path { height: auto }
-.obv .ow-reading .op-path .op-viewport { flex: 0 0 clamp(210px, 38dvh, 380px) }
-.obv .op-path > .op-tray { flex: 0 1 auto; min-height: 0; min-width: 0; max-height: 44%; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain }
-.obv .op-tray:has(> .op-panel, > .op-options, > .op-waiting, > [role=alert]) { min-height: 46px }
-.obv .op-path > .op-tray:empty { display: none }
-.obv .op-path[data-editing=true] > .op-tray { max-height: 72% }
-.obv .op-path[data-editing=true] > .op-viewport { flex-basis: 56px; min-height: 56px }
-.obv .ow-reading .op-path > .op-tray { max-height: clamp(144px, 32dvh, 340px) }
+.obv .op-viewport:focus-visible, .obv .op-viewport.op-over, .obv .op-tray:focus-visible { outline: 2px solid var(--ob-accent); outline-offset: -2px }
+.obv .op-tray { container: op-tray / inline-size }
 .obv .op-path > .op-tray > [role=alert] { padding: 5px 8px }
+.obv .op-tray > .op-panel[role=alert] { gap: 7px; background: var(--ob-subtle) }
+.obv .op-tray > .op-panel[role=alert] strong { flex: 1 1 14em; overflow-wrap: anywhere }
+.obv .op-tray > .op-panel[role=alert] .op-danger { border-color: var(--ob-line); background: var(--ob-card) }
 .obv .op-sheet { position: relative; min-width: 100%; min-height: 100%; overflow: clip }
+.obv .op-sheet:has(.op-empty) { min-height: max(100%, 164px) }
 .obv .op-scene { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; user-select: none }
 .obv .op-routes { position: absolute; inset: 0; fill: none; pointer-events: none; stroke-linejoin: round; stroke-linecap: round }
-.obv .op-stroke { stroke: color-mix(in srgb, var(--ob-accent) 54%, var(--ob-border)); stroke-width: 2.35 }
-.obv .op-hit { stroke: transparent; stroke-width: 16px; cursor: pointer; pointer-events: stroke }
+.obv .op-stroke { stroke: color-mix(in srgb, var(--ob-accent) 45%, var(--ob-border)); stroke-width: 2.5 }
+.obv .op-hit { stroke: transparent; stroke-width: 24px; cursor: pointer; pointer-events: stroke }
 .obv .op-line-active .op-stroke, .obv .op-routes g:has(> .op-hit:is(:hover,:focus-visible)) > .op-stroke {
   stroke: var(--ob-accent); stroke-width: 3.5;
 }
 .obv .op-guide { stroke: var(--ob-accent); stroke-width: 1.5; stroke-dasharray: 4 4 }
 .obv .op-box { fill: color-mix(in srgb, var(--ob-brand) 10%, transparent); stroke: var(--ob-brand); stroke-width: 1.5 }
 .obv .op-origin, .obv .op-anchor { position: absolute; width: 0; height: 0 }
-.obv .op-anchor { --op-gap: 19px; --op-side-gap: 27px }
-.obv .op-anchor:is(:hover,:focus-within) { z-index: 1 }
+.obv .op-anchor { --op-gap: 22px; --op-side-gap: 28px }
+.obv .op-path:not(.op-reading) .op-anchor:is(:hover,:focus-within) { z-index: 1 }
 .obv .op-anchor.op-active { z-index: 2 }
-.obv .op-anchor.op-handles { --op-gap: 54px; --op-side-gap: var(--op-gap) }
+.obv .op-anchor.op-handles { --op-gap: 56px; --op-side-gap: var(--op-gap) }
 .obv .op-pin, .obv .op-extend, .obv .op-control {
   position: absolute; transform: translate(-50%, -50%); display: inline-grid; place-items: center;
   min-width: 24px; max-width: none; height: 24px; padding: 0 4px; background: var(--ob-bg);
-  color: var(--ob-accent); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--ob-accent); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
   border: 2px solid var(--ob-accent); border-radius: 50px; cursor: grab; touch-action: none;
 }
 /* The anchor is zero-width. Size by the full number, independently of the
    workbench's overflow-wrap rule and the absolute button's available width. */
 .obv .op-path .op-pin {
   left: 0; top: 0; display: inline-flex; align-items: center; justify-content: center;
-  width: max-content; min-width: 26px; max-width: none; height: 26px; padding: 0 5px;
+  width: max-content; min-width: 31px; max-width: none; height: 31px; padding: 0 6px;
   white-space: nowrap; overflow-wrap: normal; word-break: normal; text-align: center;
-  line-height: 1; letter-spacing: normal; font-size: 12px; font-variant-numeric: tabular-nums;
+  line-height: 1; letter-spacing: normal; font-size: 13px; font-variant-numeric: tabular-nums;
 }
-.obv .op-pin:active, .obv .op-control:active, .obv .op-label:active { cursor: grabbing }
-.obv .op-picked:not(.op-active,.op-hover) .op-pin { background: var(--ob-tint); box-shadow: 0 0 0 3px var(--ob-tint) }
+.obv button.op-pin:active, .obv .op-control:active, .obv button.op-label:active { cursor: grabbing }
+.obv .op-picked:not(.op-active,.op-hover) .op-pin, .obv .op-anchor:hover:not(.op-active,.op-hover) button.op-pin { background: var(--ob-tint); box-shadow: 0 0 0 3px var(--ob-tint) }
 .obv .op-active .op-pin, .obv .op-hover .op-pin, .obv .op-control[aria-pressed=true] {
-  color: var(--ob-bg); background: var(--ob-accent); box-shadow: 0 0 0 4px var(--ob-tint);
+  color: var(--ob-bg); background: color-mix(in srgb, var(--ob-accent) 70%, var(--ob-ink)); box-shadow: 0 0 0 4px var(--ob-tint);
 }
 .obv .op-extend {
-  min-width: 24px; height: 24px; font-size: 16px; line-height: 1; font-weight: 400;
+  min-width: 27px; height: 27px; font-size: 16px; line-height: 1; font-weight: 400;
   padding: 0; background: var(--ob-bg); border: 1px solid var(--ob-border); cursor: crosshair;
 }
 .obv .op-extend:is(:hover,:focus-visible) { border-color: var(--ob-accent); background: var(--ob-tint) }
 .obv .op-control { min-width: 14px; height: 14px; padding: 0; border-radius: 4px; z-index: 3 }
-.obv .op-control::before { content: ''; position: absolute; inset: -5px }
+.obv .op-control::before { content: ''; position: absolute; inset: -7px }
 .obv .op-caption {
-  position: absolute; display: flex; align-items: center; width: max-content; max-width: 162px;
-  background: color-mix(in srgb, var(--ob-bg) 95%, transparent); border-radius: 6px;
+  position: absolute; display: flex; align-items: center; width: max-content; max-width: 166px;
+  background: var(--ob-bg); border-radius: 7px;
 }
+.obv .op-path[data-rail=true] .op-caption { width: clamp(84px, 100cqw - 74px - var(--op-side-gap), 44em); max-width: none }
+.obv .op-path[data-rail=true] .op-label { flex: 1; align-items: start; gap: 2px }
+.obv :where(.op-path[data-rail=true]) .op-stroke { stroke: color-mix(in srgb, var(--ob-brand) 25%, var(--ob-line)); stroke-width: 2 }
+.obv .op-path[data-rail=true] .op-anchor:first-child:not(.op-active,.op-hover,.op-picked) .op-pin:not(button:hover),
+.obv .op-timeline > li:first-child .op-pin { background: var(--ob-accent); color: var(--ob-bg); box-shadow: 0 0 0 4px var(--ob-tint) }
 .obv .op-caption.op-top { bottom: var(--op-gap); transform: translateX(-50%) }
 .obv .op-caption.op-bottom { top: var(--op-gap); transform: translateX(-50%) }
 .obv .op-caption.op-left { right: var(--op-side-gap); transform: translateY(-50%) }
 .obv .op-caption.op-right { left: var(--op-side-gap); transform: translateY(-50%) }
-.obv .op-active .op-caption, .obv .op-hover .op-caption, .obv .op-caption:hover { background: var(--ob-tint) }
+.obv .op-active .op-caption, .obv .op-hover .op-caption, .obv .op-path:not(.op-reading) .op-caption:hover { background: var(--ob-tint) }
 .obv .op-label, .obv .op-open {
-  padding: 3px 4px; font-size: 12px; font-weight: 500; border: 0; color: var(--ob-ink); background: transparent;
+  padding: 3px 5px; font-size: 13px; font-weight: 500; border: 0; color: var(--ob-ink); background: transparent;
   white-space: nowrap; text-align: start; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-.obv .op-label { display: flex; flex-direction: column; cursor: grab; touch-action: none }
+.obv .op-path .op-label { display: flex; flex-direction: column; font-size: 14px; line-height: 1.32; font-weight: 600; cursor: grab; touch-action: auto }
 .obv .op-path[data-readonly=true] :is(.op-pin,.op-label) { cursor: pointer; touch-action: auto }
-.obv .op-label > span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
-.obv .op-path time { font-size: 11px; color: var(--ob-muted); white-space: nowrap; font-variant-numeric: tabular-nums }
-.obv .op-caption .op-check, .obv .op-record .op-check { align-self: center; flex: none; border: 1px solid var(--ob-line); min-height: 22px; height: 22px; width: 22px }
-.obv .op-check[aria-pressed=true] { border-color: var(--ob-accent) }
+.obv .op-label .op-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+.obv .op-stamp { display: flex; align-items: baseline; gap: 8px; max-width: 100%; font-size: 12px; font-weight: 400; color: var(--ob-muted) }
+.obv .op-stamp > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.obv .op-path time { font-size: 12px; font-weight: 400; color: var(--ob-muted); white-space: nowrap; font-variant-numeric: tabular-nums }
+.obv .op-path[data-rail=true] .op-stamp time { color: var(--ob-accent); font-weight: 500 }
+.obv .op-reading :is(.op-pin,.op-label) { cursor: auto; touch-action: auto }
+.obv .op-reading:not([data-rail=true]) .op-label .op-name { -webkit-line-clamp: 3 }
+.obv .op-reading:not([data-rail=true]) .op-viewport:has(> .op-sheet) { display: grid; place-items: safe center }
+.obv .op-reading:not([data-rail=true]) .op-sheet { min-width: 0; min-height: 0 }
+.obv .op-filter { justify-content: space-between; padding: 5px 10px; color: var(--ob-muted); border-bottom: 1px solid var(--ob-line) }
+.obv .op-timeline { margin: auto; max-width: 52em; padding: 16px clamp(8px, 4cqw, 28px); list-style: none }
+.obv .op-timeline li { position: relative; padding-inline-start: 54px; min-height: 36px }
+.obv .op-timeline li:not(:last-child) { padding-bottom: 22px }
+.obv .op-timeline li:not(:last-child)::before {
+  content: ''; position: absolute; top: 16px; bottom: -16px; left: 19px; width: 2px;
+  background: color-mix(in srgb, var(--ob-brand) 25%, var(--ob-line));
+}
+.obv .op-reading .op-timeline .op-pin { top: 16px; left: 20px }
+.obv .op-timeline .op-stamp { flex-wrap: wrap; row-gap: 0; margin-bottom: 3px }
+.obv .op-timeline .op-stamp > span { white-space: normal }
+.obv .op-timeline strong { font-size: 15px; line-height: 1.5; font-weight: 600 }
+.obv .op-timeline p { margin-top: 4px; font-size: 14px; color: var(--ob-muted); line-height: 1.65; white-space: pre-wrap }
+.obv .op-path .op-check.ob-btn:has(>svg:only-child) { flex: none; border: 1px solid var(--ob-border); min-height: 26px; height: 26px; min-width: 26px; width: 26px; padding: 4px }
+.obv .op-path .op-check.ob-btn[aria-pressed=true]:has(>svg:only-child) { border-color: var(--ob-accent) }
+@media (hover: hover) and (pointer: fine) {
+  .obv .op-anchor:not(:hover,:focus-within,.op-active) .op-check[aria-pressed=false] { opacity: 0 }
+}
 .obv .op-unread { display: inline-block; vertical-align: middle; width: 6px; height: 6px; border-radius: 50%; margin-inline-end: 4px; background: var(--ob-brand) }
-.obv .op-count { position: absolute; top: -9px; left: 100%; font-size: 10px; color: var(--ob-accent); padding: 1px 3px; border-radius: 6px; background: var(--ob-tint); pointer-events: none }
+.obv .op-count { position: absolute; top: -9px; right: 95%; font-size: 11px; color: var(--ob-accent); padding: 2px 3px; border-radius: 6px; background: var(--ob-tint); pointer-events: none }
 .obv .op-empty {
-  display: grid; justify-items: center; align-content: center; position: absolute; inset: 12px; gap: 8px;
+  display: grid; justify-items: center; align-content: center; position: absolute; inset: 8px; gap: 9px;
   text-align: center; color: var(--ob-muted); pointer-events: none;
 }
+.obv .op-empty-mark { width: 88px; max-width: 70%; color: var(--ob-accent); stroke-linecap: round }
+.obv .op-empty-mark circle { fill: var(--ob-bg) }
+.obv .op-empty-mark circle:first-of-type { fill: var(--ob-accent) }
+.obv .op-empty p { text-wrap: balance; max-width: 25em }
 .obv .op-empty .op-row { justify-content: center }
 .obv .op-empty .ob-btn { pointer-events: auto }
-.obv .op-options, .obv .op-panel, .obv .op-waiting { padding: 6px 9px; min-width: 0 }
-.obv .op-options { display: grid; gap: 8px; background: var(--ob-subtle) }
+.obv .op-options, .obv .op-panel, .obv .op-waiting { min-width: 0 }
+.obv .op-waiting > .op-row:first-child + .op-record { margin-top: 8px }
+.obv .op-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
 .obv .op-fields { display: grid; gap: 7px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr)) }
-.obv .op-node-form .op-fields { min-inline-size: 0; border: 0; margin: 0; padding: 0 }
+.obv .op-options .op-fields { min-inline-size: 0; border: 0; margin: 0; padding: 0 }
 .obv .op-fields label { min-width: 0; display: grid; gap: 3px; color: var(--ob-muted) }
 .obv .op-fields label .ob-field { color: var(--ob-ink); width: 100% }
-.obv .op-help { padding: 5px 10px }
+.obv .op-help { padding-top: 4px; font-size: 13px; line-height: 1.6 }
+.obv .op-path summary { cursor: pointer; width: fit-content; padding-block: 5px; color: var(--ob-muted) }
+.obv .op-path details[open] summary, .obv .op-path summary:hover { color: var(--ob-accent) }
+.obv .op-node-heading strong { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.obv .op-node-actions { padding-bottom: 7px; border-bottom: 1px solid var(--ob-line); gap: 5px }
+.obv .op-node-actions .ob-btn { flex: none }
 .obv .op-panel > .op-row + .op-row { margin-top: 4px }
 .obv .op-panel select.op-add { max-width: 156px; margin-inline-start: auto }
-.obv .op-waiting { border-top: 1px solid var(--ob-line) }
 .obv .op-link { cursor: grab; padding: 4px; color: var(--ob-accent); display: inline-flex; align-items: center; gap: 4px }
 .obv .op-record { flex-wrap: nowrap; color: var(--ob-muted); gap: 4px; min-height: 31px }
 .obv .op-record[draggable=true] { cursor: grab }
 .obv .op-open { flex: 1 }
 .obv .op-open:hover, .obv .op-open:focus-visible { color: var(--ob-accent); text-decoration: underline }
-@container op-path (max-width: 710px) {
-  .obv .op-styles { order: 1; flex-basis: 100% }
-  .obv .op-styles .ob-btn { flex: 1 }
+@container op-path (max-width: 580px) {
+  .obv .op-toolbar .op-fit > span, .obv .op-toolbar:has(.op-inbox) .op-layout > span { display: none }
 }
-@container op-path (max-width: 422px) {
-  .obv .op-toolbar .op-end > span { display: none }
-  .obv .op-path .op-toolbar .op-jump { flex-basis: 7em }
+@container op-path (max-width: 440px) {
+  .obv .op-path .op-toolbar .op-jump { width: 9.5em; padding-inline: 4px }
 }
-@container op-path (max-width: 340px) {
-  .obv .op-toolbar .ob-meta, .obv .op-record time, .obv .op-styles .ob-btn > span { display: none }
+@container op-path (max-width: 355px) {
   .obv .op-toolbar > .ob-btn > span { display: none }
-  .obv .op-path .op-toolbar .ob-btn, .obv .op-path .op-toolbar .ob-field { padding-inline: 4px }
+  .obv .op-path .op-toolbar .ob-btn, .obv .op-path .op-toolbar .ob-field { min-width: 30px; padding-inline: 5px }
+  .obv .op-path .op-toolbar { padding-inline: 5px }
+  .obv .op-path[data-rail=true] .op-anchor:not(.op-handles) { --op-side-gap: 19px }
 }
-/* The fixed-height canvas has room for both regions even when zoomed in.
-   Reading mode stays content-sized and only participates in width queries. */
+@container op-path (max-width: 248px) {
+  .obv .op-toolbar { gap: 2px; overflow-x: auto; scrollbar-width: thin }
+  .obv .op-path .op-toolbar .op-jump { flex: 1 1 6em; min-width: 30px; padding-inline: 1px }
+  .obv .op-path .op-toolbar .ob-btn { min-width: 26px; padding-inline: 4px }
+  .obv .op-toolbar .op-inbox svg { display: none }
+  .obv .op-toolbar strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .obv .op-path[data-rail=true] .op-anchor:not(.op-handles) .op-caption .op-check { position: absolute; left: -69px }
+  .obv .op-empty-mark { display: none }
+  .obv .op-empty .op-row { flex-direction: column }
+}
 @container op-path (max-height: 238px) {
-  .obv .op-path .op-viewport { flex-basis: 70px; min-height: 70px }
   .obv .op-path .op-toolbar { padding-block: 3px; gap: 2px }
-  .obv .op-path .op-toolbar > .ob-btn > span { display: none }
-  .obv .op-path .op-toolbar .op-styles { padding-block: 0 }
-  .obv .op-path .op-tray:has(> .op-panel, > .op-options, > .op-waiting, > [role=alert]) { min-height: 39px }
-  .obv .op-path .op-panel { padding-block: 4px }
+  .obv .op-empty-mark { display: none }
+  .obv .op-sheet:has(.op-empty) { min-height: max(100%, 124px) }
 }
-@container op-path (min-width: 360px) {
+@container op-path (max-height: 170px) {
+  .obv .op-path .op-toolbar { padding-block: 2px }
+  .obv .op-path .op-toolbar :is(.ob-btn,.ob-field) { min-height: 24px; padding-block: 2px }
+  .obv .op-empty p:has(+ .op-row) { display: none }
+  .obv .op-sheet:has(.op-empty) { min-height: max(100%, 86px) }
+}
+@container op-tray (min-width: 228px) {
   .obv .op-fields .op-text { grid-column: span 2 }
+}
+@container op-tray (max-width: 286px) {
+  .obv .op-node-actions .ob-btn > span, .obv .op-record time, .obv .op-styles .ob-btn > span { display: none }
+  .obv .op-panel select.op-add { max-width: 100%; flex: 1 1 9em }
+  .obv .op-tray > .op-panel[role=alert] strong { flex-basis: 100% }
+  .obv .op-styles > span { min-width: 0 }
 }

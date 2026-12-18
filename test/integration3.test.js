@@ -8,7 +8,7 @@ import { consumeCitations } from '../server/citations.js'
 import { selectReferences, recordIds, widgetRecords, referenceProblem } from '../ui/references.js'
 import { applyRecords } from '../server/records.js'
 import { rememberBoard, recallBoard, draftKey, taskTarget, taskAccess } from '../ui/view-state.js'
-import { sideLayout, readingFrames, patchFrames } from '../ui/board-math.js'
+import { projectFrames, patchFrames } from '../ui/board-math.js'
 import { beginPreset,updatePreset } from '../ui/preset-model.js'
 
 function fixture(t){
@@ -77,92 +77,94 @@ test('引用预检不创建令牌，版本变化后不能静默替换，显式�
   assert.equal(edit('citations.check',{refs:refreshed}),true)
 })
 
-test('独立侧栏保留全部节点、几何和引用来源，主区移动不改侧栏，两边共用已读状态',t=>{
-  const {edit}=fixture(t)
+test('两端共享组件、节点和已读状态，旧侧栏位置不能误指向当前同名节点',t=>{
+  const {edit,desk}=fixture(t)
   edit('materials.save',{item:{title:'A',date:'2025-02-01'}})
   const p=edit('materials.save',{item:{title:'B',date:'2025-01-01'}})
-  const [cards,w]=p.layout.widgets,recordId=p.records[0].id
-  const next=sideLayout(p,true)
-  assert.equal(next.widgets[1].side.path.nodes.length,2)
-  assert.equal(w.side,undefined)
-  const layout=patchFrames(next,[{id:cards.id,x:125,y:820},{id:w.id,y:115}])
+  const [cards,w,overview]=p.layout.widgets,recordId=p.records[0].id
+  const layout=patchFrames(p.layout,[{id:cards.id,x:125,y:820},{id:w.id,y:115}])
   const saved=edit('layout',{layout})
-  assert.deepEqual(readingFrames(saved.layout).map(f=>f.id),[w.id,cards.id])
-  assert.deepEqual(readingFrames(saved.layout,true).map(f=>[f.id,f.y]),[[cards.id,0],[w.id,0]])
+  assert.deepEqual(projectFrames(saved.layout).map(f=>f.id),[cards.id,w.id,overview.id])
+  assert.deepEqual(projectFrames(desk.current('b').layout).map(f=>[f.id,f.y]),[[cards.id,820],[w.id,115],[overview.id,0]])
   const ref={recordId,widgetId:w.id,nodeId:`tl-${recordId}`}
-  const refs=selectReferences(saved,[],[ref,{...ref,side:true}])
-  assert.equal(refs.length,2)
+  const refs=selectReferences(saved,[],[ref,ref])
+  assert.equal(refs.length,1)
   assert.equal(referenceProblem(saved,refs),'')
   assert.equal(edit('citations.check',{refs}),true)
+  const stale=[{...refs[0],side:true}]
+  assert.match(referenceProblem(saved,stale),/引用已过期/)
+  assert.throws(()=>edit('citations.check',{refs:stale}),/过期/)
   const shared=edit('materials.batch',{operation:'unread',ids:[recordId]})
   assert.ok(shared.records.find(r=>r.id===recordId).unread)
   const read=edit('materials.batch',{operation:'read',ids:recordIds(refs)})
-  for(const side of [true,false])for(const f of readingFrames(read.layout,side))
-    assert.equal(widgetRecords(f.widget,read.records).find(r=>r.id===recordId).unread,false)
-  const off=edit('layout',{layout:sideLayout(read,false)})
-  assert.match(referenceProblem(off,refs),/过期/)
-  assert.throws(()=>edit('citations.check',{refs}),/过期/)
-  assert.deepEqual(sideLayout(off,true),read.layout)
+  for(const view of [read,desk.current('b')])for(const f of projectFrames(view.layout))
+    assert.equal(widgetRecords(f.widget,view.records).find(r=>r.id===recordId).unread,false)
   const moved=structuredClone(read)
-  moved.layout.widgets[1].side.path.nodes=[]
+  moved.layout.widgets[1].path={nodes:[],edges:[]}
   assert.match(referenceProblem(moved,refs),/过期/)
-  assert.equal(referenceProblem(moved,refs.slice(0,1)),'')
 })
 
-test('阅读模式按画板、纵坐标、横坐标和层级排序，尊重侧栏显隐及锁定',()=>{
-  const layout={columns:2,boards:[{id:'b'},{id:'main'}],widgets:[
-    {id:'x',x:6,y:2,z:2,side:{hidden:true}},{id:'y',x:6,y:2,z:1},{id:'z',x:2,y:2,z:9},
-    {id:'b1',board:'b',y:80},{id:'b2',board:'b',y:79,hidden:true,side:{hidden:false}},
+test('原位画板保留组件顺序、层级、显隐及锁定，不改写共享布局',()=>{
+  const layout={columns:2,widgets:[
+    {id:'x',x:6,y:2,z:2},{id:'y',x:6,y:2,z:1},{id:'z',x:2,y:2,z:9},
+    {id:'b1',y:80},{id:'b2',y:79,hidden:true},
     {id:'fixed',locked:true,y:20},
   ]}
-  const copy=sideLayout({layout,records:[]},true)
-  assert.equal(copy.widgets[5],layout.widgets[5])
-  assert.deepEqual(readingFrames(copy).map(f=>f.id),['b1','z','y','x','fixed'])
-  assert.deepEqual(readingFrames(copy,true).map(f=>f.id),['b2','b1','z','y','fixed'])
+  const before=structuredClone(layout)
+  const frames=projectFrames(layout).filter(f=>!f.hidden)
+  assert.deepEqual(frames.map(f=>f.id),['x','y','z','b1','fixed'])
+  assert.deepEqual(frames.slice(0,3).map(f=>[f.x,f.y,f.z]),[[6,2,2],[6,2,1],[2,2,9]])
+  assert.equal(frames.at(-1).locked,true)
+  assert.deepEqual(layout,before)
 })
 
-test('先为侧栏单独排版，再新增路径图，主区改动不会移动侧栏或重写侧栏的节点',t=>{
-  const {p,edit}=fixture(t)
-  const start=edit('layout',{layout:sideLayout(p,true)})
+test('主区和侧栏先后修改路径的节点、连线与尺寸，两端可共同撤销重做',t=>{
+  const {p,edit,desk}=fixture(t)
   const extra={type:'path',x:10,y:85,width:620,height:390}
-  const added=edit('layout',{layout:{...start.layout,widgets:[...start.layout.widgets,extra]}})
-  const w=added.layout.widgets.at(-1),path={nodes:[{id:'n',x:32,y:17}],edges:[]}
-  const change=(project,patch)=>edit('layout',{layout:{...project.layout,widgets:project.layout.widgets.map(it=>it.id===w.id?{...it,...patch}:it)}})
-  const moved=change(added,{x:321,y:147,width:380,height:270,contentScale:1.6,path,hidden:true})
-  const [pane]=readingFrames(moved.layout,true).filter(item=>item.id===w.id)
-  assert.deepEqual([pane.x,pane.y,pane.width,pane.height,pane.contentScale,pane.widget.side.path.nodes],[10,85,620,390,1,[]])
-  const off=edit('layout',{layout:sideLayout(moved,false)})
-  const reopened=edit('layout',{layout:sideLayout(off,true)})
-  assert.deepEqual(reopened.layout,moved.layout)
-  const side=change(reopened,{side:{y:20,contentScale:1.1,path:{nodes:[{id:'s',x:1,y:2}],edges:[]}}})
-  const latest=side.layout.widgets.at(-1)
-  assert.deepEqual([latest.y,latest.contentScale,latest.path],[147,1.6,path])
-  assert.deepEqual([latest.side.y,latest.side.contentScale,latest.side.path.nodes[0].id],[20,1.1,'s'])
-  assert.deepEqual(edit('undo').layout,reopened.layout)
+  const added=edit('layout',{layout:{...p.layout,widgets:[...p.layout.widgets,extra]}})
+  const w=added.layout.widgets.at(-1),path={nodes:[{id:'n',x:32,y:17},{id:'m',x:91,y:72}],
+    edges:[{id:'edge',from:'n',to:'m',type:'curve',points:[{x:60,y:10},{x:85,y:47}]}]}
+  const change=(project,patch)=>edit('layout',{revision:project.revision,
+    layout:{...project.layout,widgets:project.layout.widgets.map(it=>it.id===w.id?{...it,...patch}:it)}})
+  const moved=change(added,{x:321,y:147,width:380,height:270,contentScale:1.6,path})
+  const side=desk.current('b'), pane=projectFrames(side.layout).find(item=>item.id===w.id)
+  assert.deepEqual([pane.x,pane.y,pane.width,pane.height,pane.contentScale,pane.widget.path],[321,147,380,270,1.6,path])
+  const graph=structuredClone(path)
+  graph.nodes[0].label='侧栏修改'
+  graph.edges[0].points[1].x=-56
+  const latest=change(side,{y:20,contentScale:1.1,path:graph})
+  assert.deepEqual(desk.details(p.id).project.layout,latest.layout)
+  assert.deepEqual(latest.layout.widgets.at(-1),{...moved.layout.widgets.at(-1),y:20,contentScale:1.1,path:graph})
+  assert.throws(()=>change(moved,{y:0}),/已更新/)
+  assert.deepEqual(edit('undo').layout,moved.layout)
+  assert.deepEqual(edit('redo').layout,latest.layout)
 })
 
-test('旧版不完整侧栏在主区首次编辑前保留原有位置与按日期生成的时间线',t=>{
-  const {p,edit}=fixture(t)
+test('时间线只用主画板数据，未手动编辑时不物化节点或新建存档',t=>{
+  const {edit,desk}=fixture(t)
   edit('materials.save',{item:{title:'旧记录',date:'2024-05-01'}})
-  edit('materials.save',{item:{title:'新记录',date:'2025-04-01'}})
-  const old=edit('layout',{layout:{...p.layout,sideIndependent:true,widgets:p.layout.widgets.map(w=>({...w,side:{x:33}}))}})
-  const timeline=old.layout.widgets.find(w=>w.type==='timeline')
-  const next=edit('layout',{layout:{...old.layout,columns:1,widgets:old.layout.widgets.map(w=>w.id===timeline.id?{...w,y:56,path:{nodes:[],edges:[]}}:w)}})
+  const p=edit('materials.save',{item:{title:'新记录',date:'2025-04-01'}})
+  const layout={...p.layout,sideIndependent:true,widgets:p.layout.widgets.map(w=>({...w,side:{x:33}}))}
+  const old=desk.catalog.save({...p,layout},p.revision)
+  const view=desk.get(p.id),timeline=view.layout.widgets.find(w=>w.type==='timeline')
+  assert.equal(timeline.path,undefined)
+  assert.equal(timeline.side,undefined)
+  assert.deepEqual(desk.catalog.get(p.id),old)
+  const next=edit('layout',{layout:{...view.layout,columns:1,widgets:view.layout.widgets.map(w=>w.id===timeline.id?{...w,y:56,path:{nodes:[],edges:[]}}:w)}})
   const saved=next.layout.widgets.find(w=>w.id===timeline.id)
-  assert.deepEqual([saved.side.x,saved.side.y,saved.side.width,saved.path.nodes.length],[33,0,480,0])
-  assert.deepEqual(saved.side.path.nodes.map(n=>n.recordIds[0]),['新记录','旧记录'].map(title=>old.records.find(r=>r.title===title).id))
-  assert.equal(saved.side.path.edges.length,1)
-  assert.deepEqual(timeline.side,{x:33})
+  assert.deepEqual([saved.side,saved.y,saved.path.nodes.length],[undefined,56,0])
+  assert.equal(next.legacyLayout,undefined)
+  assert.deepEqual(edit('undo').layout,p.layout)
+  assert.deepEqual(edit('redo').layout,next.layout)
 })
 
-test('预设里开启侧栏后新增组件也分开保存，可一次撤销',()=>{
+test('预设里新增组件的共享位置、缩放和路径可一次撤销',()=>{
   const base=beginPreset(),lib={components:[]}
   const update=(p,layout)=>updatePreset(p,{action:'layout',layout},lib)
-  const separate=update(base,sideLayout(base,true))
-  const first=update(separate,{...separate.layout,widgets:[{type:'path',x:25,y:16,contentScale:1.25}]})
+  const first=update(base,{...base.layout,widgets:[{type:'path',x:25,y:16,contentScale:1.25}]})
   const next=update(first,{...first.layout,widgets:[{...first.layout.widgets[0],x:410,contentScale:.75,path:{nodes:[{id:'a',x:0,y:0}],edges:[]}}]})
   const [w]=next.layout.widgets
-  assert.deepEqual([w.side.x,w.side.contentScale,w.side.path.nodes,w.path.nodes.length],[25,1.25,[],1])
+  assert.deepEqual([w.x,w.contentScale,w.side,w.path.nodes.length],[410,.75,undefined,1])
   assert.deepEqual(updatePreset(next,{action:'undo'},lib).layout,first.layout)
 })
 
@@ -174,8 +176,9 @@ test('任务菜单返回时保留明确的新建选择，忽略上个会话的�
   assert.equal(taskTarget('side',{sid:'other'},sessions),'side')
   assert.equal(taskAccess('other',{sid:'old',mode:'on'}).ready,false)
   for(const mode of ['failed','unbound','loading','unknown'])assert.equal(taskAccess('old',{sid:'old',mode}).ready,false)
-  assert.deepEqual(taskAccess('',{sid:'old',mode:'on'}),{mode:'off',continuous:false,ready:true})
-  assert.equal(taskAccess('other',{sid:'other',mode:'on'}).continuous,true)
+  assert.deepEqual(taskAccess('',{sid:'old',mode:'on'}),{mode:'off',enabled:false,ready:true})
+  assert.deepEqual(taskAccess('old',{sid:'old',mode:'off'}),{mode:'off',enabled:false,ready:true})
+  assert.equal(taskAccess('other',{sid:'other',mode:'on'}).enabled,true)
 })
 
 test('切换工程再返回、资料修订、超时、伪造及移出组件均使引用失效',t=>{
@@ -255,14 +258,16 @@ test('并发更改个人库会阻止组合保存，不留下半个新组件',t=>
 
 test('按工程和会话恢复画板视口与引用位置，忽略正文、任务和授权信息',()=>{
   const store=new Map(),storage={setItem:(k,v)=>store.set(k,v),getItem:k=>store.get(k)}
-  const key=draftKey('left','P'),camera={board:'board-1',x:53,y:-234,zoom:0.7,selected:['widget-1'],sheets:[],minimap:true}
+  const key=draftKey('left','P'),camera={x:53,y:-234,zoom:0.7,selected:['widget-1'],minimap:true}
   const ref={widgetId:'widget-1',project:'P',recordId:'r',field:'title',version:3}
-  rememberBoard(storage,key,{mode:'canvas',sideLayout:true,canvas:camera,task:'private',access:true},[{...ref,body:'private',token:'private'}])
+  rememberBoard(storage,key,{sideLayout:true,canvas:camera,task:'private',access:true},[{...ref,body:'private',token:'private'}])
   assert.doesNotMatch([...store.values()].join(''),/private|access/)
-  assert.deepEqual(recallBoard(storage,key,'P'),{mode:'canvas',tab:'board',sideLayout:true,canvas:camera,refs:[ref]})
-  const sideCanvas={...camera,x:0,zoom:1.3,selected:['w2'],sheets:[{board:'main',x:70,y:20,zoom:1,selected:[]}]}
-  rememberBoard(storage,key,{canvas:camera,sideCanvas:{...sideCanvas,body:'private'}},[ref])
-  assert.deepEqual(recallBoard(storage,key,'P').sideCanvas,sideCanvas)
+  assert.deepEqual(recallBoard(storage,key,'P'),{tab:'board',canvas:camera,refs:[ref]})
+  const sideCanvas={...camera,x:0,zoom:1.3,selected:['w2']}
+  const main=draftKey(null,'P')
+  rememberBoard(storage,main,{canvas:sideCanvas,sideCanvas:{body:'private'}},[ref])
+  assert.deepEqual(recallBoard(storage,main,'P').canvas,sideCanvas)
+  assert.equal(recallBoard(storage,main,'P').sideCanvas,undefined)
   assert.deepEqual(recallBoard(storage,key,'P').canvas,camera)
   assert.doesNotMatch([...store.values()].join(''),/private/)
   assert.deepEqual(recallBoard(storage,key,'Q').refs,[])
@@ -271,7 +276,7 @@ test('按工程和会话恢复画板视口与引用位置，忽略正文、任�
 
 test('单独设计预设，复制和撤销不会创建工程，保存去掉占位资料和私有内容',t=>{
   const {desk}=fixture(t), {library,projects}=desk.overview()
-  const base=beginPreset(),add=updatePreset(base,{action:'layout',layout:{columns:2,sideIndependent:true,widgets:[{type:'notes',x:25,side:{x:35},content:'私密'}, {type:'cards',recordIds:['私密']}] }},library)
+  const base=beginPreset(),add=updatePreset(base,{action:'layout',layout:{columns:2,widgets:[{type:'notes',x:25,content:'私密'}, {type:'cards',recordIds:['私密']}] }},library)
   const copy=updatePreset(add,{action:'layout',layout:{...add.layout,widgets:[...add.layout.widgets,{type:'notes',copyOf:add.layout.widgets[0].id,x:91}]}},library)
   assert.notEqual(copy.layout.widgets[0].id,copy.layout.widgets[2].id)
   const undo=updatePreset(copy,{action:'undo'},library),redo=updatePreset(undo,{action:'redo'},library)
@@ -280,6 +285,6 @@ test('单独设计预设，复制和撤销不会创建工程，保存去掉占�
   assert.doesNotMatch(JSON.stringify(saved.templates),/私密/)
   assert.equal(desk.overview().projects.length,projects.length)
   const created=desk.create({title:'套用',template:saved.templates[0].id})
-  assert.deepEqual(created.layout.widgets.map(w=>[w.x,w.side?.x]),[[25,35],[undefined,undefined],[91,35]])
+  assert.deepEqual(created.layout.widgets.map(w=>[w.x,w.side]),[[25,undefined],[undefined,undefined],[91,undefined]])
   assert.deepEqual(created.records,[])
 })

@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { boardOptions, boardsOf, checkBoards, geometryKeys, preservePosition, preserveSidebar, projectedPosition, setPosition } from './board-layout.js'
+import { autoPosition, builtins, geometryKeys, placementOffset, preservePosition, projectedPosition, setPosition, sharedLayout, starterLayout } from './board-layout.js'
 import { cleanDesign } from './design.js'
 import { cleanNoteStyle, noteLimit } from './note.js'
 import { cleanPath } from './path.js'
 import { hasWriting, planTemplate, templateProblem, unsupported, widgetLimit } from './template-plan.js'
 
 export const uid = () => randomUUID().replaceAll('-', '')
-export const builtins = Object.freeze({cards:'资料卡', timeline:'时间线', notes:'笔记', table:'对照表', path:'路径图'})
+export { builtins }
 export const fields = ['image','title','text','channel','author','date','url']
 export function check(ok, message = '请检查输入内容') {
   if (!ok) throw new Error(message)
@@ -69,9 +69,10 @@ function templateWidget(input) {
   return copy
 }
 export function asTemplate(layout) {
+  layout=sharedLayout(layout)
   const error=templateProblem({id:'draft',layout})
   check(!error,error)
-  return {columns:layout.columns,...boardOptions(layout),widgets:layout.widgets.map(templateWidget)}
+  return {columns:layout.columns,widgets:layout.widgets.map(templateWidget)}
 }
 
 // A stand-alone board can have temporary widget IDs. Only an exact source
@@ -85,7 +86,7 @@ export function designTemplate(input, library, sourceId) {
     const error=templateProblem(source)
     check(!error,error)
   }
-  const originals=new Map(source?.layout.widgets.filter(w=>w.id).map(w=>[w.id,w]))
+  const originals=new Map(sharedLayout(source?.layout)?.widgets.filter(w=>w.id).map(w=>[w.id,w]))
   const widgets=Array.from(input.widgets,it=>{
     check(isObject(it),'组件格式不正确')
     const old=originals.get(it.copyOf ?? it.id)
@@ -105,20 +106,11 @@ export function designTemplate(input, library, sourceId) {
 export function applyTemplate(project, template, mode) {
   const plan = planTemplate(project.layout,template,mode)
   check(!plan.error,plan.error)
-  const next={columns:plan.columns,...boardOptions(plan)}
-  next.widgets=plan.slots.map(({widget,added},i)=>{
-    if (added) return templateWidget(widget)
-    const copy=structuredClone(widget)
-    if (widget.locked) preservePosition(project.layout,widget,project.layout.widgets.indexOf(widget),next,copy,i)
-    return copy
-  })
-  const result=preserveSidebar(project,next)
-  checkBoards(result)
-  return result
+  return {columns:plan.columns,widgets:plan.slots.map(({widget,added})=>added?templateWidget(widget):structuredClone(widget))}
 }
 export function firstLayout(template, library) {
   if (template==='blank') return {columns:2, widgets:[]}
-  if (!template || template==='default') return {columns:2,widgets:[widget('cards',library),widget('timeline',library)]}
+  if (!template || template==='default') return asTemplate(starterLayout())
   const saved = library.templates.find(x=>x.id===template)
   const error = templateProblem(saved)
   check(!error,error)
@@ -130,32 +122,17 @@ function checkLayout(input) {
   check(isObject(input) && [1,2].includes(input.columns) && Array.isArray(input.widgets) && input.widgets.length<=widgetLimit,
     '每个面板可放置 32 个组件，选择一列或两列')
   check(!unsupported(input),'无法识别布局版本，请升级观测站')
+  check(sharedLayout(input)===input,'请使用当前共享画板')
 }
 
-// The same whitelist is used for project edits and for the two independent
-// geometries of a preset. Never spread client-supplied state into a widget.
-function setGeometry(target, input, pathAllowed, template) {
+// Never spread client-supplied state into a widget.
+function setAppearance(target, input, template=false, agent=false) {
   setPosition(target,input)
   if (input.path!==undefined) {
-    check(pathAllowed,'只有路径图可以设置节点和连线')
+    // A personal component can change kind between revisions. Keep its graph.
+    check(target.component || ['timeline','path'].includes(target.type),'只有路径图可以设置节点和连线')
     if (input.path===null) delete target.path
     else target.path=cleanPath(input.path,template)
-  }
-}
-function setAppearance(target, input, template=false, agent=false) {
-  // A custom component may temporarily switch from a timeline revision to a
-  // card revision. Its dormant graph must still survive layout edits.
-  const pathAllowed = target.component || ['timeline','path'].includes(target.type)
-  setGeometry(target,input,pathAllowed,template)
-  if (input.side!==undefined) {
-    if (input.side===null) delete target.side
-    else {
-      check(isObject(input.side),'请检查侧栏设置')
-      const side={...target.side}
-      setGeometry(side,input.side,pathAllowed,template)
-      if (input.side.group==='') side.group=''
-      target.side=side
-    }
   }
   if (!agent && input.noteStyle!==undefined) {
     check(target.type==='notes','请检查便签样式')
@@ -182,9 +159,7 @@ function setBindings(w, input, ids) {
       w[key]=values.slice()
     }
   }
-  for (const graph of [w.path,w.side?.path]) {
-    for (const node of graph?.nodes ?? []) check(!node.recordIds || node.recordIds.every(valid),'路径节点引用了其他工程资料')
-  }
+  for (const node of w.path?.nodes ?? []) check(!node.recordIds || node.recordIds.every(valid),'路径节点引用了其他工程资料')
   for (const ref of w.noteStyle?.references ?? []) check(!ref.recordId || valid(ref.recordId),'便签引用了其他工程资料')
 }
 
@@ -197,7 +172,7 @@ function protectPositions(before, next, pinned, agent) {
     if (!pinned(w)) return
     check(to!==undefined,fixedMessage)
     if (agent) check(next.columns===before.columns,'有固定组件，请保留当前列数')
-    // Reordering a legacy grid still moves the locked item. Inserting or
+    // Reordering an implicit grid still moves the locked item. Inserting or
     // deleting a neighbour can instead preserve its projected coordinates.
     if (to!==index && (agent || w.x===undefined || w.y===undefined)) {
       check(!before.widgets.some((item,i)=>i!==index && indices.has(item.id) &&
@@ -205,8 +180,8 @@ function protectPositions(before, next, pinned, agent) {
     }
     const updated=next.widgets[to]
     preservePosition(before,w,index,next,updated,to)
-    check((w.board??'main')===(updated.board??'main') && !!w.hidden===!!updated.hidden,fixedMessage)
-    for (const key of ['contentScale','group','path','side']) {
+    check(!!w.hidden===!!updated.hidden,fixedMessage)
+    for (const key of ['contentScale','group','path']) {
       check(isDeepStrictEqual(w[key],updated[key]),fixedMessage)
     }
   })
@@ -216,17 +191,12 @@ function protectPositions(before, next, pinned, agent) {
 // positions and user edits, never replace an installed widget implementation.
 export function arrange(project, input, library, agent=false) {
   checkLayout(input)
-  const before=project.layout, byId=new Map(before.widgets.map(w=>[w.id,w]))
+  const before=sharedLayout(project.layout), byId=new Map(before.widgets.map(w=>[w.id,w]))
   check(!unsupported(before),'无法识别布局版本，请升级观测站')
   const seen=new Set(), allowed=new Set(project.allowed)
   const pinned=w=>w.locked || agent && !allowed.has(w.type)
   const ids=new Set([...(project.records??[]),...(project.trash??[])].map(r=>r.id))
-  const options=boardOptions(input)
-  if (agent) {
-    if (options.boards) check(isDeepStrictEqual(options.boards,boardsOf(before)),'请保留当前画板')
-    if (options.sideIndependent!==undefined) check(options.sideIndependent===!!before.sideIndependent,'请保留侧栏设置')
-  }
-  const next={...before,...(agent ? {} : options),columns:input.columns}
+  const next={...before,columns:input.columns}
   next.widgets=Array.from(input.widgets,it=>{
     check(isObject(it),'组件格式不正确')
     check(!unsupported(it),'无法识别布局版本，请升级观测站')
@@ -237,10 +207,9 @@ export function arrange(project, input, library, agent=false) {
         '面板已变化，请刷新后重试')
       seen.add(it.id)
       if (agent && pinned(old)) {
-        // `current` exposes projected values even for pre-board projects. An
-        // exact echo is harmless and should not write defaults to the widget.
-        const frame={board:'main',group:'',hidden:false,...old,...projectedPosition(before,old,before.widgets.indexOf(old))}
-        for (const key of [...geometryKeys,'side']) if (it[key]!==undefined) check(isDeepStrictEqual(frame[key],it[key]),fixedMessage)
+        // An exact echo of projected values should not write implicit defaults.
+        const frame={group:'',hidden:false,...old,...projectedPosition(before,old,before.widgets.indexOf(old))}
+        for (const key of geometryKeys) if (it[key]!==undefined) check(isDeepStrictEqual(frame[key],it[key]),fixedMessage)
         return {...old}
       }
       w={...old}
@@ -259,15 +228,27 @@ export function arrange(project, input, library, agent=false) {
       w.content=it.content
     }
     setAppearance(w,it,false,agent)
-    // Agent layout edits may resize a frame but must preserve both user scales.
-    if (agent) check(w.contentScale===old?.contentScale && w.side?.contentScale===old?.side?.contentScale,fixedMessage)
+    // Agent layout edits may resize a frame but must preserve the user's scale.
+    if (agent) check(w.contentScale===old?.contentScale,fixedMessage)
     setBindings(w,it,ids)
     return w
   })
   protectPositions(before,next,pinned,agent)
-  const result=preserveSidebar(project,next,pinned)
-  checkBoards(result)
-  return result
+  const automatic=w=>!byId.has(w.id) && autoPosition(w)
+  if (next.widgets.some(automatic)) {
+    const frames=next.widgets.map((w,i)=>projectedPosition(next,w,i))
+    const occupied=frames.filter((_,i)=>!automatic(next.widgets[i]))
+    next.widgets.forEach((w,i)=>{
+      if (!automatic(w)) return
+      const frame=frames[i], offset=placementOffset([frame],occupied)
+      if (offset) {
+        frame.y+=offset
+        setPosition(w,{y:frame.y})
+      }
+      occupied.push(frame)
+    })
+  }
+  return next
 }
 
 function remember(stack, entry) {
@@ -275,9 +256,8 @@ function remember(stack, entry) {
 }
 export function reviseLayout(project, next, reason, by, now) {
   if (isDeepStrictEqual(next,project.layout)) return
-  project.history=remember(project.history,{layout:structuredClone(project.layout),by,reason:text(reason||'调整面板',240),time:now})
-  project.layout=next
-  project.redo=[]
+  const history=remember(project.history,{layout:structuredClone(project.layout),by,reason:text(reason||'调整面板',240),time:now})
+  Object.assign(project,{history,layout:next,redo:[]})
 }
 
 function keepNotes(current, previous) {
@@ -293,10 +273,6 @@ function keepNotes(current, previous) {
   const kept=[...latest.values()].filter(hasWriting)
   check(previous.widgets.length+kept.length<=widgetLimit,'撤销会超出组件上限，请先保存笔记并移出其他组件')
   previous.widgets.push(...structuredClone(kept))
-  const used=new Set(kept.flatMap(w=>[w.board,w.side?.board]))
-  const existing=boardsOf(previous)
-  const missing=boardsOf(current).filter(b=>used.has(b.id) && !existing.some(x=>x.id===b.id))
-  if (missing.length) previous.boards=boardOptions({boards:[...existing,...missing]}).boards
 }
 
 export function restoreLayout(p, redo=false, layoutOnly=true, now=Date.now()) {
@@ -304,11 +280,8 @@ export function restoreLayout(p, redo=false, layoutOnly=true, now=Date.now()) {
   const entry=p[from]?.[0]
   check(entry,redo?'没有可以重做的排版':'没有可以撤销的排版')
   checkLayout(entry.layout)
-  boardOptions(entry.layout)
   const next=structuredClone(entry.layout)
   if (layoutOnly!==false) keepNotes(p.layout,next)
-  checkBoards(next)
-  p[to]=remember(p[to],{...entry,layout:p.layout,time:now})
-  p[from]=p[from].slice(1)
-  p.layout=next
+  const stack=remember(p[to],{...entry,layout:p.layout,time:now})
+  Object.assign(p,{[to]:stack,[from]:p[from].slice(1),layout:next})
 }

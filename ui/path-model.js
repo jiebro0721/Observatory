@@ -1,6 +1,6 @@
 import { pathLimits } from '../server/path.js'
-import { dateOf, timelineDefaults as timeline } from '../server/projection.js'
-export { projectPath } from '../server/projection.js'
+import { dateOf, projectPath, timelineDefaults as timeline } from '../server/projection.js'
+export { projectPath }
 
 const uid = () => crypto.randomUUID()
 export const directions = {
@@ -41,13 +41,27 @@ export function nodeInfo(node, byId) {
   return { records, label: node.label || records[0]?.title, date: node.date || (records[0] && dateOf(records[0])) || '' }
 }
 
+// Only the unsaved timeline projection has automatic rows. Keep the shared
+// ordering/IDs and use the same step for the first extension and the preview.
+export function diagramPath(widget, records) {
+  const graph = projectPath(widget, records)
+  if (widget.path || graph.direction !== 's') return graph
+  const step = 68
+  return { ...graph, step, nodes: graph.nodes.map((n, i) => ({ ...n, y: i * step })) }
+}
+
 // Leave room for the eight handles and for labels on either side of a node.
 // Keep the origin in bounds so a positive drag of the only node still moves it.
 export function pathFrame(graph) {
   const vertical = ['n', 's'].includes(graph.direction)
-  let left = vertical ? -54 : -100, right = 100, top = -86, bottom = 86
+  let left = vertical ? -54 : -100, right = 100, top = vertical ? -54 : -86, bottom = -top
+  // A single vertical rail can use the remaining container width for text.
+  // Fall back to fixed captions for bends, branches or close-set manual rows.
+  let rail = graph.direction === 's' && !!graph.nodes.length, previous = -Infinity
   for (const node of graph.nodes) {
     const faces = [node.labelPosition || graph.labelPosition || 'bottom', node.datePosition || graph.datePosition || 'top']
+    rail &&= node.x === 0 && node.y - previous >= 64 && faces.every(side => side === 'right' || side === 'hidden')
+    previous = node.y
     const both = faces.includes('bottom') || faces.includes('top')
     left = Math.min(left, node.x - (faces.includes('left') ? 224 : both ? 100 : 54))
     right = Math.max(right, node.x + (faces.includes('right') ? 224 : both ? 100 : 54))
@@ -55,10 +69,11 @@ export function pathFrame(graph) {
     bottom = Math.max(bottom, node.y + (faces.includes('bottom') ? 108 : 54))
   }
   for (const edge of graph.edges) for (const p of edge.points || []) {
+    rail = false
     left = Math.min(left, p.x - 16); right = Math.max(right, p.x + 16)
     top = Math.min(top, p.y - 16); bottom = Math.max(bottom, p.y + 16)
   }
-  return { left, top, width: Math.ceil(right - left), height: Math.ceil(bottom - top) }
+  return { left, top, width: rail ? 200 : Math.ceil(right - left), height: Math.ceil(bottom - top), rail }
 }
 
 export function pathPoint(frame, bounds, scale, client) {
@@ -121,8 +136,8 @@ export function editEdge(graph, id, patch) {
   return { ...graph, edges: graph.edges.map(e => e.id === id ? { ...e, ...patch } : e) }
 }
 
-export function removeNode(graph, id) {
-  return { ...graph, nodes: graph.nodes.filter(n => n.id !== id), edges: graph.edges.filter(e => e.from !== id && e.to !== id) }
+export function removeNodes(graph, ids) {
+  return { ...graph, nodes: graph.nodes.filter(n => !ids.has(n.id)), edges: graph.edges.filter(e => !ids.has(e.from) && !ids.has(e.to)) }
 }
 
 export function route(from, to, type = 'line') {

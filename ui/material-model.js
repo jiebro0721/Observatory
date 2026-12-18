@@ -3,6 +3,8 @@ import { recordIds } from './references.js'
 
 export const materialNames = { text:'文本', link:'链接', image:'图片', document:'本地文档', table:'表格', data:'结构化数据' }
 export const fieldNames = { text:'文本', number:'数字', boolean:'是或否', date:'日期', url:'链接' }
+const inputLimits = { title:240, author:240, channel:256, url:8192, image:8192, date:64, text:256000 }
+export const inputLimit = (key, type) => inputLimits[key] ?? (type === 'url' ? 8192 : 12000)
 export const keys = { title:'标题', text:'正文', url:'原件链接', image:'图片', channel:'来源', author:'作者',
   date:'发布日期', tags:'标签', file:'本地文档', table:'表格', data:'结构化数据' }
 export const recordMime = 'application/x-observatory-records'

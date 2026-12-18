@@ -26,6 +26,7 @@ export const hostMessages = {
   '输入框正在处理其他操作，原草稿已保留': 'The composer is busy. Your draft was preserved.',
   '未能提交命令，请检查对话和任务': 'Check the conversation and task before resubmitting.',
   '任务服务尚未连接，请稍后重试。': 'The command service is not connected. Try again in a moment.',
+  '未收到开关回执。请核对所选对话的状态，本次未提交任务。':'No confirmation for this change. Check the selected chat’s status. No task was submitted.',
   '暂时没收到提交结果。可原样重试，系统会核对这次任务，避免重复排队。':'No receipt yet. Retry with the same details to check the existing request and avoid an extra run.',
 }
 
@@ -86,6 +87,7 @@ export function mount(ctx, { App, Icon, call, t }) {
   let sequence = 0
   let sidebar
   let delayedOpen
+  let pendingMenu
   let lastIntent
   let executeCommand
   let mainRequest = empty
@@ -145,6 +147,7 @@ export function mount(ctx, { App, Icon, call, t }) {
 
   function cancelPanel() {
     sequence++
+    pendingMenu = undefined
     clearTimeout(delayedOpen)
   }
 
@@ -157,6 +160,7 @@ export function mount(ctx, { App, Icon, call, t }) {
     cancelPanel()
     const serial = sequence
     const params = { nonce: `ui-${serial}`, ...request, sessionId }
+    if (params.mode === 'menu') pendingMenu = params
     void refreshBinding(sessionId)
     function open(attempt) {
       if (serial !== sequence || !visible(sessionId)) return false
@@ -258,12 +262,14 @@ export function mount(ctx, { App, Icon, call, t }) {
   // The host owns command admission and logging. Do not touch the draft, its
   // attachments or the current workspace while a workbench task is running.
   async function runTask(sessionId,project,task,requestId,body=''){
-    if(!isId(project)||!['new','search','review','organize','compare','layout','component','update','on','off'].includes(task))throw new Error(t('工程编号无效'))
+    if(!isId(project))throw new Error(t('工程编号无效'))
+    if(!['new','search','review','organize','compare','component','update','on','off'].includes(task))throw new Error(t('未能提交命令，请检查对话和任务'))
     const line=`/ob ${task} --project ${project} --request ${requestId}\n${body.trim()}`
     return retain(sessionId,async()=>{
       const execute=taskService()
       let reply
       try{reply=await execute(sessionId,line)}catch{
+        if(task==='on'||task==='off')throw new Error(t('未收到开关回执。请核对所选对话的状态，本次未提交任务。'))
         throw new Error(t('暂时没收到提交结果。可原样重试，系统会核对这次任务，避免重复排队。'))
       }
       if(!reply?.ok)throw new Error(reply?.error?.message||t('未能提交命令，请检查对话和任务'))
@@ -307,7 +313,15 @@ export function mount(ctx, { App, Icon, call, t }) {
   }
 
   function Side(props) {
-    const request = useTabRequest(props)
+    const navigation = useTabRequest(props)
+    // DSH reuses the tab's last navigation when returning to its session. A
+    // menu is a one-shot intent, not the resting state of that sidebar.
+    const request = React.useMemo(() => navigation.mode !== 'menu' ||
+      (pendingMenu?.sessionId === props.sessionId && pendingMenu.nonce === navigation.nonce) ? navigation : empty,
+    [navigation, props.sessionId])
+    React.useEffect(() => {
+      if (request.mode === 'menu' && pendingMenu?.nonce === request.nonce) pendingMenu = undefined
+    }, [request])
     return <App key={props.sessionId} host={host} sessionId={props.sessionId} side request={request} />
   }
 
@@ -368,23 +382,19 @@ export function mount(ctx, { App, Icon, call, t }) {
     slot(scope, 'sidebar.right.pane.tab', { key: tabId }, Side)
     slot(scope, 'sidebar.right.pane.tab.title', { key: tabId }, Title)
     slot(scope, 'conversation.session.header.utilities', { id: name, order: -6 }, Header)
-    scope.inject(['commandUi'], commands => {
-      for(const command of [name,'ob'])commands.effect(() => commands.commandUi.decorate({
-        name:command, available: ({ sessionId }) => visible(sessionId),
-        ui: { kind: 'action', run: ({ sessionId }) => openPanel(sessionId, undefined, 'menu') },
-      }))
-    })
     scope.on('connection/reset', () => {
       cancelPanel()
       for (const id of bindings.keys()) void refreshBinding(id)
     })
     scope.on('command/executed', async (sessionId, command, result) => {
-      if (![name,'ob'].includes(command) || result?.kind !== 'success' || !visible(sessionId)) return
+      if (command !== 'ob' || result?.kind !== 'success' || !visible(sessionId)) return
       cancelPanel()
       const serial = sequence
       let intent
       try { intent = await call({ action: 'intent', sessionId }) } catch { return }
-      if (serial !== sequence || !visible(sessionId) || !validRequest(intent)
+      // Only a workbench action can open its task menu. Leave slash-command
+      // selection and argument entry to DSH.
+      if (serial !== sequence || !visible(sessionId) || !validRequest(intent) || intent.mode === 'menu'
           || typeof intent.nonce !== 'string' || !intent.nonce
           || (intent.sessionId !== undefined && intent.sessionId !== sessionId)
           || (lastIntent?.sessionId === sessionId && lastIntent.nonce === intent.nonce)) return

@@ -1,4 +1,5 @@
 export const materialsEnglish = {
+  '更多':'More', '详情':'Details', '字段操作':'Field actions',
   '匹配':'Matches', '筛选范围外仍选中':'Selected outside filter', '尚未展开':'Not yet shown', '仅保留匹配项':'Keep matches only',
   '其中有':'Includes', '条资料未显示在当前列表中。':'records not shown in this list.',
   '已在其他位置选中资料或片段。点击可取消这条资料的全部选择。':'A record or excerpt was selected elsewhere. Click to deselect all references to this record.',

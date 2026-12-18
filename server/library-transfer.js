@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { builtins, check, definition, fields, templateAppearance, uid } from './layout.js'
-import { boardOptions, checkBoards, geometryKeys } from './board-layout.js'
+import { geometryKeys, sharedLayout } from './board-layout.js'
 import { cleanDesign } from './design.js'
 import { templateProblem, unsupported, widgetLimit } from './template-plan.js'
 
@@ -87,13 +87,11 @@ function validate(bundle) {
   for (const item of list(bundle.templates, 200, tooMany)) {
     record(item, ['title','layout'])
     title(item.title)
-    record(item.layout, ['columns','widgets'], ['boards','sideIndependent'])
-    const {columns,widgets,...options}=item.layout
+    record(item.layout, ['columns','widgets'])
+    const {columns,widgets}=item.layout
     check([1,2].includes(columns), invalid)
-    plain(options)
-    check(isDeepStrictEqual(options,boardOptions(options)),invalid)
     for (const w of list(widgets, widgetLimit)) {
-      record(w, ['type','title'], ['component',...geometryKeys,'side','showRead','noteStyle','disabled'])
+      record(w, ['type','title'], ['component',...geometryKeys,'showRead','noteStyle','disabled'])
       title(w.title, 64)
       check(typeof w.type === 'string', invalid)
       if (Object.hasOwn(builtins, w.type)) check(!Object.hasOwn(w, 'component'), invalid)
@@ -107,10 +105,13 @@ function validate(bundle) {
       // remove it, for example a node label or a reference to a private note.
       check(isDeepStrictEqual(appearance,templateAppearance(w)),invalid)
     }
-    checkBoards(item.layout)
   }
   check(Buffer.byteLength(JSON.stringify(bundle, null, 2)) <= 1024 * 1024, tooLarge)
   return bundle
+}
+
+export function currentLibrary(library) {
+  return {...library,templates:library.templates.map(item=>({...item,layout:sharedLayout(item.layout)}))}
 }
 
 export function exportLibrary(library) {
@@ -134,8 +135,8 @@ export function exportLibrary(library) {
   function template(item) {
     const error=templateProblem(item)
     check(!error,error)
-    const {title,layout}=item
-    return {title,layout:{columns:layout.columns,...boardOptions(layout),widgets:list(layout.widgets,widgetLimit).map(widget)}}
+    const {columns,widgets}=sharedLayout(item.layout)
+    return {title:item.title,layout:{columns,widgets:list(widgets,widgetLimit).map(widget)}}
   }
   return validate({format, version:1,
     components:list(library.components, 200, tooMany).map(component),
@@ -154,7 +155,7 @@ function isCopy(original, candidate) {
 
 const sameDesign = (a, b) => JSON.stringify(design(a)) === JSON.stringify(design(b))
 function sameLayout({layout:a}, {layout:b}) {
-  if (a.columns!==b.columns || a.widgets.length!==b.widgets.length || !isDeepStrictEqual(boardOptions(a),boardOptions(b))) return false
+  if (a.columns!==b.columns || a.widgets.length!==b.widgets.length) return false
   return a.widgets.every((w, i) => {
     const other = b.widgets[i]
     if (w.title !== other.title || !isDeepStrictEqual(templateAppearance(w),templateAppearance(other))) return false
@@ -168,7 +169,7 @@ function sameLayout({layout:a}, {layout:b}) {
 
 export function importLibrary(library, bundle) {
   validate(bundle)
-  const next = structuredClone(library), updated = Date.now()
+  const next = structuredClone(currentLibrary(library)), updated = Date.now()
   const report = {added:0, skipped:0, components:{added:0, skipped:0}, templates:{added:0, skipped:0}, conflicts:[]}
 
   // Compare each prospective name, including previously imported copies. Leave
@@ -229,6 +230,6 @@ export function importLibrary(library, bundle) {
     return w
   }
   merge('template', bundle.templates, sameLayout, ({layout}) => ({
-    layout:{columns:layout.columns,...boardOptions(layout), widgets:layout.widgets.map(widget)}}))
+    layout:{columns:layout.columns, widgets:layout.widgets.map(widget)}}))
   return {library:next, report}
 }

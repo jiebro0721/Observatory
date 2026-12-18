@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  arrangeFrames, bindRecords, boardsOf, bounds, changeLayer, duplicateWidgets, expandGroups, fitView,
+  arrangeFrames, bindRecords, bounds, changeLayer, duplicateWidgets, expandGroups, fitView, frameView, placeInGap,
   inMarquee, marquee, miniMap, patchFrames, placeWidgets, projectFrames, recordIdsOf, removeFrames, selectFrames,
-  inView, revealCamera, toBoard, toScreen, transformFrames, widgetSize, zoomAt, scaleFrames, sideLayout,
+  inView, revealCamera, toBoard, toScreen, transformFrames, widgetSize, zoomAt, scaleFrames,
 } from '../ui/board-math.js'
+import { starterLayout } from '../server/board-layout.js'
 
 const layout = { columns: 2, widgets: [
   { id: 'a', type: 'cards' }, { id: 'b', type: 'timeline' }, { id: 'c', type: 'notes', content: 'draft' },
@@ -14,35 +15,74 @@ const frame = (id, x = 0, y = 0) => ({ id, x, y, width: 200, height: 100, z: x, 
 
 test('投影旧布局不修改原件，保留一栏和两栏的顺序及显式零值', () => {
   const original = structuredClone(layout)
-  assert.deepEqual(boardsOf(layout, '默认'), [{ id: 'main', title: '默认' }])
-  const positions = l => projectFrames(l).map(f => [f.board, f.x, f.y, f.width, f.height, f.z])
+  const positions = l => projectFrames(l).map(f => [f.x, f.y, f.width, f.height, f.z])
   assert.deepEqual(positions(layout), [
-    ['main', 0, 0, 480, 420, 0], ['main', 504, 0, 480, 420, 1], ['main', 0, 444, 480, 420, 2],
+    [0, 0, 480, 420, 0], [504, 0, 480, 420, 1], [0, 444, 480, 420, 2],
   ])
-  assert.deepEqual(positions({ ...layout, columns: 1 })[1], ['main', 0, 444, 840, 420, 1])
+  assert.deepEqual(positions({ ...layout, columns: 1 })[1], [0, 444, 840, 420, 1])
   const custom = patchFrames(layout, [{ id: 'b', z: 0, x: 0, y: -36, width: 338, board: 'second' }])
-  assert.deepEqual(positions(custom)[1], ['second', 0, -36, 338, 420, 0])
+  assert.deepEqual(positions(custom)[1], [0, -36, 338, 420, 0])
+  assert.equal(custom.widgets[1].board, undefined)
   assert.deepEqual(layout, original)
 })
 
-test('独立侧栏按字段覆盖，不传回临时对象或改写正文、路径和主几何', () => {
+test('旧侧栏位置、隐藏和路径不会覆盖主布局；几何更新不能改写路径或原件', () => {
   const source = { ...layout, sideIndependent: true, boards: [{ id: 'main', title: '首页' }], widgets: [
     { id: 'a', x: 120, group: 'g', hidden: true, path: { x: 1 }, side: { hidden: false, group: '', path: { x: 2 }, y: 35 } },
     { id: 'b', locked: true, x: 200 },
   ] }
-  assert.equal(boardsOf(source, '默认'), source.boards)
-  const [a, b] = projectFrames(source, true)
-  assert.deepEqual([a.x, a.y, a.hidden, a.group], [120, 35, false, ''])
-  const next = patchFrames(source, [{ ...a, x: 0, content: 'never', path: {} }, { ...b, y: 100 }], true)
+  const before = structuredClone(source)
+  const [a, b] = projectFrames(source)
+  assert.deepEqual([a.x, a.y, a.hidden, a.group], [120, 0, true, 'g'])
+  const next = patchFrames(source, [{ ...a, x: 0, content: 'never', path: {} }, { ...b, y: 100 }])
   assert.deepEqual(next.widgets[0].path, { x: 1 })
-  assert.deepEqual(next.widgets[0].side.path, { x: 2 })
-  assert.equal(next.widgets[0].x, 120)
-  assert.equal(next.widgets[0].side.x, 0)
-  assert.equal(next.widgets[0].side.content, undefined)
-  assert.equal(next.widgets[0].side.widget, undefined)
-  assert.equal(next.widgets[1], source.widgets[1])
-  assert.equal(next.boards, source.boards)
-  assert.equal(next.sideIndependent, true)
+  assert.equal(next.widgets[0].x, 0)
+  for (const key of ['side', 'content', 'widget']) assert.equal(Object.hasOwn(next.widgets[0], key), false)
+  assert.deepEqual(next.widgets[1], source.widgets[1])
+  assert.equal(next.boards, undefined)
+  assert.equal(next.sideIndependent, undefined)
+  assert.deepEqual(source, before)
+})
+
+test('组件跟随画板几何，缩小视野时正文仍可读，单独内容缩放不影响边框',()=>{
+  const f={x:-200,y:40,width:488,height:428,contentScale:1}
+  for(const zoom of [.43,.64,1,1.8]){
+    const {box,scale,compact}=frameView(f,zoom)
+    assert.deepEqual(box,toScreen(f,{x:0,y:0,zoom}))
+    assert.equal(scale,Math.max(1,zoom));assert.equal(compact,false)
+    assert.deepEqual(frameView({...f,contentScale:1.5},zoom),{box,scale:scale*1.5,compact})
+  }
+  assert.equal(frameView(f,.24).compact,true)
+  assert.equal(frameView({...f,width:120},1).compact,false)
+})
+
+test('工具栏新增避让已有组件，首选视野内间隔 16 的空位；指定落点不自动挪动',()=>{
+  const point={x:10,y:15},camera={zoom:.64,x:0,y:0},viewport={width:600,height:230}
+  const [tile]=placeWidgets('notes',{point,top:2}),first={...tile,locked:true}
+  const second=placeInGap(tile,[first],camera,viewport)
+  assert.deepEqual(second,{...tile,x:10+336+16})
+  const third=placeInGap(tile,[first,second],camera,viewport)
+  assert.ok([first,second].every(f=>f.x+f.width+16<=third.x||f.y+f.height+16<=third.y||third.x+third.width+16<=f.x||third.y+third.height+16<=f.y))
+  assert.deepEqual(placeInGap(tile,[second],camera,viewport),tile)
+  assert.deepEqual({x:tile.x,y:tile.y},point)
+})
+
+test('主区和窄栏适配默认面板时保留概览指标，极小尺寸才显示缩略图', () => {
+  const frames=projectFrames(starterLayout()),overview=frames.find(f=>f.widget.type==='overview')
+  assert.deepEqual(widgetSize('overview'),{width:384,height:224})
+  for(const width of [534,350,326]) {
+    const view=fitView(bounds(frames),{width,height:520},width<500?12:24)
+    assert.equal(frameView(overview,view.zoom).compact,false)
+  }
+  assert.equal(frameView(overview,.25).compact,true)
+  const timeline=frames.find(f=>f.widget.type==='timeline')
+  const narrow=fitView(bounds(frames),{width:406,height:520},12)
+  const view=frameView(timeline,narrow.zoom)
+  assert.ok(view.box.width>=164 && view.box.width<166 && view.box.height>=160 && !view.compact)
+  for(const type of ['timeline','path']){
+    assert.equal(frameView({...timeline,widget:{type},height:280},.5).compact,true)
+    assert.equal(frameView({...timeline,widget:{type},height:320},.5).compact,false)
+  }
 })
 
 test('删除旧版组件时，其他组件不回流，已锁定的组件不能被移除', () => {
@@ -50,8 +90,8 @@ test('删除旧版组件时，其他组件不回流，已锁定的组件不能�
   before.widgets[1].locked = true
   before.widgets[2].side = { y: -42 }
   const next = removeFrames(before, ['a', 'b'])
-  const boxes = (value, side) => projectFrames(value, side).map(({ id, x, y, z }) => [id, x, y, z])
-  for (const side of [false, true]) assert.deepEqual(boxes(next, side), boxes(before, side).slice(1))
+  const boxes = value => projectFrames(value).map(({ id, x, y, z }) => [id, x, y, z])
+  assert.deepEqual(boxes(next), boxes(before).slice(1))
   assert.equal(next.widgets[1].content, 'draft')
   assert.equal(before.widgets[1].x, undefined)
 })
@@ -94,17 +134,17 @@ test('区分组件完全离开与局部在视野内，考虑非整倍缩放和�
 })
 
 test('窄侧栏居中放置一批资料时，完整的组件组可见，坐标和相对间距不变', () => {
-  const options = { ids: ['r1','r2','r3'], center: { x: -200, y: 100 }, board: 'main', top: 1, independent: true }
+  const options = { ids: ['r1','r2','r3'], center: { x: -200, y: 100 }, top: 1 }
   const widgets = placeWidgets('individual', options)
-  const box = bounds(widgets.map(w => w.side))
+  const box = bounds(widgets)
   assert.deepEqual([box.x + box.width / 2, box.y + box.height / 2], [-200, 100])
   const viewport = { width: 298, height: 280 }, camera = { x: -55, y: 8, zoom: 1.5 }
   const moved = revealCamera(camera, box, viewport, 12)
   assert.ok(moved.zoom < camera.zoom)
   const rect = toScreen(box, moved)
   assert.ok(rect.x >= 11.99 && rect.y >= 11.99 && rect.x + rect.width <= 286.01 && rect.y + rect.height <= 268.01)
-  assert.equal(widgets[1].side.x - widgets[0].side.x, 368)
-  assert.equal(widgets[2].side.y - widgets[0].side.y, 320)
+  assert.equal(widgets[1].x - widgets[0].x, 368)
+  assert.equal(widgets[2].y - widgets[0].y, 320)
 })
 
 test('反向框选命中交叠区域，按组切换，跳过隐藏实例', () => {
@@ -220,19 +260,17 @@ test('放置资料时独立卡逐条绑定，组合、表格、路径及个人�
   assert.ok(separate[2].y >= separate[0].y + separate[0].height)
   for (const type of ['cards', 'table', 'path', 'mine']) {
     const [w] = placeWidgets(type, { ...options, independent: true })
-    assert.equal(w.x, undefined)
-    assert.deepEqual(w.side, { ...options.point, ...widgetSize(type, components), board: 'other', z: 8 })
-    assert.deepEqual(w.recordIds, options.ids)
+    assert.deepEqual(w, { type, ...options.point, ...widgetSize(type, components), z: 8, recordIds: options.ids })
   }
   assert.deepEqual(widgetSize('mine', components), { width: 832, height: 312 })
   assert.equal(Object.hasOwn(placeWidgets('table', { ...options, ids: undefined })[0], 'recordIds'), false)
 })
 
-test('复制粘贴使用原实例 id 和新组，跨板时保留相对位置并交给服务端复制快照', () => {
+test('复制粘贴使用原实例 id 和新组，保留相对位置但不会重建其他画板', () => {
   const frames = [{ ...frame('a', 12), group: 'old' }, { ...frame('b', 24), group: 'old' }]
   const copies = duplicateWidgets(frames, { board: 'other', top: 9, offset: { x: 10, y: -5 }, newId: () => 'new' })
   assert.deepEqual(copies.map(w => [w.id, w.copyOf, w.group, w.x, w.y, w.z, w.board]), [
-    [undefined, 'a', 'new', 22, -5, 10, 'other'], [undefined, 'b', 'new', 34, -5, 11, 'other'],
+    [undefined, 'a', 'new', 22, -5, 10, undefined], [undefined, 'b', 'new', 34, -5, 11, undefined],
   ])
   assert.equal(copies[0].component, undefined)
 })
@@ -258,17 +296,16 @@ test('角点等比缩放以对角为锚，选中组件共用比例，文字缩�
   assert.equal(min[0].contentScale,.25)
 })
 
-test('移动旧组件不补写缩放，内容缩放与边框尺寸互不覆盖，侧栏首次独立沿用现有比例',()=>{
+test('移动旧组件不补写缩放，内容缩放与边框尺寸互不覆盖，主区和侧栏共享比例',()=>{
   const initial=projectFrames(layout)
   assert.equal(initial[0].contentScale,1)
   const moved=patchFrames(layout,transformFrames(initial.slice(0,1),{x:18,y:19}).frames)
   assert.equal(Object.hasOwn(moved.widgets[0],'contentScale'),false)
   const scaled=patchFrames(moved,[{id:'a',contentScale:1.25}])
   assert.deepEqual(bounds(projectFrames(moved)),bounds(projectFrames(scaled)))
-  const separate=sideLayout({layout:scaled,records:[]},true)
-  assert.equal(separate.widgets[0].side.contentScale,1.25)
-  const pane=patchFrames(separate,[{id:'a',contentScale:1}],true)
-  assert.equal(projectFrames(pane,true)[0].contentScale,1)
-  assert.equal(projectFrames(pane)[0].contentScale,1.25)
-  assert.equal(sideLayout({layout:pane,records:[]},true).widgets[0].side.contentScale,1)
+  assert.equal(projectFrames(scaled)[0].contentScale,1.25)
+  const restored=patchFrames(scaled,[{id:'a',contentScale:1}])
+  assert.equal(projectFrames(restored)[0].contentScale,1)
+  assert.equal(restored.widgets[0].side,undefined)
+  assert.equal(scaled.widgets[0].contentScale,1.25)
 })

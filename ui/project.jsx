@@ -1,9 +1,11 @@
 import { Icon } from './icons.jsx'
-import { matchingRecords } from './record-view.js'
+import { channelFilter,matchingRecords } from './record-view.js'
 import { recordIds,referenceProblem,referenceInfo,referenceKey } from './references.js'
 import { FreeBoard } from './free-board.jsx'
-import { readingFrames,recordIdsOf,sideLayout } from './board-math.js'
-import { cameraKey,taskSession } from './view-state.js'
+import { composing,recordIdsOf } from './board-math.js'
+import { capturePositions,restorePositions } from './reading-position.js'
+import { taskSession } from './view-state.js'
+import { RunBudget } from './budget.jsx'
 import { taskName,reportsCounts } from './tasks.jsx'
 import { WidgetBody } from './widget.jsx'
 import { Materials } from './materials.jsx'
@@ -62,119 +64,150 @@ function DraftRecovery({drafts,project:p,setDraftFor,t,act,preview}){
       <button className="ob-btn ob-quiet" onClick={()=>setDiscard(id)}>{t('放弃草稿')}</button>}</div>)
 }
 
-function RunSummary({project:p,open,t,recentSession,host,side,sessions=[],mayLeaveField}){
-  const active=p.runs.filter(r=>r.status==='running'),run=active[0]||p.runs[0]
+export function runOwner(run,sessionId,host,t){
+  if(run.routine)return t('自动跟进')
+  if(!run.sessionId)return ''
+  if(run.sessionId===sessionId)return t('本对话')
+  const title=host.sessionTitle(run.sessionId)
+  return sessionId?`${t('其他对话')} · ${title}`:`${t('执行对话')} · ${title}`
+}
+
+function RunSummary({project:p,open,t,recentSession,host,side,sessionId,sessions=[],mayLeaveField}){
+  const running=p.runs.filter(r=>r.status==='running')
+  const run=running.find(r=>r.sessionId===sessionId)||running[0]||p.runs[0],active=run?.status==='running'
   const sid=taskSession(run,sessions,recentSession)
-  if(!run&&!sid)return null
-  return <div className="ob-flex ow-run">
-    {run&&<details className="ob-grow"><summary><span className={'ob-dot'+(active.length?' ob-live':'')}/>
-      {t(active.length?'本轮进展':statuses[run.status])} {run.task&&` · ${t(taskName(run.task))}`} · {stamp(run.started)}{(reportsCounts(run.task)||!!(run.added||run.updated))&&<> · {t('新增')} {run.added??0} · {t('更新')} {run.updated??0}</>}</summary>
-      <div>{active.length&&Object.keys(run.counts||{}).length?Object.entries(run.counts).map(([k,n])=><span key={k}>{k} {n} / {run.limits?.[k]??'∞'}　</span>):run.summary||run.prompt}</div>
-      <button type="button" className="ob-btn ob-quiet" onClick={()=>open('history')}>{t('查看记录')}<Icon name="arrow"/></button></details>}
-    {sid&&!side&&<button className="ob-btn ob-quiet" onClick={()=>{if(!mayLeaveField())return;try{host.openSession(sid,p.id)}catch{open('chat')}}}><Icon name="chat" size={14}/>{t('打开关联对话')}</button>}
-  </div>
+  return <>
+    {run&&<details className="ow-run" data-status={run.status}><summary>
+      {active?<progress aria-label={t('本轮进展')}/>:<span className="ob-dot"/>}
+      {t(active?'本轮进展':statuses[run.status])}{run.task&&` · ${t(taskName(run.task))}`}<RunBudget run={run} t={t} compact/><Icon name="down" size={12}/></summary>
+      <div className="ow-pop">
+        <div className="ob-flex ob-meta"><span>{stamp(run.started)}</span>{run.sessionId&&<span>{runOwner(run,sessionId,host,t)}</span>}</div>
+        {(reportsCounts(run.task)||!!(run.added||run.updated))&&<div>{t('新增')} {run.added??0} · {t('更新')} {run.updated??0}</div>}
+        <RunBudget run={run} t={t}/>
+        {active&&!!Object.keys(run.counts||{}).length&&<div>{Object.entries(run.counts).map(([k,n])=><span key={k}>{k} {n} / {run.limits?.[k]??'∞'}　</span>)}</div>}
+        <div className="ow-prose">{run.summary||run.prompt}</div>
+        <button type="button" className="ob-btn ob-quiet" onClick={()=>open('history')}>{t('查看记录')}<Icon name="arrow"/></button>
+      </div></details>}
+    {sid&&!side&&<button type="button" className="ob-btn ob-quiet ow-linked" title={t('打开关联对话')} aria-label={t('打开关联对话')} onClick={()=>{if(!mayLeaveField())return;try{host.openSession(sid,p.id)}catch{open('chat')}}}><Icon name="chat" size={14}/><span>{t('打开关联对话')}</span></button>}
+  </>
 }
 
 export function Project(props){
   const {t,project:p,side,host,preview,readOnly,filter,setFilter,facet,setFacet,open,act,visit,choose,library,dirty,refs,view,setView,placing,setPlacing,sessions=[],ask}=props
   const [drawer,showDrawer]=React.useState(false),[tray,setTray]=React.useState(false)
-  const [immersive,setImmersive]=React.useState(false)
+  const materials=view.tab==='materials',reading=!!view.reading,canvasShown=!materials
+  const nodeEditor=React.useRef(null)
+  const header=React.useRef(null),readButton=React.useRef(null)
+  const root=React.useRef(null),positions=React.useRef(null)
+  React.useLayoutEffect(()=>{
+    if(!positions.current)return
+    restorePositions(root.current,positions.current,reading)
+    if(!reading)positions.current=null
+  },[reading])
+  React.useEffect(()=>{
+    const root=header.current
+    if(!root)return
+    const closeOthers=event=>{
+      for(const item of root.querySelectorAll('details[open]'))if(!item.contains(event.target))item.open=false
+    }
+    const doc=root.ownerDocument
+    doc.addEventListener('pointerdown',closeOthers,true)
+    doc.addEventListener('focusin',closeOthers,true)
+    return ()=>{doc.removeEventListener('pointerdown',closeOthers,true);doc.removeEventListener('focusin',closeOthers,true)}
+  },[reading])
   const {mayLeaveField}=props
   const patch=change=>{
     if(!mayLeaveField())return
-    if(change.mode||change.tab==='materials'||change.sideLayout!=null)setPlacing([])
+    if(change.reading)positions.current=capturePositions(root.current)
+    if(change.reading||change.tab==='materials')setPlacing([])
     setView(v=>({...v,...change}))
   }
-  const materials=view.tab==='materials',mode=view.mode||(side?'read':'canvas'),reading=mode!=='canvas'
-  const canvasShown=!materials&&!reading,zen=canvasShown&&immersive
-  React.useEffect(()=>{if(!canvasShown)setImmersive(false)},[canvasShown])
-  const independent=!!((view.sideLayout??side)&&p.layout.sideIndependent)
-  const frames=React.useMemo(()=>readingFrames(p.layout,independent),[p.layout,independent])
+  const exitReading=()=>{
+    setView(v=>({...v,reading:false}))
+    requestAnimationFrame(()=>readButton.current?.focus({preventScroll:true}))
+  }
   const rows=React.useMemo(()=>matchingRecords(p.records,filter,facet),[p.records,filter,facet])
+  const channel=channelFilter(facet)
   const unread=p.records.filter(r=>r.unread).length
-  const focus=frames.find(f=>f.id===view.focus)||frames[0]
   const handoff=()=>{
-    if(side)return open('menu')
     if(sessions.length!==1)return open('chat')
     return ask(null,sessions[0])
   }
-  const sideSwitch=()=>{
-    const value=!p.layout.sideIndependent
-    act({action:'layout',layout:sideLayout(p,value),reason:t(value?'为这个工程的侧栏单独排版':'侧栏沿用主区排版')}).then(()=>patch({mode:'canvas',sideLayout:value})).catch(()=>{})
-  }
-  const camera=cameraKey(independent),canvas=view[camera]
+  const {canvas}=view
   const resetFilters=()=>{if(!mayLeaveField())return;setFilter('');setFacet('all');showDrawer(false)}
-  const renderWidget=widget=><WidgetBody {...props} {...{widget,rows,reading,independent,canvas,resetFilters}}/>
-  const canvasView=React.useCallback(value=>setView(old=>({...old,[camera]:value})),[setView,camera])
-  const title=frame=>{
-    const widget=frame.widget, boards=p.layout.boards
-    const name=widget.type==='notes'&&widget.title==='笔记'?t('便签'):t(widget.title)
-    return boards?.length>1?`${boards.find(b=>b.id===frame.board)?.title} · ${name}`:name
-  }
-  const chooseTab=tab=>patch({tab})
-  const handover={...view,refs,filter,facet,preview,sideLayout:independent,mode:'canvas'}
-  return <div className="ob-page ob-project ow-project" data-canvas={canvasShown} data-zen={zen} onKeyDown={e=>{
-    if(zen&&e.key==='Escape'&&!e.defaultPrevented&&!e.nativeEvent.isComposing&&!e.target.closest('input,textarea,select,[contenteditable=true],.fb-content'))setImmersive(false)
+  const renderWidget=(widget,scale=1)=><WidgetBody {...props} {...{widget,rows,reading,resetFilters,nodeEditor,scale}} refs={reading?[]:refs} readOnly={reading||readOnly}/>
+  const canvasView=React.useCallback(canvas=>setView(old=>({...old,canvas})),[setView])
+  // Keep the destination's camera: the sidebar and main tab have unrelated sizes.
+  const handover={refs,filter,facet,preview,tab:view.tab}
+  const modes=<div className="ob-segments ow-modes" role="group" aria-label={t('显示方式')}>
+    <button className="ob-btn ob-quiet" aria-pressed={canvasShown} onClick={()=>patch({tab:'board'})}
+      onDragOver={e=>{if(!readOnly&&e.dataTransfer.types.includes('application/x-observatory-records')){e.preventDefault();e.dataTransfer.dropEffect='copy'}}}
+      onDrop={e=>{if(readOnly)return;const ids=recordIdsOf(e.dataTransfer.getData('application/x-observatory-records'),p.records);if(ids.length){e.preventDefault();props.place(ids)}}}>
+      <Icon name="grid" size={15}/>{t('画板')}</button>
+    <button className="ob-btn ob-quiet" aria-pressed={materials} onClick={()=>patch({tab:'materials'})}><Icon name="stack" size={15}/>{t('资料库')}<span className="ow-total">{p.records.length}</span>{!!unread&&<span className="ob-badge" title={`${unread} ${t('未读')}`}>{unread}<span className="ob-wide"> {t('未读')}</span></span>}</button>
+  </div>
+  const viewTools=canvasShown&&!reading&&<>
+    {!readOnly&&canvasShown&&<Action name="insert" label={t('从资料库拖入')} aria-pressed={tray} onClick={()=>setTray(!tray)}/>}
+    <Action name="search" label={t('搜索工程资料')} aria-pressed={!!(drawer||filter||facet!=='all')} onClick={()=>showDrawer(!drawer)}/>
+  </>
+  return <div className="ob-page ob-project ow-project" ref={root} data-canvas={canvasShown} data-reading={reading} onKeyDownCapture={e=>{
+    if(reading&&e.key==='Escape'&&!e.defaultPrevented&&!composing(e)){
+      e.preventDefault();e.stopPropagation();exitReading()
+    }
   }}>
-    <header className="ob-flex ob-crumb">
-      <Action name="back" label={t(side?'切换工程':'我的工程')} onClick={()=>visit(null,'list')}>{!side&&t('我的工程')}</Action>
-      <span className="ob-meta ob-grow"><code>{p.code}</code>{!side&&p.group?' · '+p.group:''}</span>
-      {!readOnly&&<Action name="clock" label={t('自动跟进')} aria-pressed={!!p.routine?.active} onClick={()=>open('routine')}><span className="ob-wide">{p.routine?.active?`${t('下次')} ${stamp(p.routine.scheduledAt)}`:t('自动跟进')}</span></Action>}
-      {!readOnly&&<Action name="settings" label={t('工程设置')} onClick={()=>open('settings')}/>}
-      {side&&<Action name="expand" label={t('展开到主区')} onClick={()=>mayLeaveField()&&host.openMain(p.id,handover)}/>}
-      <Action name="more" label={t('工程操作')} onClick={()=>open('more')}/>
+    {!reading&&<>
+    <header ref={header} className="ow-header" onKeyDown={e=>{
+      if(e.key!=='Escape'||e.defaultPrevented||composing(e))return
+      const item=e.currentTarget.querySelector('details[open]')
+      if(item){e.preventDefault();item.open=false;item.querySelector('summary').focus()}
+    }}>
+      <Action name="back" label={t(side?'切换工程':'我的工程')} onClick={()=>visit(null,'list')}/>
+      <h1 title={p.title}>{p.title}</h1>
+      <div className="ow-meta">
+        <details className="ow-goal"><summary title={t('工程目标')}><code>{p.code}</code>{!!p.group&&<span>{p.group}</span>}<Icon name="down" size={12}/></summary>
+          <div className="ow-pop"><strong>{p.title}</strong><div className="ob-meta">{p.code}{p.group&&' · '+p.group}</div>{p.title!==p.goal&&p.goal&&<div className="ow-prose">{p.goal}</div>}</div></details>
+        <RunSummary {...props}/>
+      </div>
+      <div className="ow-actions">
+        {!readOnly&&<>
+          <Action name="clock" label={p.routine?.active?`${t('自动跟进')} · ${t('下次')} ${stamp(p.routine.scheduledAt)}`:t('自动跟进')} aria-pressed={!!p.routine?.active} onClick={()=>open('routine')}/>
+          <Action name="settings" className="ob-btn ob-quiet ow-settings-link" label={t('工程设置')} onClick={()=>open('settings')}/>
+        </>}
+        {side&&<Action name="external" label={t('展开到主区')} onClick={()=>mayLeaveField()&&host.openMain(p.id,handover)}/>}
+        <Action name="more" label={t('工程操作')} onClick={()=>open('more')}/>
+        {!readOnly&&<>
+          {!side&&<button type="button" className="ob-btn ow-chat" title={t('打开对话及 /ob 菜单，保留当前草稿。')} onClick={handoff}><Icon name="chat" size={15}/>{t('交给 Agent')}</button>}
+          <button type="button" className="ob-btn ob-primary ow-task" title={t('任务菜单')} aria-label={t('任务菜单')} onClick={()=>open('menu')}><Icon name="spark" size={15}/><span>/ob</span>{t('任务菜单')}</button>
+        </>}
+      </div>
     </header>
-    {preview&&!p.archived&&<div className="ob-strip ob-flex"><span className="ob-grow">{t('只读预览')}</span><button className="ob-btn" onClick={()=>side?choose(p.id):host.openMain(p.id,{...view,refs,filter,facet,preview:false,sideLayout:independent})}>{t(side?'在本对话使用':'进入编辑')}</button></div>}
+    {preview&&!p.archived&&<div className="ob-strip ob-flex"><span className="ob-grow">{t('只读预览')}</span><button className="ob-btn" onClick={()=>side?choose(p.id):host.openMain(p.id,{...handover,preview:false})}>{t(side?'在本对话使用':'进入编辑')}</button></div>}
     {p.archived&&<div className="ob-strip ob-flex"><span className="ob-grow">{t('已归档')}</span>{!preview&&<button className="ob-btn" onClick={()=>act({action:'archive'}).catch(()=>{})}>{t('恢复工程')}</button>}</div>}
-    <div className="ob-title-row"><div className="ob-grow"><h1>{p.title}</h1>
-      {p.title!==p.goal&&p.goal&&<details className="ob-goal"><summary><span>{p.goal.split('\n')[0]}</span><span>{t('工程目标')}</span></summary><div>{p.goal}</div></details>}
-    </div>
-      {!readOnly&&<div className="ob-flex ob-controls"><button className="ob-btn" onClick={()=>open('record')}><Icon name="plus"/>{t('添加资料')}</button>
-        {!side&&<button className="ob-btn" title={t('任务菜单')} onClick={()=>open('menu')}>/ob <span className="ob-wide">{t('任务菜单')}</span></button>}
-        <button className="ob-btn ob-primary" title={t(side?'任务菜单':'打开对话及 /ob 菜单，保留当前草稿。')} onClick={handoff}><Icon name="spark"/>{t('交给 Agent')}</button></div>}
-    </div>
-    <RunSummary {...props}/>
-    <div className="ob-flex ow-tabs">
-      <div className="ob-segments"><button className="ob-btn ob-quiet" aria-pressed={!materials} onClick={()=>chooseTab('board')}
-        onDragOver={e=>{if(!readOnly&&e.dataTransfer.types.includes('application/x-observatory-records')){e.preventDefault();e.dataTransfer.dropEffect='copy'}}}
-        onDrop={e=>{if(readOnly)return;const ids=recordIdsOf(e.dataTransfer.getData('application/x-observatory-records'),p.records);if(ids.length){e.preventDefault();props.place(ids)}}}>
-        <Icon name="grid" size={15}/>{t('画板')}</button>
-        <button className="ob-btn ob-quiet" aria-pressed={materials} onClick={()=>chooseTab('materials')}><Icon name="book" size={15}/>{t('资料库')} · {p.records.length}{!!unread&&<span className="ob-badge">{unread} {t('未读')}</span>}</button></div>
-      <span className="ob-grow"/>
-      {!materials&&<>{!reading&&<Action name="expand" label={t(zen?'退出专注':'专注画板')} aria-pressed={zen} onClick={()=>setImmersive(!zen)}><span className={zen?'':'ob-wide'}>{t(zen?'退出专注':'专注画板')}</span></Action>}
-        {!readOnly&&!reading&&<button className="ob-btn ob-quiet" aria-pressed={tray} onClick={()=>setTray(!tray)} title={t('从资料库拖入')}><Icon name="stack"/><span className="ob-wide">{t('从资料库拖入')}</span></button>}
-        <button className="ob-btn ob-quiet" aria-pressed={drawer||!!filter||facet!=='all'} title={t('搜索工程资料')} onClick={()=>showDrawer(!drawer)}><Icon name="filter" size={15}/></button>
-        <label className="ob-flex ow-view">{side&&<span className="ob-meta">{t('显示方式')}</span>}<select className="ob-field ow-mode" aria-label={t('显示方式')} value={mode} onChange={e=>patch({mode:e.target.value})}>
-          <option value="read">{t('阅读模式')}</option><option value="canvas">{t('自由画板')}</option><option value="focus">{t('聚焦组件')}</option>
-        </select></label></>}
-    </div>
+    {!canvasShown&&<div className="ob-flex ow-tabs">{modes}<span className="ob-grow"/>
+      {!readOnly&&<Action name="plus" label={t('添加资料')} quiet={false} onClick={()=>open('record')}>{t('添加资料')}</Action>}{viewTools}
+    </div>}
     <DraftRecovery {...props}/>
+    </>}
     {materials?<Materials {...props} selected={refs}/>:<>
-      {(drawer||filter||facet!=='all')&&<div className="ob-flex ow-filters"><label className="ob-flex ob-search ob-grow"><Icon name="search" size={15}/><input type="search" value={filter} onChange={e=>mayLeaveField()&&setFilter(e.target.value)} placeholder={t('搜索工程资料')} aria-label={t('搜索工程资料')}/></label>
+      {!reading&&(drawer||filter||facet!=='all')&&<div className="ob-flex ow-filters"><label className="ob-flex ob-search ob-grow"><Icon name="search" size={15}/><input type="search" value={filter} onChange={e=>mayLeaveField()&&setFilter(e.target.value)} placeholder={t('搜索工程资料')} aria-label={t('搜索工程资料')}/></label>
         {[['all','全部'],['unread','未读'],['star','已收藏']].map(([id,label])=><button key={id} className="ob-btn ob-quiet" aria-pressed={facet===id} onClick={()=>mayLeaveField()&&setFacet(id)}>{t(label)}</button>)}
+        {channel!==null&&<button type="button" className="ob-btn ob-quiet ow-channel-filter" aria-pressed="true" title={channel||t('未标注渠道')} onClick={()=>mayLeaveField()&&setFacet('all')}><span>{channel||t('未标注渠道')}</span><Icon name="close" size={13}/></button>}
         <span className="ob-meta" role="status">{rows.length} / {p.records.length}</span><Action name="close" label={t('清除筛选')} onClick={resetFilters}/></div>}
-      {(side&&!readOnly||p.layout.sideIndependent)&&<div className="ob-flex ow-side-options">
-        {side&&!readOnly&&<details className="ow-side-pref"><summary>{t(p.layout.sideIndependent?'侧栏单独排版':'侧栏沿用主区排版')}</summary><label><input type="checkbox" checked={!!p.layout.sideIndependent} onChange={sideSwitch}/> {t('为这个工程的侧栏单独排版')}</label>
-          <div className="ob-meta">{t(p.layout.sideIndependent?'主区和侧栏共用资料，组件位置、大小和路径连线分开保存。':'侧栏沿用主区排版。勾选后，可以在侧栏单独移动和缩放组件。')}</div></details>}
-        {p.layout.sideIndependent&&<><span className="ob-meta ob-grow">{t(independent?'正在查看侧栏排版':'正在查看主区排版')}</span>
-          <button className="ob-btn ob-quiet" onClick={()=>patch({sideLayout:!independent})}><Icon name="columns"/>{t(independent?'切到主区排版':'切到侧栏排版')}</button></>}
-        {independent&&!readOnly&&<button className="ob-btn ob-quiet" onClick={()=>open('templates')}>{t('另存为预设')}</button>}
-      </div>}
       {!reading&&tray&&!readOnly&&<div className="ow-tray">
         {!rows.length&&(p.records.length?<button className="ob-btn" onClick={resetFilters}>{t('没有匹配的资料')} · {t('清除筛选')}</button>:<button className="ob-btn" onClick={()=>open('record')}>{t('添加资料')}</button>)}
         {rows.map(r=><button key={r.id} className="ob-btn" draggable onClick={()=>props.place([r.id])} title={r.title}
           onDragStart={e=>{e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('application/x-observatory-records',JSON.stringify([r.id]))}}>
           <Icon name="grip" size={13}/><span>{r.title}</span></button>)}
       </div>}
-      {reading?<div className="ob-stack ow-reader">
-        {!readOnly&&<button className="ob-btn" onClick={()=>open('widgets')}><Icon name="plus"/>{t('添加组件')}</button>}
-        {mode==='focus'&&focus&&<select className="ob-field" aria-label={t('聚焦组件')} value={focus.id} onChange={e=>patch({focus:e.target.value})}>{frames.map(f=><option key={f.id} value={f.id}>{title(f)}</option>)}</select>}
-        {!(frames.length)&&<div className="ob-zero"><p>{t('画板暂无可见组件')}</p><button className="ob-btn" onClick={()=>patch({mode:'canvas'})}>{t('自由画板')}</button></div>}
-        {(mode==='focus'&&focus?[focus]:frames).map(frame=><section key={frame.id} data-widget-id={frame.id} className="ow-reading">
-          <div className="ob-flex ow-reading-head"><h3 className="ob-grow">{title(frame)}</h3><Action name={mode==='focus'?'list':'expand'} label={t(mode==='focus'?'阅读模式':'聚焦组件')} onClick={()=>patch({focus:frame.id,mode:mode==='focus'?'read':'focus'})}/></div>
-          {renderWidget(frame.widget)}</section>)}
-      </div>:<FreeBoard {...{t,project:p,library,readOnly,independent,renderWidget,act,open,dirty,placing,mayLeaveField}} side={side||independent} view={canvas} onView={canvasView} onCancelPlace={()=>setPlacing([])} onDropRecords={()=>setPlacing([])}/>}
-      {!!refs.length&&<Selection {...props}/>}
+      <FreeBoard {...{t,project:p,library,reading,renderWidget,act,open,dirty,placing,viewTools}} readOnly={reading||readOnly} view={canvas} onView={canvasView} onCancelPlace={()=>setPlacing([])} onDropRecords={()=>setPlacing([])}>
+        {!reading&&<div className="ow-view-switch">{modes}
+          <button ref={readButton} type="button" className="ob-btn ob-quiet ow-read-mode" aria-label={t('阅读模式')}
+            title={t('隐藏工具，只看画板内容')} onClick={()=>patch({reading:true})}><Icon name="book" size={15}/>{t('阅读模式')}</button>
+        </div>}
+      </FreeBoard>
+      {reading&&<button type="button" className="ob-btn ow-exit-reading" aria-label={t('退出阅读')} aria-keyshortcuts="Escape" onClick={exitReading}>
+        <Icon name="close" size={14}/>{t('退出阅读')}<kbd>Esc</kbd></button>}
+      {!reading&&!!refs.length&&<Selection {...props}/>}
     </>}
   </div>
 }

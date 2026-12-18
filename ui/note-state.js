@@ -55,7 +55,7 @@ export function noteDirty(widget, draft) {
   return !!draft && (!widget || noteState(widget, draft).dirty)
 }
 
-export const nodeKey = ref => `${ref.side ? 'side:' : ''}${ref.widgetId}:${ref.nodeId}`
+export const nodeKey = ref => `${ref.widgetId}:${ref.nodeId}`
 export const libraryRef = record => ({ widgetId: 'library', recordId: record.id, version: record.version || 1 })
 
 export function noteTargets(project) {
@@ -64,15 +64,11 @@ export function noteTargets(project) {
   for (const widget of project.layout.widgets) {
     widgets.set(widget.id, widget)
     if (!widget.path && !['path', 'timeline'].includes(widget.component?.kind || widget.type)) continue
-    const main = widget.path || projectPath(widget, widgetRecords(widget, project.records))
-    function addNodes(graph, side) {
-      graph.nodes.forEach((node, index) => {
-        const ref = { widgetId: widget.id, nodeId: node.id, ...(side && { side }) }
-        nodes.set(nodeKey(ref), { ref, widget, index, label: nodeInfo(node, records).label })
-      })
-    }
-    addNodes(main)
-    if (project.layout.sideIndependent) addNodes(widget.side?.path ?? main, true)
+    const graph = widget.path || projectPath(widget, widgetRecords(widget, project.records))
+    graph.nodes.forEach((node, index) => {
+      const ref = { widgetId: widget.id, nodeId: node.id }
+      nodes.set(nodeKey(ref), { ref, widget, index, label: nodeInfo(node, records).label })
+    })
   }
   return { records, nodes, widgets, fields: project.fields ?? [], projectId: project.id }
 }
@@ -83,7 +79,7 @@ export function addReferences(existing, selection, targets) {
   const refs = new Map(existing.map(ref => [JSON.stringify(ref), ref]))
   let valid = false
   for (const item of selection) {
-    if (!item || (item.projectId && item.projectId !== targets.projectId) || (item.project && item.project !== targets.projectId)) continue
+    if (!item || item.side || (item.projectId && item.projectId !== targets.projectId) || (item.project && item.project !== targets.projectId)) continue
     const record = item.recordId && targets.records.get(item.recordId)
     if (item.recordId != null && !record) continue
     if (item.nodeId != null && !targets.nodes.has(nodeKey(item))) continue
@@ -103,7 +99,7 @@ export function droppedReferences(transfer) {
   if (!raw || raw.length > 1_000_000) return []
   try {
     const data = JSON.parse(raw)
-    if (transfer.types.includes(nodeMime)) return data?.nodeId ? [{ widgetId: data.widgetId, nodeId: data.nodeId, side: data.side }] : []
+    if (transfer.types.includes(nodeMime)) return data?.nodeId && !data.side ? [{ widgetId: data.widgetId, nodeId: data.nodeId }] : []
     return Array.isArray(data) ? data.filter(id => typeof id === 'string').map(recordId => ({ recordId })) : []
   } catch { return [] }
 }

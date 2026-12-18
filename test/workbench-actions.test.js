@@ -11,7 +11,9 @@ import { fixture } from './observatory-host.js'
 const ui = new URL('../ui/',import.meta.url)
 const source = await readFile(new URL('index.jsx',ui),'utf8')
 const result = await build({
-  stdin:{contents:source+'\nexport { App, Project, Dialog, Alert }\nexport {TaskMenu} from "./tasks.jsx"',
+  stdin:{contents:source+'\nexport { App, Home, Project, Dialog, Alert }\nexport {TaskMenu} from "./tasks.jsx"'+
+    '\nexport {Forms} from "./forms.jsx"\nexport {RunBudget} from "./budget.jsx"'+
+    '\nexport {Overview,overviewData} from "./overview.jsx"\nexport {Studio} from "./studio.jsx"',
     loader:'jsx',resolveDir:fileURLToPath(ui)},
   bundle:true,write:false,format:'esm',target:'es2022',loader:{'.css':'empty'},
   banner:{js:`
@@ -20,6 +22,7 @@ const result = await build({
     const fetch = async (url,options) => ({json:async()=>env.request(JSON.parse(options.body))})
     const window = {addEventListener(){},removeEventListener(){}}, document = window
     const setInterval = ()=>0, setTimeout = ()=>0, clearInterval = ()=>{}, clearTimeout = ()=>{}
+    const requestAnimationFrame = fn=>fn()
     const React = {
       Fragment:Symbol('fragment'),
       createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)}),
@@ -29,7 +32,7 @@ const result = await build({
     }
   `},
 })
-const { App, Project, Dialog, Alert, TaskMenu, injectTest } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`)
+const { App, Home, Project, Dialog, Alert, TaskMenu, Forms, RunBudget, Overview, overviewData, Studio, injectTest } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`)
 const tick = () => new Promise(resolve=>setImmediate(resolve))
 const t = key=>key
 const elements = node => node?.type ? [node,...node.children.flatMap(elements)] : []
@@ -74,13 +77,117 @@ async function mount(tctx,{side=false,host={}}={}){
   edit(id,'materials.save',{item:{title:'甲',text:'第一段'}})
   const project=edit(id,'materials.save',{item:{title:'乙',text:'第二段'}})
   const render=renderer(App,desk)
-  const args={t,host:{updateBinding(){},...host},side,sessionId:side?'a':undefined,request:{project:id,mode:'panel'}}
+  const args={t,host:{updateBinding(){},sessionTitle:sid=>`对话 ${sid}`,...host},side,sessionId:side?'a':undefined,request:{project:id,mode:'panel'}}
   const draw=()=>render(args)
   draw();await tick();draw();await tick()
   const props=()=>find(draw(),Project)
   assert.equal(props().project.id,id)
-  return {...f,draw,props,project,id}
+  const navigate=async request=>{args.request=request;draw();await tick()}
+  return {...f,draw,props,project,id,navigate}
 }
+
+test('右栏标题入口与原生状态回执不卸载同工程编辑器，外部切换工程不能丢弃节点或任务草稿',async ctx=>{
+  const {draw,props,project:p,navigate,desk}=await mount(ctx,{side:true})
+  const scroller=draw().find(n=>n.props.className==='ob-scroll').props.ref
+  let blocked=0
+  const editor={scrollIntoView(){blocked++},querySelector(){return null}}
+  scroller.current={querySelector:()=>editor,querySelectorAll:()=>[editor]}
+  props().setFilter('保留过滤')
+  for(const request of [{mode:'panel',nonce:'header'},{mode:'panel',project:p.id,nonce:'status'}]){
+    await navigate(request)
+    assert.equal(props().filter,'保留过滤')
+    assert.equal(blocked,0)
+  }
+  const other=desk.create({title:'另一个工程'})
+  const preview=nonce=>navigate({mode:'preview',project:other.id,nonce})
+  await preview('dirty')
+  assert.equal(props().project.id,p.id);assert.equal(blocked,1)
+  scroller.current=null
+  props().open('menu',{task:'organize',body:'保留我的草稿'})
+  await preview('modal')
+  assert.equal(find(draw(),Dialog).modal.value.body,'保留我的草稿')
+  props().close();await preview('closed');draw();await tick()
+  assert.equal(props().project.id,other.id)
+  assert.equal(props().readOnly,true)
+})
+
+test('主区与右栏同工程默认画板，节点编辑器只在同一窗口内互斥；原位阅读不写工程',async ctx=>{
+  const {props,desk,id}=await mount(ctx),args=props()
+  const p=desk.get(id),revision=p.revision
+  const side=renderer(App,desk),input={t,side:true,sessionId:'a',host:args.host,request:{mode:'panel'}}
+  const sidebar=()=>find(side(input),Project)
+  sidebar();await tick();sidebar();await tick()
+  const board=read=>{
+    const render=renderer(Project,desk),draw=()=>render(read()),canvas=()=>draw().find(n=>n.type?.name==='FreeBoard')?.props
+    assert.equal(read().project.id,id)
+    const {renderWidget}=canvas(),editor=renderWidget(p.layout.widgets[0]).props.nodeEditor
+    assert.ok(editor);assert.equal(editor,renderWidget(p.layout.widgets[1]).props.nodeEditor)
+    draw().find(n=>n.props['aria-label']==='阅读模式').props.onClick()
+    assert.equal(canvas().reading,true)
+    assert.equal(canvas().readOnly,true)
+    assert.equal(canvas().renderWidget(p.layout.widgets[0]).props.nodeEditor,editor)
+    assert.ok(!draw().some(n=>n.type==='header'||n.type?.name==='Selection'||n.props.label==='在画板定位'||n.props['aria-label']==='阅读模式'))
+    draw().find(n=>n.props['aria-label']==='退出阅读').props.onClick()
+    assert.equal(canvas().reading,false)
+    return editor
+  }
+  assert.notEqual(board(props),board(sidebar))
+  assert.equal(desk.get(id).revision,revision)
+})
+
+test('原位阅读尊重未保存编辑，保留缩放、选区、筛选、位置；Esc 还原且没有旧单读入口',async ctx=>{
+  for(const side of [false,true]){
+    const {props,desk,project:p}=await mount(ctx,{side}),render=renderer(Project,desk)
+    const draw=()=>render({...props(),project:{...p,legacyLayout:{revision:7,layout:p.layout}}})
+    const board=()=>draw().find(n=>n.type?.name==='FreeBoard')?.props
+    const id=p.layout.widgets[1].id,view={zoom:.64,x:24,y:-35,selected:[id]}
+    assert.ok(!draw().some(n=>n.type?.name==='LegacyBoard'||n.props.download||n.children.some(s=>typeof s==='string'&&/旧布局|合并旧|旧侧栏/.test(s))))
+    board().onView(view)
+    props().toggle({recordId:p.records[0].id,widgetId:p.layout.widgets[0].id})
+    props().setFilter('甲')
+    const refs=props().refs
+    const enter=nodes=>nodes.find(n=>n.props['aria-label']==='阅读模式').props.onClick()
+    enter(render({...props(),mayLeaveField:()=>false}))
+    assert.equal(board().reading,false)
+    assert.equal(board().readWidget,undefined)
+    enter(draw())
+    for (const widget of p.layout.widgets) {
+      const body=board().renderWidget(widget).props
+      assert.ok(body.reading&&body.readOnly)
+      assert.deepEqual(body.rows.map(r=>r.title),['甲'])
+      assert.deepEqual(body.refs,[])
+    }
+    assert.equal(props().readOnly,true)
+    await assert.rejects(props().act({action:'read'}),/只读预览/)
+    const escape=extra=>draw()[0].props.onKeyDownCapture({key:'Escape',preventDefault(){},stopPropagation(){},...extra})
+    escape({nativeEvent:{isComposing:true}})
+    assert.equal(board().reading,true)
+    escape()
+    assert.equal(board().reading,false)
+    assert.deepEqual(props().refs,refs)
+    assert.equal(props().filter,'甲')
+    assert.deepEqual(board().view,view)
+    assert.equal(desk.get(p.id).revision,p.revision)
+  }
+})
+
+test('任务菜单只列七个任务，整理与排版是同一个按钮',()=>{
+  const nodes=renderer(TaskMenu)({t,project:{id:'p',code:'OB',title:'测试'},host:{}})
+  assert.deepEqual(nodes.filter(n=>n.type==='code').map(n=>n.children[0]).slice(1),['new','search','review','organize','compare','component','update'])
+  assert.equal(nodes.filter(n=>n.children.includes('整理与排版')).length,1)
+})
+
+test('同一工程的搜索摘要说明任务归属，优先本对话活跃轮次，另标出自动跟进',async ctx=>{
+  const {props,desk,project}=await mount(ctx,{side:true}),render=renderer(Project,desk)
+  const run=(sessionId,extra)=>({sessionId,status:'running',task:'search',started:1,prompt:'搜集 '+sessionId,...extra})
+  const summary=runs=>{
+    const node=render({...props(),project:{...project,runs}}).find(n=>n.type?.name==='RunSummary')
+    return renderer(node.type,desk)(node.props).flatMap(n=>n.children).filter(s=>typeof s==='string').join('')
+  }
+  assert.match(summary([run('b'),run('a')]),/本对话.*搜集 a/)
+  assert.match(summary([run('b')]),/其他对话 · 对话 b.*搜集 b/)
+  assert.match(summary([run('timer',{routine:'daily'})]),/自动跟进/)
+})
 
 test('删除确认随选区或工程版本变化而失效，重新确认只处理新选区',async ctx=>{
   const {desk,props,project:p,id}=await mount(ctx)
@@ -104,7 +211,20 @@ test('删除确认随选区或工程版本变化而失效，重新确认只处�
   assert.equal(props().refs.length,0)
 })
 
-test('异窗删除时保留画板行内编辑，取消后才能重新读取最新工程',async ctx=>{
+test('字段浮层保存只排除自己的表单，另有未完成编辑时保留双方输入',async ctx=>{
+  const {props,draw,project:p,id,desk}=await mount(ctx)
+  const item={id:p.records[0].id,title:'新标题'}, editor={}, other={scrollIntoView(){},querySelector(){return null}}
+  const scroller=draw().find(n=>n.props.className==='ob-scroll').props.ref
+  const editors=[editor,other]
+  scroller.current={querySelectorAll:()=>editors}
+  const save=()=>props().act({action:'materials.save',item},editor)
+  await assert.rejects(save(),/请先保存或取消当前编辑/)
+  assert.equal(desk.get(id).revision,p.revision)
+  editors.pop();await save()
+  assert.equal(desk.get(id).records[0].title,item.title)
+})
+
+test('异窗删除时保留画板字段编辑，取消后才能重新读取最新工程',async ctx=>{
   const {props,draw,project:p,edit,id,desk}=await mount(ctx)
   const item=p.records[0],editor={scrollIntoView(){},querySelector(){return null}}
   const scroller=draw().find(n=>n.props.className==='ob-scroll').props.ref
@@ -120,6 +240,78 @@ test('异窗删除时保留画板行内编辑，取消后才能重新读取最�
   assert.equal(props().project.records.length,1)
 })
 
+test('首页快捷创建选择模板不自动提交，不显示迁移提示，模板失效不能创建',()=>{
+  const library={preferences:{},templates:[{id:'one',title:'模板',layout:{widgets:[]}}]}
+  const home=renderer(Home)
+  const initial=home({t,library,projects:[],homeView:{},draft:'初次使用'})
+  assert.equal(find(initial,'select').value,'default')
+  for(const template of ['blank','one','missing']){
+    const nodes=home({t,library,projects:[],homeView:{template,query:''},draft:'只创建，暂不执行',launch:()=>assert.fail()})
+    assert.ok(!nodes.some(n=>n.props.role==='status'&&n.children.some(s=>/旧预设|独立侧栏/.test(s))))
+    assert.equal(!!nodes.find(n=>n.props.type==='submit').props.disabled,template==='missing')
+  }
+})
+
+test('概览基于真实资料按精确渠道/标记切换筛选；不受自身筛选影响，阅读时没有操作',async ctx=>{
+  const {props,desk,project}=await mount(ctx), render=renderer(Project,desk), overview=renderer(Overview,desk)
+  const records=[{id:'a',title:'月相',unread:true,channel:'手记'}, {id:'b',title:'草图',channel:'手记',star:true},
+    {id:'c',title:'观月',star:true,channel:'手记二'}, {id:'d',title:'日记'}]
+  const widget=project.layout.widgets.find(w=>w.type==='overview')
+  const body=()=>{
+    const p={...props(),project:{...project,records}}
+    const board=render(p).find(n=>n.type?.name==='FreeBoard').props
+    const b=board.renderWidget(widget)
+    return find(renderer(b.type)(b.props),Overview)
+  }
+  const click=(name,extra)=>overview({...body(),...extra}).find(n=>n.props.title==='筛选画板 · '+name).props.onClick()
+  assert.deepEqual(overviewData(body().records).counts,{all:4,star:2,unread:1})
+  assert.deepEqual(overviewData(body().records).channels[0],['手记',2])
+  click('已收藏',{mayLeaveField:()=>false});assert.equal(props().facet,'all')
+  click('未读');assert.deepEqual(body().rows.map(r=>r.id),['a'])
+  assert.equal(body().records.length,4)
+  click('手记');assert.deepEqual(body().rows.map(r=>r.id),['a','b'])
+  click('手记');assert.equal(body().rows.length,4)
+  click('未标注渠道');assert.deepEqual(body().rows.map(r=>r.id),['d'])
+  props().setFilter('月');click('已收藏')
+  assert.deepEqual(body().rows.map(r=>r.id),['c'])
+  assert.deepEqual(overviewData(body().records,props().filter).counts,{all:2,star:1,unread:1})
+  const limited={...widget,recordIds:['c']}
+  assert.ok(overview({...body(),reading:true}).some(n=>n.props['data-current']===true))
+  assert.ok(overview({...body(),widget:limited}).some(n=>n.children.includes('仅统计组件内资料')))
+  for(const extra of [{reading:true},{widget:limited,reading:true},{widget:limited,readOnly:true},{records:[]}])
+    assert.equal(overview({...body(),...extra}).some(n=>n.type==='button'),false)
+})
+
+test('内置默认模板可预览、手动追加并定位新增内容，已有资料和个人模板不变，支持撤销',async ctx=>{
+  const {props,desk,draw,project:p}=await mount(ctx)
+  props().open('templates')
+  const dialog=find(draw(),Dialog)
+  const library=dialog.library, studio=renderer(Studio,desk)({...dialog,initial:'templates',onClose:dialog.close})
+  const list=studio.find(n=>n.type?.name==='Templates')
+  const render=renderer(list.type,desk), templates=()=>render(list.props)
+  assert.equal(templates().some(n=>n.props.label==='删除'),false)
+  templates().find(n=>n.props['aria-label']==='应用模板 默认面板').props.onClick()
+  const preview=templates().find(n=>n.type?.name==='TemplateReview')
+  assert.equal(preview.props.template.id,'default')
+  const review=renderer(preview.type,desk)(preview.props)
+  assert.equal(review.some(n=>n.children.includes('追加并避开现有组件')),true)
+  const plans=review.filter(n=>n.type?.name==='LayoutMap').map(n=>renderer(n.type,desk)(n.props))
+  const previewBoxes=nodes=>nodes.filter(n=>n.props.className==='os-outline').map(({props:{x,y,width,height}})=>[x,y,width,height])
+  assert.deepEqual(previewBoxes(plans[0]),[[0,0,488,608],[504,216,384,392],[504,0,384,200]])
+  assert.deepEqual(previewBoxes(plans[1]),previewBoxes(plans[0]))
+  assert.deepEqual(previewBoxes(plans[2]).slice(-3),[[0,624,488,608],[504,840,384,392],[504,624,384,200]])
+  assert.equal(plans[2].filter(n=>n.type==='g'&&n.props['data-change']==='added').length,3)
+  assert.deepEqual(desk.get(p.id).layout,p.layout)
+  await review.find(n=>n.children.includes('确认追加')).props.onClick()
+  const after=props()
+  assert.deepEqual(after.library,library)
+  assert.deepEqual(after.project.records,p.records)
+  assert.equal(after.project.layout.widgets.length,6)
+  assert.deepEqual(after.view.canvas.jump.widgetIds,after.project.layout.widgets.slice(3).map(w=>w.id))
+  await after.act({action:'undo'})
+  assert.deepEqual(desk.get(p.id).layout,p.layout)
+})
+
 test('从侧栏选择另一对话或新建时保留明确目标，当前对话只开任务菜单',async ctx=>{
   const opens=[]
   const {props,draw}=await mount(ctx,{side:true,host:{introduce:async(p,sid)=>opens.push(sid)}})
@@ -128,26 +320,56 @@ test('从侧栏选择另一对话或新建时保留明确目标，当前对话�
   assert.equal(find(draw(),Dialog).modal.mode,'menu')
 })
 
-test('提交后回执丢失，切换连续模式再原样重试不会二次入队',async ctx=>{
+test('先单独开启对话，正式任务与开关使用不同请求，回执丢失再原样重试不会二次入队',async ctx=>{
   let chat,lost=true
-  const host={taskService(){},prepareSession:async(p,sid)=>sid,async runTask(sid,id,task,request,body){
+  const requests=[]
+  const host={taskService(){},prepareSession:async(p,sid)=>sid,access:async sid=>access.status(sid),async runTask(sid,id,task,request,body){
     assert.equal(sid,chat.id)
+    requests.push(request)
     chat.command(`${task} --project ${id} --request ${request}\n${body}`)
-    if(lost){lost=false;throw new Error('未收到回执')}
+    if(task==='review'&&lost){lost=false;throw new Error('未收到回执')}
   }}
-  const {props,session,desk,id}=await mount(ctx,{host})
+  const {props,session,desk,id,access,draw}=await mount(ctx,{host})
   chat=session('b')
   const input={task:'review',sid:'b',body:'对比两个段落'}
   await props().submitTask(input)
+  assert.equal(requests.length,0)
+  const linked=await props().submitTask({...input,task:'on',body:`/ob review ${input.body}\n只比较现有资料`})
+  assert.equal(linked,'b',find(draw(),Alert)?.error)
+  assert.equal(desk.get(id).runs.length,0)
   assert.equal(chat.inbox.length,1)
-  await props().submitTask({task:'on',sid:'b',body:''})
+  await chat.next()
+  assert.equal(chat.tool(),undefined)
+  assert.match(chat.prompt(),/\/ob on/)
+  assert.match(chat.prompt(),/只比较现有资料/)
+  assert.match(chat.prompt(),/直接发送 \/ob new 会另建工程/)
+  chat.end()
+  await props().submitTask(input)
+  assert.equal(chat.inbox.length,1)
   assert.equal(await props().submitTask(input),'b')
+  assert.equal(requests.length,3)
+  assert.notEqual(requests[0],requests[1])
+  assert.equal(requests[1],requests[2])
   assert.equal(chat.inbox.length,1)
   assert.equal(desk.get(id).runs.length,1)
   assert.equal(props().sessions[0],'b')
 })
 
-test('定时侧栏允许选择普通对话，切换连续模式丢失回执后重新核实再开放提交',async()=>{
+test('开启排队过程中不能重复开启或提交，可单独关闭并保留要求',async()=>{
+  const sent=[]
+  const args={t,project:{id:'p'},sessionId:'a',initial:{task:'new',body:'原目标'},
+    host:{access:async()=>({project:'p',on:false,opening:true})},async submitTask(input){sent.push(input.task)}}
+  const menu=renderer(TaskMenu),draw=()=>menu(args)
+  draw();await tick()
+  assert.ok(draw().some(n=>n.children.some(s=>typeof s==='string'&&s.includes('开启说明正在排队'))))
+  assert.ok(draw().find(n=>n.props.type==='submit').props.disabled)
+  assert.ok(!draw().some(n=>n.children.includes('/ob on')))
+  await draw().find(n=>n.children.includes('取消开启')).props.onClick()
+  assert.deepEqual(sent,['off'])
+  assert.equal(find(draw(),'textarea').value,'原目标')
+})
+
+test('定时侧栏只允许选择普通对话，开启回执丢失后重新核实再开放提交',async()=>{
   let enabled=false,reads=0
   const args={t,project:{id:'p',routine:{sessionId:'timer'}},sessionId:'timer',sessions:['ordinary'],initial:{task:'review',body:'阅读'},
     host:{sessionTitle:id=>id,async access(sid){assert.equal(sid,'ordinary');reads++;return {project:'p',on:enabled}}},
@@ -156,11 +378,182 @@ test('定时侧栏允许选择普通对话，切换连续模式丢失回执后�
   const submit=()=>draw().find(n=>n.props.type==='submit').props
   assert.equal(find(draw(),'select').value,'ordinary')
   await tick()
-  assert.equal(submit().disabled,false)
+  assert.equal(submit().disabled,true)
   await draw().find(n=>n.children.includes('/ob on')).props.onClick()
   assert.equal(submit().disabled,true)
   await tick()
   assert.equal(reads,2)
   assert.ok(draw().some(n=>n.children.includes('/ob off')))
   assert.equal(submit().disabled,false)
+})
+
+function taskForm({draw,props,desk},initial){
+  props().open('menu',initial)
+  const menu=renderer(TaskMenu,desk)
+  const render=()=>{
+    const dialog=find(draw(),Dialog)
+    assert.equal(dialog?.modal.mode,'menu')
+    return menu({...dialog,initial:dialog.modal.value})
+  }
+  return {
+    render,disabled:()=>render().find(n=>n.props.type==='submit').props.disabled,
+    submit:()=>find(render(),'form').onSubmit({preventDefault(){}}),
+    toggle:command=>render().find(n=>n.children.includes(`/ob ${command}`)).props.onClick(),
+  }
+}
+
+test('新对话仅在用户点击开启后创建，开关保留多行要求，正式任务仍需另行提交',async ctx=>{
+  const sent=[],prepared=[]
+  let enabled=false
+  const host={taskService(){},sessionTitle:sid=>sid,
+    async prepareSession(p,sid){
+      prepared.push(sid)
+      if(sid)return sid
+      desk.bind('fresh',p.id)
+      return 'fresh'
+    },
+    async access(sid){return {project:desk.current(sid)?.id,on:enabled}},
+    async runTask(sid,project,task,request,body){sent.push({sid,task,body});enabled=task!=='off'},
+  }
+  const app=await mount(ctx,{host}),{desk,props,draw}=app
+  const body='/ob new 追踪星舰\n  保留限制，不联网',form=taskForm(app,{task:'new',sid:'',body})
+  assert.equal(form.disabled(),true)
+  await form.submit()
+  await props().submitTask({task:'new',sid:'',body})
+  await props().submitTask({task:'on',sid:'',body:'[ob-ref:quoted]'})
+  assert.deepEqual(prepared,[])
+  assert.deepEqual(sent,[])
+  for(const command of ['on','off','on']){
+    await form.toggle(command)
+    assert.equal(form.disabled(),true)
+    await tick()
+    assert.equal(form.disabled(),command==='off')
+    assert.equal(find(form.render(),'textarea').value,body)
+    assert.equal(find(form.render(),'select').value,'fresh')
+    assert.equal(draw().some(n=>n.children.includes('任务已排队')),false)
+  }
+  assert.deepEqual(sent,[{sid:'fresh',task:'on',body},{sid:'fresh',task:'off',body:''},{sid:'fresh',task:'on',body}])
+  await form.submit()
+  assert.deepEqual(prepared,['','fresh','fresh','fresh'])
+  assert.deepEqual(sent.at(-1),{sid:'fresh',task:'new',body})
+  assert.ok(draw().some(n=>n.children.includes('任务已排队')))
+})
+
+test('提交前已关闭、已换绑或发出后被拒绝，保留任务输入，不显示排队成功',async ctx=>{
+  for(const reason of ['off','rebind','rejected']){
+    let active=true,attempts=0
+    const host={taskService(){},prepareSession:async(p,sid)=>sid,
+      async access(sid){return {project:desk.current(sid)?.id??null,on:active}},
+      async runTask(){
+        attempts++;active=false
+        desk.bind('a',null)
+        throw Object.assign(new Error('当前对话尚未开启观测站。请先发送 /ob on，本次未执行任务。'),{rejected:true})
+      },
+    }
+    const app=await mount(ctx,{side:true,host}),{draw,desk}=app
+    const body='只排版，不改内容',form=taskForm(app,{task:'organize',body})
+    form.render();await tick()
+    assert.equal(form.disabled(),false)
+    if(reason==='off')active=false
+    if(reason==='rebind')desk.bind('a',null)
+    await form.submit()
+    assert.equal(attempts,reason==='rejected'?1:0)
+    assert.match(find(draw(),Dialog).error,reason==='rebind'?/关联已变更/:/\/ob on/)
+    assert.equal(form.disabled(),true)
+    await tick()
+    assert.equal(form.disabled(),true)
+    find(draw(),Dialog).refresh();await tick()
+    assert.equal(find(form.render(),'textarea').value,body)
+    assert.equal(draw().some(n=>n.children.includes('任务已排队')),false)
+  }
+})
+
+test('切换目标后忽略迟到的启用状态；开关回执成功也不替代实际状态',async()=>{
+  const pending=Promise.withResolvers(),sent=[]
+  const args={t,project:{id:'p'},sessions:['old','new'],initial:{task:'search',body:'仅官网'},
+    host:{sessionTitle:sid=>sid,access:async sid=>sid==='old'?pending.promise:{project:'p',on:false}},
+    async submitTask({sid,task}){sent.push([sid,task]);return sid}}
+  const menu=renderer(TaskMenu),draw=()=>menu(args)
+  find(draw(),'select').onChange({target:{value:'new'}})
+  draw();await tick()
+  pending.resolve({project:'p',on:true});await tick()
+  assert.ok(draw().find(n=>n.props.type==='submit').props.disabled)
+  await draw().find(n=>n.children.includes('/ob on')).props.onClick()
+  draw();await tick()
+  assert.ok(draw().find(n=>n.props.type==='submit').props.disabled)
+  assert.deepEqual(sent,[['new','on']])
+})
+
+function renderForm(mode,props){
+  const view=renderer(Forms)({mode,t,...props}).find(n=>typeof n.type==='function')
+  const render=renderer(view.type)
+  return ()=>render(view.props)
+}
+
+test('手动创建直接列出默认面板、空白和个人模板',()=>{
+  const templates=[{id:'one',title:'笔记',layout:{widgets:[]}}]
+  const draw=renderForm('manual',{library:{templates}})
+  assert.equal(find(draw(),'select').defaultValue,'default')
+  assert.deepEqual(draw().filter(n=>n.type==='option').map(n=>n.props.value).sort(),['blank','default','one'])
+  assert.ok(!draw().some(n=>n.props.role==='status'))
+})
+
+test('工程搜索预算选择三档、自定义范围与草稿切换，保存后按工程回显且不影响渠道上限',ctx=>{
+  const {desk}=fixture(ctx)
+  const project=desk.create({title:'测试预算',limits:{讲义:2}})
+  function settings(p){
+    const nodes=renderForm('settings',{project:p,act:input=>desk.action({project:p.id,revision:p.revision,...input})})()
+    const budget=nodes.find(n=>n.type?.name==='SearchBudget')
+    const render=renderer(budget.type,desk), draw=()=>render(budget.props)
+    const field=name=>draw().find(n=>n.props.name===name)?.props
+    const change=(name,value)=>field(name).onChange({target:{value}})
+    return {field,change,draw,save:nodes[0].props.save}
+  }
+  const {field,change,draw,save}=settings(project)
+  assert.equal(field('budgetTier').value,'standard')
+  assert.deepEqual(draw().filter(n=>n.type==='option').map(n=>n.props.value),['quick','standard','deep','custom'])
+  change('budgetTier','quick')
+  assert.ok(draw().some(n=>n.children.includes('查询 8 · 原文访问 15 · 3 分钟')))
+  change('budgetTier','custom')
+  for(const [key,max,initial,value] of [['queries',1000,8,'14'],['fetches',5000,15,'71'],['minutes',1440,3,'22']]){
+    assert.partialDeepStrictEqual(field(key),{type:'number',min:1,max,step:1,required:true,value:initial})
+    change(key,value)
+  }
+  change('budgetTier','deep')
+  assert.equal(field('queries'),undefined)
+  assert.ok(draw().some(n=>n.children.includes('查询 100 · 原文访问 250 · 45 分钟')))
+  change('budgetTier','custom')
+  const data=new FormData()
+  for(const key of ['title','goal','group','instructions'])data.set(key,project[key])
+  for(const key of ['budgetTier','queries','fetches','minutes'])data.set(key,field(key).value)
+  for(const type of project.allowed)data.append('allowed',type)
+  data.set('channel','讲义');data.set('limit','2')
+  save(data)
+  const saved=desk.get(project.id)
+  assert.deepEqual(saved.budget,{tier:'custom',queries:14,fetches:71,minutes:22})
+  assert.deepEqual(saved.limits,project.limits)
+  const reopened=settings(saved)
+  assert.deepEqual(['budgetTier','queries','fetches','minutes'].map(key=>reopened.field(key).value),['custom',14,71,22])
+})
+
+test('搜索预算回显排队、用量、用尽项和续搜累计用量，无计量记录的旧轮次不显示预算',ctx=>{
+  const {desk}=fixture(ctx), render=renderer(RunBudget,desk)
+  const text=(run,compact=false)=>render({run,t,compact}).flatMap(n=>n.children)
+    .filter(x=>typeof x==='string'||typeof x==='number').join('')
+  assert.equal(text({status:'completed'}),'')
+  const {id}=desk.create({title:'测试回显',budget:{tier:'custom',queries:2,fetches:3,minutes:2}})
+  desk.bind('a',id)
+  const run=desk.start(id,'a','查找讲义',undefined,{task:'search'})
+  assert.match(text(run),/等待开始/)
+  desk.activateBudget(id,'a',run.id)
+  desk.chargeBudget(id,'a',run.id,'web_search',{queries:['甲','乙']})
+  desk.chargeBudget(id,'a',run.id,'web_fetch',{url:'https://example.org'})
+  const project=desk.get(id), finished=project.runs[0]
+  Object.assign(finished,{status:'completed',ended:finished.budget.activeAt+95_000})
+  desk.save(project)
+  assert.match(text(finished),/查询 2 \/ 2.*原文访问 1 \/ 3.*1:35 \/ 2:00/)
+  assert.match(text(finished,true),/已用尽: 查询/)
+  const next=desk.extendBudget(id,'a',{queries:1,fetches:0,minutes:0})
+  assert.match(text(next),/续搜累计预算.*查询 2 \/ 3.*1:35 \/ 2:00/)
+  assert.equal(text(next,true),'')
 })

@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { transform } from 'esbuild'
 import { cleanPath, pathLimits, timelineNodeId } from '../server/path.js'
-import { appendRecords, arrange, connect, connectedIds, directions, distance, editEdge, editNode, extend, insertNode,
-  moreBends, moveNodes, nodeInfo, offset, pathFrame, pathPoint, pathScroll, projectPath, readDrop, references, removeNode,
+import { appendRecords, arrange, connect, connectedIds, diagramPath, directions, distance, editEdge, editNode, extend, insertNode,
+  moreBends, moveNodes, nodeInfo, offset, pathFrame, pathPoint, pathScroll, projectPath, readDrop, references, removeNodes,
   route, snapDirection, unplaced, withinBox } from '../ui/path-model.js'
 
 const records = [
@@ -85,6 +85,32 @@ test('兼容旧时间线的本地日历顺序和自定义时间线，投影不�
   assert.equal(projectPath(custom, records).datePosition, 'hidden')
 })
 
+test('仅未落盘的时间线收紧行距，四个默认节点和后续延伸使用同一坐标系，已保存的位置与折点不变', () => {
+  for (const widget of [{ type: 'timeline' }, { type: 'custom', component: { kind: 'timeline', fields: ['title'] } }]) {
+    const shared = projectPath(widget, records), preview = diagramPath(widget, records)
+    assert.equal(widget.path, undefined)
+    assert.equal(preview.datePosition, shared.datePosition)
+    assert.deepEqual(preview.edges, shared.edges)
+    assert.deepEqual(preview.nodes, shared.nodes.map((n, i) => ({ ...n, y: 68 * i })))
+    const frame = pathFrame(preview)
+    assert.equal(frame.rail, true)
+    assert.ok(frame.height <= 312 && frame.width <= 220)
+    assert.equal(extend(preview, preview.nodes.at(-1)).nodes.at(-1).y, 4 * preview.step)
+    for (const saved of [shared, graph(), empty(), moveNodes(preview, new Set([preview.nodes[1].id]), 31, -3)]) {
+      const before = structuredClone(saved)
+      assert.equal(diagramPath({ ...widget, path: saved }, []), saved)
+      assert.deepEqual(saved, before)
+    }
+    const offset = editNode(preview, preview.nodes[1].id, { x: 31 })
+    assert.equal(pathFrame(offset).rail, false)
+    assert.equal(pathFrame(editNode(preview, preview.nodes[1].id, { y: 38 })).rail, false)
+    const bent = editEdge(preview, preview.edges[0].id, { type: 'polyline', points: [{ x: 510, y: 10 }] })
+    assert.ok(!pathFrame(bent).rail && pathFrame(bent).width > 510)
+  }
+  const horizontal = { type: 'path', recordIds: ids }
+  assert.deepEqual(diagramPath(horizontal, records), projectPath(horizontal, records))
+})
+
 test('新组件仅将指定资料排成单线，筛选、更新、追加资料均不改变旧坐标和折点', () => {
   const blank = projectPath({ type: 'path' }, records)
   assert.deepEqual(blank, empty())
@@ -128,7 +154,7 @@ test('八向点击等长延伸，拖动吸附不变更长度，节点分叉和�
     assert.equal(connect(merged, b, c), merged)
     assert.equal(connect(merged, c, c), merged)
     assert.equal(cleanPath(merged).edges.length, 3)
-    assert.deepEqual(removeNode(merged, c.id), g)
+    assert.deepEqual(removeNodes(merged, new Set([c.id])), g)
   }
   const p = { x: a.x + 18, y: a.y + 19 }, snap = snapDirection(a, p)
   assert.ok(Math.abs(distance(a, p) - distance(a, snap)) < 1e-8)
@@ -240,6 +266,7 @@ test('路径组件及局部主题样式可通过分发转换', async () => {
     assert.deepEqual(warnings, [])
     if (loader === 'css') {
       assert.doesNotMatch(text, /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(|:root\b|\b(?:html|body)\s*\{/i)
+      assert.doesNotMatch(text, /radial-gradient\(/)
       for (const rule of code.matchAll(/^([^@{}\s].*?)\s*\{/gm)) assert.match(rule[1], /^\.obv\b/)
       const pin = text.match(/\.op-path \.op-pin\s*\{([^}]+)\}/)?.[1]
       for (const css of ['width: max-content', 'max-width: none', 'white-space: nowrap', 'justify-content: center', 'align-items: center']) {

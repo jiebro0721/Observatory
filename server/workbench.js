@@ -1,25 +1,47 @@
 import { join } from 'node:path'
 import { lstatSync, mkdirSync } from 'node:fs'
 import { Catalog } from './catalog.js'
-import { projectedPosition } from './board-layout.js'
+import { projectedPosition, sharedLayout, starterLayout } from './board-layout.js'
 import { applyRecords, normalizeLimits } from './records.js'
+import { budgetView, extendSearchBudget, newBudget, normalizeBudget, spendBudget } from './budget.js'
 import { uid, builtins, text, check, firstLayout, asTemplate, arrange, reviseLayout, definition, applyTemplate, restoreLayout, designTemplate } from './layout.js'
 import { applyMaterials } from './materials.js'
-import { exportLibrary, importLibrary } from './library-transfer.js'
+import { currentLibrary, exportLibrary, importLibrary } from './library-transfer.js'
 import { issueCitations, revokeCitations, revokeDeleted, validateCitations } from './citations.js'
 
 const codeOf = id=>id.slice(0,6).toUpperCase()
 const identity = ({id,title,code})=>({id,title,code})
 function preview(p) {
+  const layout=sharedLayout(p.layout)
   const newest=p.records.reduce((latest,next)=>!latest||next.updated>latest.updated?next:latest,null)
   const running=p.runs.find(r=>r.status==='running')
   return {...identity(p),revision:p.revision,updated:p.updated,created:p.created,pinned:p.pinned,archived:p.archived,
     group:p.group,goal:p.goal.slice(0,220),origin:p.origin,count:p.records.length,unread:p.records.filter(x=>x.unread).length,
     latest:newest?.title,channel:newest?.channel,summary:p.runs[0]?.summary?.slice(0,200),status:running?.status??p.runs[0]?.status,task:(running??p.runs[0])?.task,
-    columns:p.layout.columns,widgetTitles:p.layout.widgets.slice(0,3).map(w=>w.title),
-    widgets:p.layout.widgets.slice(0,6).map(x=>x.component?.kind||x.type),scheduled:p.routine?.active,scheduledAt:p.routine?.scheduledAt}
+    columns:layout.columns,widgetTitles:layout.widgets.slice(0,3).map(w=>w.title),
+    widgets:layout.widgets.slice(0,6).map(x=>x.component?.kind||x.type),scheduled:p.routine?.active,scheduledAt:p.routine?.scheduledAt}
 }
 const validateSession = s=>check(typeof s==='string' && s.trim() && s.length<=256,'请从 DSH 对话操作')
+
+function projectData({legacyLayout,...p}){
+  p.layout=sharedLayout(p.layout)
+  for(const key of ['history','redo'])if(p[key]){
+    p[key]=p[key].map(entry=>({...entry,layout:sharedLayout(entry.layout)}))
+  }
+  return p
+}
+function projectView(p){
+  if(p.budget===undefined)p.budget=normalizeBudget()
+  return projectData(p)
+}
+
+function addRun(p,sid,now,prompt,limits){
+  const run={id:uid(),sessionId:sid,started:now,status:'running',counts:{},added:0,updated:0,
+    prompt:text(prompt||p.goal,18000,true),limits:normalizeLimits(limits??p.limits)}
+  p.runs.unshift(run)
+  p.runs=p.runs.filter((r,i)=>i<100||r.status==='running')
+  return run
+}
 
 export class Workbench {
   constructor(root, now=Date.now) {
@@ -38,14 +60,14 @@ export class Workbench {
   get(id){
     const p=this.catalog.get(id)
     check(p,'找不到工程，请重新选择')
-    return p
+    return projectView(p)
   }
   resolve(selector){
     const q=text(selector,240,true).toLowerCase()
     const all=this.catalog.list().filter(x=>!x.archived)
     const matches=all.filter(x=>x.id===q||x.code.toLowerCase()===q||x.title.toLowerCase()===q)
     check(matches.length===1, matches.length?'有多个同名工程，请用短编号选择':'找不到这个工程，请在列表中选择')
-    return matches[0]
+    return projectView(matches[0])
   }
   current(sid){
     validateSession(sid)
@@ -87,30 +109,78 @@ export class Workbench {
     const value=this.notices.get(sid)
     return value && this.now()-value.at<60000?value:null
   }
-  save(p){return this.catalog.save({...p,updated:this.now()},p.revision)}
-  create({goal='',title='',template,origin='manual',limits}={}){
+  save(p){return this.catalog.save({...projectData(p),updated:this.now()},p.revision)}
+  library(){return currentLibrary(this.catalog.library())}
+  create({goal='',title='',template,origin='manual',limits,budget}={}){
     goal=text(goal,16000)
     title=text(title,120)||Array.from(goal.split(/\r?\n/)[0]).slice(0,42).join('')
     check(title,'请填写工程名称或目标')
-    const library=this.catalog.library(), now=this.now()
+    const library=this.library(), now=this.now()
     let id=uid()
     const codes=new Set(this.catalog.list().map(p=>p.code))
     while(codes.has(codeOf(id)))id=uid()
     return this.catalog.create({schema:1,id,code:codeOf(id),title,goal:goal||title,created:now,updated:now,
-      revision:1,origin,group:'',instructions:'',archived:false,pinned:false,limits:normalizeLimits(limits),
+      revision:1,origin,group:'',instructions:'',archived:false,pinned:false,limits:normalizeLimits(limits),budget:normalizeBudget(budget),
       layout:firstLayout(template,library),allowed:Object.keys(builtins),allowAgentComponents:false,records:[],history:[],runs:[],routine:null})
   }
   start(id,sid,prompt,limits,meta={}){
     const p=this.get(id)
     check(!p.archived && this.catalog.bound(sid)===id,'请先在当前对话选择这个工程')
-    const run={id:uid(),sessionId:sid,started:this.now(),status:'running',counts:{},added:0,updated:0,
-      prompt:text(prompt||p.goal,18000,true),limits:normalizeLimits(limits??p.limits)}
+    const run=addRun(p,sid,this.now(),prompt,limits)
     if(p.routine?.sessionId===sid)run.routine=p.routine.id
     if(meta.task)run.task=text(meta.task,32,true)
     if(meta.requestId)run.requestId=text(meta.requestId,128,true)
     if(meta.deliveryId&&run.routine)run.deliveryId=text(meta.deliveryId,256,true)
-    p.runs.unshift(run)
-    p.runs=p.runs.filter((r,i)=>i<100||r.status==='running')
+    if(meta.search!==false&&['new','search','update'].includes(run.task))run.budget=newBudget(p.budget,meta.active?run.started:null)
+    this.save(p)
+    return run
+  }
+  budgetRun(id,sid,runId){
+    const p=this.current(sid)
+    check(p&&p.id===id&&!p.archived,'对话关联已变化，不能使用搜索预算')
+    const run=p.runs.find(r=>r.id===runId&&r.sessionId===sid)
+    const routine=p.routine?.sessionId===sid?p.routine.id:undefined
+    check(run?.status==='running'&&run.routine===routine&&run.budget,'本轮没有可用的搜索预算')
+    return {p,run}
+  }
+  activateBudget(id,sid,runId){
+    const {p,run}=this.budgetRun(id,sid,runId), now=this.now()
+    if(run.budget.activeAt==null){run.budget.activeAt=now;this.save(p)}
+    return budgetView(run,now)
+  }
+  chargeBudget(id,sid,runId,name,args){
+    const {p,run}=this.budgetRun(id,sid,runId)
+    const key=name==='web_search'?'queries':'fetches', before=run.budget.used[key]
+    const view=spendBudget(run,name,args,this.now())
+    // The catalog compares revisions under its writer lock. A concurrent edit
+    // must reject this dispatch rather than accepting a stale reservation.
+    this.save(p)
+    return {...view,reservation:{project:id,runId,key,amount:view.used[key]-before}}
+  }
+  refundBudget({project,runId,key,amount}){
+    const p=this.get(project),used=p.runs.find(r=>r.id===runId)?.budget?.used
+    check(used&&Number.isSafeInteger(amount)&&amount>0&&used[key]>=amount,'找不到本次搜索预留额度')
+    used[key]-=amount
+    this.save(p)
+  }
+  extendBudget(id,sid,increment,activeRunId){
+    if(activeRunId!=null){
+      const {p,run}=this.budgetRun(id,sid,activeRunId)
+      check(!run.routine&&run.budget.activeAt!=null,'只能为普通对话中已启动的搜索追加预算')
+      run.budget=extendSearchBudget(run,increment,this.now())
+      this.save(p)
+      return run
+    }
+    const p=this.current(sid)
+    check(p&&p.id===id&&!p.archived&&p.routine?.sessionId!==sid,'请在原工程的普通对话中追加搜索预算')
+    const runs=p.runs.filter(r=>r.sessionId===sid)
+    check(!runs.some(r=>r.status==='running'),'本对话仍有任务未结束，不能另开续搜轮次')
+    const prior=runs.find(r=>r.budget)
+    check(prior?.status==='completed'&&!prior.routine&&prior.ended!=null&&prior.budget.activeAt!=null,'本对话没有已完成且可继续的搜索')
+    const now=this.now(),run=addRun(p,sid,now,prior.prompt,prior.limits)
+    // Continue collecting only; a finished new/update must not regrant its
+    // initialization, design or layout privileges.
+    Object.assign(run,{task:'search',continuedFrom:prior.id,counts:{...prior.counts},budget:extendSearchBudget(prior,increment,now)})
     this.save(p)
     return run
   }
@@ -123,12 +193,12 @@ export class Workbench {
   }
   overview(){
     const projects=this.catalog.list().map(preview).sort((a,b)=>+b.pinned-+a.pinned || b.updated-a.updated)
-    return {projects,library:this.catalog.library(),root:this.catalog.root}
+    return {projects,library:this.library(),root:this.catalog.root}
   }
   details(id){
     const project=this.get(id)
     const sessions=this.catalog.sessions(id).filter(x=>x!==project.routine?.sessionId)
-    return {project,sessions,library:this.catalog.library(),path:join(this.catalog.root,'projects',id)}
+    return {project,sessions,library:this.library(),path:join(this.catalog.root,'projects',id)}
   }
   // Read the token *before* the payload so a concurrent commit can at most
   // cause another refresh. A cache hit never loads the large JSON documents.
@@ -155,19 +225,19 @@ export class Workbench {
     check(lib.revision===input.libraryRevision,'个人库已更新，请刷新再保存')
     const {library,report}=importLibrary(lib,input.bundle)
     if(input.operation==='review')return report
-    const saved=report.added?this.catalog.saveLibrary(library,lib.revision):lib
+    const saved=report.added?this.catalog.saveLibrary(library,lib.revision):library
     return {report,library:saved}
   }
   // Only the scoped tool calls this entry. A proposal cannot supply an existing
   // component ID, a target project binding, other instances or extra permissions.
   design(id,revision,component){
-    const p=this.get(id),lib=this.catalog.library(),now=this.now()
+    const p=this.get(id),lib=this.library(),now=this.now()
     check(!p.archived&&p.allowAgentComponents===true,'工程未允许 Agent 创建新组件')
     check(p.revision===revision,'工程已更新，请重新读取后再保存')
     check(component&&typeof component==='object'&&!component.id,'请为新组件提供独立设计')
     const result=definition({kind:'cards',fields:['title','text','url'],density:'comfortable',accent:false,limit:8,...component},null,now)
     lib.components.push(result)
-    const positions=p.layout.widgets.flatMap((w,i)=>(w.board??'main')==='main'?[projectedPosition(p.layout,w,i)]:[])
+    const positions=p.layout.widgets.map((w,i)=>projectedPosition(p.layout,w,i))
     const bottom=Math.max(0,...positions.map(f=>f.y+f.height))
     const addition={type:result.id,x:24,y:Math.min(1_000_000,bottom+24),z:Math.min(1_000_000,Math.max(0,...positions.map(f=>f.z))+1)}
     if(result.design)Object.assign(addition,{width:Math.max(300,result.design.width+32),height:Math.max(180,result.design.height+112)})
@@ -177,7 +247,7 @@ export class Workbench {
     return this.catalog.saveDesign(p,lib).layout.widgets.at(-1)
   }
   libraryChange(p){
-    const lib=this.catalog.library()
+    const lib=this.library()
     check(lib.revision===p.libraryRevision,'个人库已更新，请刷新再保存')
     if(p.action==='component.save') {
       const prev=p.component?.id && lib.components.find(x=>x.id===p.component.id)
@@ -244,6 +314,7 @@ export class Workbench {
           if(input[key]!==undefined)p[key]=text(input[key],max,key==='title'||key==='goal')
         }
         if(input.limits!==undefined)p.limits=normalizeLimits(input.limits)
+        if(input.budget!==undefined)p.budget=normalizeBudget(input.budget)
         if(input.allowAgentComponents!==undefined){check(typeof input.allowAgentComponents==='boolean');p.allowAgentComponents=input.allowAgentComponents}
         if(input.allowed!==undefined){
           const all=new Set([...Object.keys(builtins),...this.catalog.library().components.map(x=>x.id),...p.layout.widgets.map(x=>x.type)])
@@ -274,9 +345,13 @@ export class Workbench {
         const r=p.records.find(x=>x.id===input.record);check(r,'找不到资料');r.star=!r.star;break
       }
       case 'template.apply':{
-        const lib=this.catalog.library()
-        check(lib.revision===input.libraryRevision,'个人库已更新，请刷新再保存')
-        const template=lib.templates.find(x=>x.id===input.template)
+        let template
+        if(input.template==='default')template={id:'default',title:'默认面板',layout:starterLayout()}
+        else {
+          const lib=this.library()
+          check(lib.revision===input.libraryRevision,'个人库已更新，请刷新再保存')
+          template=lib.templates.find(x=>x.id===input.template)
+        }
         check(template,'模板不存在，请重新选择')
         check(['append','replace'].includes(input.mode),'请选择应用方式')
         const next=applyTemplate(p,template,input.mode)

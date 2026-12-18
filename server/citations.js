@@ -9,7 +9,9 @@ const valid = ok=>{ if(!ok)throw new Error(invalid) }
 const digest = obj=>createHash('sha256').update(JSON.stringify(obj)).digest('hex')
 
 function locate(p, ref) {
-  valid(ref && typeof ref==='object' && (!ref.project || ref.project===p.id))
+  // A stale sidebar locator may name a different node with the same ID. It
+  // cannot authorize access via either the shared graph or the recovery copy.
+  valid(ref && typeof ref==='object' && !ref.side && (!ref.project || ref.project===p.id))
   const r=p.records.find(x=>x.id===ref.recordId)
   valid(r && ref.version===(r.version||1))
   const w=p.layout.widgets.find(x=>x.id===ref.widgetId)
@@ -17,12 +19,10 @@ function locate(p, ref) {
   const loc={project:p.id,widgetId:ref.widgetId,recordId:r.id,version:ref.version}
   if(ref.nodeId!=null){
     valid(w && ['timeline','path'].includes(w.component?.kind||w.type) && typeof ref.nodeId==='string')
-    valid(!ref.side||p.layout.sideIndependent===true)
-    const graph=ref.side ? w.side?.path??w.path : w.path
+    const graph=w.path
     valid(graph ? graph.nodes.some(n=>n.id===ref.nodeId&&n.recordIds?.includes(r.id)) :
       ref.nodeId===`tl-${r.id}` && (w.type!=='path'||w.recordIds?.includes(r.id)))
     loc.nodeId=ref.nodeId
-    if(ref.side)loc.side=true
   }
   let value, caption=w?.title||'资料库'
   if(ref.field!=null){

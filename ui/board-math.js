@@ -1,4 +1,4 @@
-import { dimensions, projectedPosition, snapshotSide } from '../server/board-layout.js'
+import { dimensions, projectedPosition, sharedLayout } from '../server/board-layout.js'
 
 // Geometry is always in board units. Only the viewport's x/y are CSS pixels.
 export const GRID = 16
@@ -7,56 +7,45 @@ export const MAX_SIZE = 100_000
 export const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
 const coord = n => clamp(n, -MAX_COORD, MAX_COORD)
 const size = n => clamp(n, 1, MAX_SIZE)
-const geometry = [...dimensions, 'board', 'group', 'hidden']
-export const contentScaleOf = (widget, independent) => (independent ? widget.side?.contentScale : widget.contentScale) ?? 1
+const geometry = [...dimensions, 'group', 'hidden']
+const contentScaleOf = widget => widget.contentScale ?? 1
 
-export function boardsOf(layout, mainTitle) {
-  const boards = layout.boards || []
-  return boards.some(b => b.id === 'main') ? boards : [{ id: 'main', title: mainTitle }, ...boards]
+// Both the board and the nested path use model units, never zoomed pixels.
+export const composing = e => !!e.isComposing || !!e.nativeEvent?.isComposing || e.nativeEvent?.keyCode === 229 || e.keyCode === 229
+export function keyStep(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || composing(e)) return
+  const step = e.shiftKey ? 10 : 1
+  if (e.key === 'ArrowLeft') return { x: -step, y: 0 }
+  if (e.key === 'ArrowRight') return { x: step, y: 0 }
+  if (e.key === 'ArrowUp') return { x: 0, y: -step }
+  if (e.key === 'ArrowDown') return { x: 0, y: step }
 }
 
-// Project an old one/two-column layout without changing the source or causing a save on open.
-// Keep the original widget available to content editors, even for independent right panes.
-export function projectFrames(layout, independent = false) {
-  return layout.widgets.map((widget, i) => {
-    const read = key => (independent ? widget.side?.[key] : undefined) ?? widget[key]
-    const position = projectedPosition(layout, independent ? { ...widget, ...widget.side } : widget, i)
-    return {
-      widget, id: widget.id, locked: !!widget.locked, contentScale: contentScaleOf(widget, independent), ...position,
-      board: read('board') || 'main', group: read('group') || '', hidden: !!read('hidden'),
-    }
-  })
-}
-
-export function readingFrames(layout,independent=false){
-  const order=new Map(boardsOf(layout).map(({id},index)=>[id,index]))
-  return projectFrames(layout,independent).filter(f=>!f.hidden).sort((a,b)=>
-    order.get(a.board)-order.get(b.board)||a.y-b.y||a.x-b.x||a.z-b.z)
-}
-
-// Take a snapshot only on an explicit user action. Keep any previous side
-// overrides when the user re-enables the pane. Content and read state stay shared.
-export function sideLayout(project, enabled) {
-  const { layout, records } = project
-  if (!enabled) return { ...layout, sideIndependent: false }
-  const widgets = layout.widgets.map((w,i) => w.locked ? w : snapshotSide(layout,w,i,records))
-  return { ...layout, sideIndependent: true, widgets }
+// Compute implicit positions without causing a save on open.
+export function projectFrames(layout) {
+  const board = sharedLayout(layout)
+  return board.widgets.map((widget, i) => ({
+    widget, id: widget.id, locked: !!widget.locked, contentScale: contentScaleOf(widget),
+    ...projectedPosition(board, widget, i), group: widget.group || '', hidden: !!widget.hidden,
+  }))
 }
 
 // Whitelist geometry so neither a projected field nor a pointer preview can overwrite content.
-export function patchFrames(layout, changes, independent = false) {
+export function patchFrames(layout, changes) {
   const byId = new Map(changes.map(change => [change.id, change]))
-  return { ...layout, widgets: layout.widgets.map(widget => {
+  const board = sharedLayout(layout)
+  return { ...board, widgets: board.widgets.map(widget => {
     const change = byId.get(widget.id)
     if (!change || widget.locked) return widget
     const patch = Object.fromEntries(geometry.filter(k => k in change).map(k => [k, change[k]]))
-    if (change.contentScale != null && change.contentScale !== contentScaleOf(widget, independent)) patch.contentScale = change.contentScale
-    return independent ? { ...widget, side: { ...widget.side, ...patch } } : { ...widget, ...patch }
+    if (change.contentScale != null && change.contentScale !== contentScaleOf(widget)) patch.contentScale = change.contentScale
+    return { ...widget, ...patch }
   }) }
 }
 
 // Removing a neighbour must not pull older, implicitly positioned widgets into its place.
-export function removeFrames(layout, selected) {
+export function removeFrames(source, selected) {
+  const layout = sharedLayout(source)
   const ids = new Set(selected)
   const widgets = []
   for (const [index, widget] of layout.widgets.entries()) {
@@ -84,6 +73,18 @@ export function toBoard(point, view) {
 export function toScreen(box, view) {
   return { x: box.x * view.zoom + view.x, y: box.y * view.zoom + view.y,
     width: box.width * view.zoom, height: box.height * view.zoom }
+}
+
+// The frame tracks the board. Its controls stay in screen pixels, while the
+// body reflows below 1:1 instead of shrinking the text a second time.
+export function frameView(frame, zoom) {
+  const box = toScreen(frame, { x: 0, y: 0, zoom })
+  const scale = Math.max(1, zoom) * contentScaleOf(frame)
+  // Totals work as a short strip. A diagram also needs room for navigation.
+  const overview = frame.widget?.type === 'overview'
+  const diagram = !frame.widget?.component?.design && ['timeline','path'].includes(frame.widget?.component?.kind || frame.widget?.type)
+  const minHeight = overview ? 62 : diagram ? 160 : 110
+  return { box, scale, compact: zoom < 1 && (box.width < (overview ? 118 : 164) || box.height < minHeight) }
 }
 
 export function inView(box, view, viewport) {
@@ -134,7 +135,6 @@ export function inMarquee(frames, rect) {
     f.y <= rect.y + rect.height && f.y + f.height >= rect.y).map(f => f.id)
 }
 
-// Operate on frames from the current board only. Group ids are scoped to that board.
 export function expandGroups(frames, ids) {
   const picked = new Set(ids)
   const groups = new Set(frames.filter(f => picked.has(f.id) && f.group && !f.hidden).map(f => f.group))
@@ -327,14 +327,36 @@ export function widgetSize(type, components = []) {
   if (design) return { width: (design.width || 360) + 32, height: (design.height || 220) + 112 }
   if (type === 'notes') return { width: 336, height: 272 }
   if (type === 'table') return { width: 672, height: 400 }
-  if (type === 'path' || type === 'timeline') return { width: 640, height: 400 }
+  if (type === 'overview') return { width: 384, height: 224 }
+  if (type === 'timeline') return { width: 384, height: 432 }
+  if (type === 'path') return { width: 576, height: 400 }
   return { width: 432, height: 384 }
 }
 
-const geometryFor = (geometry, independent) => independent ? { side: geometry } : geometry
+// Only toolbar insertions choose an empty spot. Direct drops, record placement
+// and pastes keep their explicit targets, even when the user wants an overlap.
+export function placeInGap(widget, frames, camera, viewport) {
+  if (!frames.length) return widget
+  const {width, height} = widget
+  const choices = [{x:widget.x,y:widget.y}]
+  for (const f of frames) choices.push(
+    {x:f.x + f.width + GRID,y:f.y}, {x:f.x,y:f.y + f.height + GRID},
+    {x:f.x - width - GRID,y:f.y}, {x:f.x,y:f.y - height - GRID})
+  let best=Infinity, result=widget
+  for (const {x,y} of choices) {
+    if (coord(x)!==x || coord(y)!==y || frames.some(f=>x < f.x+f.width+GRID && x+width+GRID > f.x &&
+      y < f.y+f.height+GRID && y+height+GRID > f.y)) continue
+    const box=toScreen({x,y,width,height},camera)
+    const overflow=Math.max(0,-box.x)+Math.max(0,box.x+box.width-viewport.width)+
+      Math.max(0,-box.y)+Math.max(0,box.y+box.height-viewport.height)
+    const score=overflow*2+camera.zoom*Math.hypot(x-widget.x,y-widget.y)
+    if(score<best){best=score;result={...widget,x,y}}
+  }
+  return result
+}
 
 // A single save creates the complete set, including one separate widget per record when requested.
-export function placeWidgets(choice, { point, center, offset = 0, ids, components, board, top, independent }) {
+export function placeWidgets(choice, { point, center, offset = 0, ids, components, top }) {
   const separate = choice === 'individual', type = separate ? 'cards' : choice
   const dimensions = separate ? { width: 352, height: 304 } : widgetSize(type, components)
   const rows = separate ? ids.map(id => [id]) : [ids]
@@ -347,18 +369,17 @@ export function placeWidgets(choice, { point, center, offset = 0, ids, component
   return rows.map((recordIds, i) => {
     const x = coord(Math.round(point.x) + (i % columns) * (dimensions.width + GRID))
     const y = coord(Math.round(point.y) + Math.floor(i / columns) * (dimensions.height + GRID))
-    const position = { board, x, y, ...dimensions, z: coord(top + i + 1) }
-    return { type, ...geometryFor(position, independent), ...(recordIds ? { recordIds } : {}) }
+    return { type, x, y, ...dimensions, z: coord(top + i + 1), ...(recordIds ? { recordIds } : {}) }
   })
 }
 
-export function duplicateWidgets(frames, { board, top, independent, offset, newId }) {
+export function duplicateWidgets(frames, { top, offset, newId }) {
   const groups = new Map()
   return [...frames].sort((a, b) => a.z - b.z).map((f, i) => {
     if (f.group && !groups.has(f.group)) groups.set(f.group, newId())
-    const position = { board, x: coord(f.x + offset.x), y: coord(f.y + offset.y), width: f.width,
+    const position = { x: coord(f.x + offset.x), y: coord(f.y + offset.y), width: f.width,
       height: f.height, z: coord(top + i + 1), group: groups.get(f.group) || '', hidden: false }
     // copyOf lets the host preserve the exact component revision without trusting a client snapshot.
-    return { type: f.widget.type, copyOf: f.id, locked: false, ...geometryFor(position, independent) }
+    return { type: f.widget.type, copyOf: f.id, locked: false, ...position }
   })
 }

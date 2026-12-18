@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { projectedPosition, starterLayout } from '../server/board-layout.js'
 import { arrange, reviseLayout } from '../server/layout.js'
 import { applyRecords } from '../server/records.js'
 import { Workbench } from '../server/workbench.js'
@@ -88,7 +89,8 @@ test('从空白画布手动录入、修订、收藏和置顶，不创建对话�
   p = edit(p, 'pin')
   const other = desk.action({ action: 'create', origin: 'home', goal: '另一目标\n尚未发送' })
   assert.equal(other.title, '另一目标')
-  assert.deepEqual(new Set(other.layout.widgets.map(w => w.type)), new Set(['cards', 'timeline']))
+  assert.deepEqual(other.layout.widgets.map(w => w.type), ['cards', 'timeline', 'overview'])
+  assert.ok(other.allowed.includes('overview'))
   const [preview] = desk.action({ action: 'home' }).projects
   assert.equal(preview.id, p.id)
   assert.equal(preview.group, '讲义')
@@ -119,6 +121,26 @@ test('两个窗口保存时按工程和个人库分别检查版本，旧排版�
   const saved = edit(first, 'template.save', { libraryRevision: fresh.revision, title: '新版' })
   assert.equal(saved.templates[0].title, '新版')
   assert.equal(edit(first, 'settings', { title: '确认后的修改' }).title, '确认后的修改')
+})
+
+test('已有工程手动应用内置默认，无需个人库版本，预留手记并支持整次撤销重做', t => {
+  const { desk, edit, layout } = fixture(t)
+  const blank=desk.create({title:'旧工作台',template:'blank'})
+  const limited=edit(blank,'settings',{allowed:['cards','timeline']})
+  const p=layout(limited,[{type:'notes',content:'手写'},{type:'table'}])
+  const apply={template:'default',mode:'replace'}
+  const next=edit(p,'template.apply',apply)
+  const [hand,...added]=next.layout.widgets
+  assert.deepEqual(hand,p.layout.widgets[0])
+  assert.deepEqual(next.allowed,p.allowed)
+  assert.deepEqual(added.map(w=>w.type),starterLayout().widgets.map(w=>w.type))
+  assert.equal(projectedPosition(next.layout,added[0],1).y,436)
+  assert.equal(next.history.length,p.history.length+1)
+  assert.equal(desk.library().templates.length,0)
+  assert.throws(()=>edit(p,'template.apply',apply),/工程已更新/)
+  const restored=edit(next,'undo')
+  assert.deepEqual(restored.layout,p.layout)
+  assert.deepEqual(edit(restored,'redo').layout,next.layout)
 })
 
 test('组件定义只接收有效字段，旧实例保留安装时快照，新实例使用新版', t => {
@@ -194,7 +216,7 @@ test('锁定位置、撤回授权和保护手记分别生效，用户仍能调�
   const { desk, edit, layout } = fixture(t)
   let p = desk.create({ title: '排版许可' })
   p = edit(p, 'widget.add', { type: 'notes' })
-  const [cards, timeline, notes] = p.layout.widgets
+  const [cards, timeline, , notes] = p.layout.widgets
   p = layout(p, [{ ...cards, locked: true }, timeline, { ...notes, content: '自己写的' }])
   assert.throws(() => edit(p, 'settings', { allowed: ['已移除的组件'] }))
   p = edit(p, 'settings', { allowed: ['cards', 'notes', 'table'] })

@@ -11,7 +11,8 @@ import { selectReferences } from '../ui/references.js'
 // workbench. Keep real path tools, projection, validation and preset history.
 const source = file => new URL(`../ui/${file}`, import.meta.url)
 const uri = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-const modules = { './path.css': uri('export default ""') }
+const modules = { './path.css': uri('export default ""'),
+  './inspector.js': uri('export const useInspector = (...args) => React.useInspector(...args)') }
 for (const file of ['icons.jsx', 'path-tools.jsx', 'path.jsx']) {
   const jsx = (await readFile(source(file), 'utf8')).replace(/from '([^']+)'/g,
     (_, path) => `from '${modules[path] || source(path).href}'`)
@@ -37,10 +38,10 @@ function setup(context, overrides = {}, ratio = 0.5) {
   const props = { t: key => key, widget: { id: 'w', type: 'path', path: graph() }, records, project: { records },
     scale: 3, toggle: ref => toggles.push(ref), selectMany: (...args) => selections.push(args),
     onChange(path) { writes.push(path); props.widget = { ...props.widget, path } }, ...overrides }
-  let index, effects, captured
+  let index, effects, captured, inspector, mounted
   const previous = globalThis.React
   context.after(() => { if (previous) globalThis.React = previous; else delete globalThis.React })
-  globalThis.React = {
+  const react = {
     createElement: (type, props, ...children) => ({ type, props: { ...props, children: children.flat(Infinity) } }),
     Fragment: 'fragment',
     useState(initial) {
@@ -50,6 +51,7 @@ function setup(context, overrides = {}, ratio = 0.5) {
     },
     useRef: initial => slots[index++] ??= { current: initial },
     useMemo: fn => fn(),
+    useInspector(ref, shown, close, options) { inspector = { ref, shown, close, ...options } },
     useLayoutEffect(fn, deps) {
       const i = index++
       if (deps.some((v, j) => v !== slots[i]?.[j])) effects.push(fn)
@@ -57,30 +59,40 @@ function setup(context, overrides = {}, ratio = 0.5) {
     },
   }
   const viewport = { focus() {}, clientWidth: 300, clientHeight: 200, scrollLeft: 0, scrollTop: 0 }
-  const tray = { scrollTop: 0 }
+  const tray = { scrollTop: 0 }, layoutForm = {}
   const scene = { offsetWidth: 600, getBoundingClientRect: () => ({ left: 17, top: -20, width: 600 * ratio }),
     setPointerCapture: id => { captured = id }, hasPointerCapture: id => id === captured, releasePointerCapture: () => { captured = null } }
   function draw() {
+    globalThis.React = react
     index = 0
     effects = []
-    const elements = []
+    inspector = null
+    const elements = [], tags = []
     function visit(el) {
       if (!el?.type) return
       if (typeof el.type === 'function') return visit(el.type(el.props))
+      tags.push(el.type)
       elements.push(el.props)
       el.props.children.forEach(visit)
     }
-    visit(PathDiagram(props))
+    const child = PathDiagram(props)
+    if (mounted !== child.type) slots.length = index
+    mounted = child.type
+    visit(child)
     // Child editors mounted at the end of this tree lose their local state
     // when closed. A new edit must take its base from the latest node.
     slots.length = index
     const byClass = name => elements.find(p => p.className?.split(' ').includes(name))
     const stage = byClass('op-scene')
-    stage.ref.current = scene
     byClass('op-viewport').ref.current = viewport
-    byClass('op-tray').ref.current = tray
+    if (stage) {
+      stage.ref.current = scene
+      byClass('op-path').ref.current = {}
+      inspector.ref.current = byClass('op-tray') ? tray : null
+      if (byClass('op-layout-form')) byClass('op-layout-form').ref.current = layoutForm
+    }
     effects.forEach(run => run())
-    return { stage, elements, byClass, pin: id => elements.find(p => p['data-path-node'] === id),
+    return { stage, elements, byClass, tags, inspector, pin: id => elements.find(p => p['data-path-node'] === id),
       button: label => elements.find(p => p['aria-label'] === label && p.onClick),
       active: elements.filter(p => p['data-path-node'] && p['aria-pressed']).map(p => p['data-path-node']) }
   }
@@ -102,14 +114,14 @@ function setup(context, overrides = {}, ratio = 0.5) {
   return { props, writes, toggles, selections, draw, point, down, move, up, click, viewport, tray }
 }
 
-test('点选与 Shift 增减节点独立于资料勾选，显式选择关联资料才追加节点、版本和侧栏引用', context => {
+test('点选与 Shift 增减节点独立于资料勾选，侧栏追加共享节点和版本引用', context => {
   const { draw, click, toggles, selections, writes } = setup(context, { side: true })
   click('a')
   assert.deepEqual(draw().active, ['a'])
   click('c', { shiftKey: true })
   assert.deepEqual(draw().active, ['a', 'c'])
   assert.equal(draw().byClass('op-extend'), undefined)
-  const ref = (i, nodeId) => ({ recordId: `r${i}`, widgetId: 'w', side: true, version: i + 1, ...(nodeId && { nodeId }) })
+  const ref = (i, nodeId) => ({ recordId: `r${i}`, widgetId: 'w', version: i + 1, ...(nodeId && { nodeId }) })
   assert.deepEqual(toggles, [])
   assert.deepEqual(selections, [])
   draw().button('选中关联资料').onClick()
@@ -122,6 +134,8 @@ test('点选与 Shift 增减节点独立于资料勾选，显式选择关联资�
   click('b', { shiftKey: true })
   assert.deepEqual(toggles, [ref(0, 'a')])
   assert.equal(selections.length, 1)
+  assert.equal(draw().button('选中资料 · 丁'), undefined)
+  draw().button('待安排 · 1').onClick()
   draw().button('选中资料 · 丁').onClick({ shiftKey: true })
   assert.deepEqual(selections.at(-1), [[ref(0, 'a'), ref(1, 'a'), ref(2, 'c'), ref(0, 'd'), ref(3)], true])
   assert.deepEqual(draw().active, ['c'])
@@ -281,9 +295,290 @@ test('预设占位节点无需关联资料即可整组移动，一次撤销还�
   assert.deepEqual(updatePreset(project, { action: 'undo' }).layout, before.layout)
 })
 
+test('默认不铺开样式、帮助、待安排和八向手柄，Esc 关闭当前工具并保留节点，预览不保存', context => {
+  const { draw, point, click, tray, writes } = setup(context)
+  const escape = () => draw().byClass('op-path').onKeyDown(point(0, 0, { key: 'Escape' }))
+  let opened = 0, returned = 0
+  tray.focus = () => opened++
+  const event = { currentTarget: { isConnected: true, focus: () => returned++ } }
+  for (const name of ['op-help', 'op-styles', 'op-options', 'op-waiting', 'op-extend']) assert.equal(draw().byClass(name), undefined, name)
+  for (const key of ['布局与样式', '资料与引用', '延伸', '连接']) assert.ok(pathEnglish[key])
+  assert.equal(draw().button('布局与样式')['aria-expanded'], false)
+  draw().button('布局与样式').onClick(event)
+  assert.equal(draw().button('布局与样式')['aria-expanded'], true)
+  assert.ok(draw().byClass('op-help') && draw().byClass('op-options'))
+  escape()
+  assert.equal(draw().byClass('op-styles'), undefined)
+  assert.deepEqual([opened, returned], [1, 1])
+  click('a')
+  assert.equal(draw().button('延伸或分叉')['aria-expanded'], false)
+  assert.equal(draw().byClass('op-extend'), undefined)
+  draw().button('延伸或分叉').onClick(event)
+  assert.equal(draw().elements.filter(p => p.className === 'op-extend').length, 8)
+  escape()
+  assert.equal(draw().byClass('op-extend'), undefined)
+  assert.deepEqual(draw().active, ['a'])
+  draw().button('待安排 · 1').onClick(event)
+  assert.ok(draw().byClass('op-waiting'))
+  assert.equal(draw().button('编辑标签和日期'), undefined)
+  escape()
+  assert.equal(draw().byClass('op-waiting'), undefined)
+  assert.deepEqual(draw().active, ['a'])
+  assert.deepEqual([opened, returned], [2, 3])
+  assert.deepEqual(writes, [])
+})
+
+test('节点、连线、布局和待安排共用图外浮层；外部关闭不丢节点编辑草稿', context => {
+  const { draw, point, click, writes } = setup(context)
+  const closed = () => {
+    assert.equal(draw().inspector.shown, false)
+    assert.equal(draw().byClass('op-tray'), undefined)
+  }
+  closed()
+  for (const open of [() => click('a'), () => draw().byClass('op-hit').onClick(point(30, 42)),
+    () => draw().button('布局与样式').onClick(), () => draw().button('待安排 · 1').onClick()]) {
+    open()
+    const { inspector, byClass } = draw()
+    assert.equal(inspector.shown, true)
+    assert.equal(inspector.width, 350)
+    assert.equal(inspector.ref, byClass('ow-inspector').ref)
+    assert.equal(inspector.boundary, byClass('op-path').ref)
+    assert.equal(byClass('op-tray').popover, 'manual')
+    inspector.close()
+    closed()
+  }
+  draw().button('布局与样式').onClick()
+  const step = () => draw().elements.find(p => p.type === 'number')
+  step().onChange({ target: { value: '144' } })
+  assert.equal(draw().inspector.close, null)
+  assert.equal(draw().byClass('op-viewport').inert, true)
+  assert.equal(step().value, 144)
+  step().onChange({ target: { value: '196' } })
+  draw().inspector.close()
+  closed()
+  click('b')
+  draw().button('编辑标签和日期').onClick()
+  const title = () => draw().elements.find(p => p.placeholder === '默认显示资料标题')
+  title().onChange({ target: { value: '未提交的节点' } })
+  assert.equal(draw().inspector.close, null)
+  draw().button('取消').onClick()
+  assert.equal(draw().inspector.close, null)
+  draw().button('继续编辑').onClick()
+  assert.equal(title().value, '未提交的节点')
+  assert.deepEqual(writes, [])
+})
+
+test('纯阅读只保留可滚动内容，手工图保留折点、曲线和位置；自动时间线按字段展示正文', context => {
+  const items = records.map((r, i) => ({ ...r, date: `2026-01-0${i + 1}`, unread: true, text: `正文${i}`, channel: `来源${i}`, author: `作者${i}` }))
+  const { draw, props, writes, toggles, selections } = setup(context, { records: items, reading: true, resetFilters: () => assert.fail(),
+    selected: [{ widgetId: 'w', nodeId: 'a', recordId: 'r0' }] })
+  const display = () => {
+    const view = draw()
+    assert.equal(view.inspector, null)
+    assert.equal(view.byClass('op-viewport').tabIndex, 0)
+    assert.equal(view.tags.some(tag => ['button', 'select', 'form', 'input', 'title', 'details'].includes(tag)), false)
+    for (const name of ['op-toolbar', 'op-tray', 'op-unread', 'op-check', 'op-hit', 'op-active', 'op-picked']) assert.equal(view.byClass(name), undefined)
+    for (const p of view.elements) {
+      assert.equal(p.title, undefined)
+      assert.equal(Object.keys(p).some(key => key.startsWith('on') && typeof p[key] === 'function'), false)
+    }
+    return view
+  }
+  const paths = display()
+  assert.deepEqual(paths.byClass('op-anchor').style, { left: -10, top: 0 })
+  assert.deepEqual(paths.elements.filter(p => p.className === 'op-stroke').map(p => p.d), ['M-10 0 C-2 50 61 70 70 20', 'M70 20 L112 80 140 10'])
+  props.widget = { type: 'timeline', id: 'w' }
+  props.readOnly = true
+  props.graphRecords = items
+  props.records = items.slice(0, 2)
+  const timeline = display()
+  assert.ok(timeline.byClass('op-timeline'))
+  assert.deepEqual(timeline.elements.filter(p => p['data-path-node']).map(p => p['data-path-node']), ['tl-r1', 'tl-r0'])
+  const text = view => view.elements.flatMap(p => p.children).filter(c => typeof c === 'string').join('|')
+  assert.match(text(timeline), /2026-01-02\|来源1 · 作者1\|乙\|正文1/)
+  props.widget = { type: 'custom', component: { kind: 'timeline', fields: ['title', 'channel'] } }
+  const custom = text(display())
+  assert.match(custom, /来源1\|乙/)
+  assert.doesNotMatch(custom, /作者|正文|2026/)
+  props.records = []
+  const empty = display()
+  assert.equal(empty.byClass('op-pin'), undefined)
+  assert.match(text(empty), /尚无节点/)
+  assert.deepEqual([writes, toggles, selections], [[], [], []])
+})
+
+test('筛选的自动时间线只投影命中资料，清除筛选前不允许把局部结果保存为整张图', async context => {
+  const items = records.map((r, i) => ({ ...r, date: `2026-01-0${i + 1}` }))
+  for (const widget of [{ type: 'timeline' }, { type: 'custom', component: { kind: 'timeline', fields: ['title', 'url'] } }]) {
+    const { draw, props, writes } = setup(context, { widget, graphRecords: items, records: items.slice(1, 3),
+      resetFilters() { props.records = items } })
+    const filtered = () => {
+      const view = draw()
+      assert.equal(view.inspector, null)
+      assert.equal(view.stage, undefined)
+      assert.equal(view.byClass('op-toolbar'), undefined)
+      assert.equal(view.byClass('op-path').onDrop, undefined)
+      assert.equal(view.tags.filter(tag => tag === 'button').length, 1)
+      assert.ok(view.button('清除筛选'))
+      return view
+    }
+    const matches = filtered()
+    assert.deepEqual(matches.elements.filter(p => p['data-path-node']).map(p => p['data-path-node']), ['tl-r2', 'tl-r1'])
+    assert.ok(matches.elements.some(p => p.children.includes('筛选结果仅供预览。')))
+    assert.equal(matches.elements.some(p => p.children.includes('甲') || p.children.includes('丁') || p.children.includes('节点 3')), false)
+    props.records = []
+    assert.ok(filtered().elements.some(p => p.children.includes('没有匹配的资料')))
+    filtered().button('清除筛选').onClick()
+    assert.equal(draw().button('清除筛选'), undefined)
+    assert.equal(draw().elements.filter(p => p['data-path-node']).length, 4)
+    assert.equal(writes.length, 0)
+    await draw().button('添加节点').onClick()
+    assert.deepEqual(writes[0].nodes.slice(0, 4).map(n => n.recordIds[0]), ['r3', 'r2', 'r1', 'r0'])
+  }
+})
+
+test('筛选不重排手工时间线，操作保留隐藏资料、节点和路线', async context => {
+  const { draw, writes } = setup(context, { widget: { id: 'w', type: 'timeline', path: graph() },
+    graphRecords: records, records: records.slice(2), resetFilters: () => assert.fail() })
+  assert.equal(draw().button('清除筛选'), undefined)
+  assert.deepEqual(draw().byClass('op-anchor').style, { left: -10, top: 0 })
+  await draw().button('添加节点').onClick()
+  assert.deepEqual(writes[0].nodes.slice(0, 4), graph().nodes)
+  assert.deepEqual(writes[0].edges.slice(0, 2), graph().edges)
+})
+
+test('布局修改和忙碌状态可探测，三种保存与连线样式只排除当前表单，失败保留草稿', async context => {
+  const submitted = [], pending = Promise.withResolvers()
+  const { draw, point, props } = setup(context, { mayLeaveField: () => false, onChange(...args) {
+    submitted.push(args)
+    return submitted.length === 1 ? pending.promise : true
+  } })
+  const open = () => draw().button('布局与样式').onClick()
+  const form = () => draw().byClass('op-layout-form')
+  const step = () => draw().elements.find(p => p.type === 'number')
+  const submit = value => form().onSubmit(point(0, 0, { currentTarget: form().ref.current, nativeEvent: { submitter: { value } } }))
+  open()
+  assert.equal(form(), undefined)
+  props.mayLeaveField = () => true
+  open()
+  assert.equal(form()['data-modified'], false)
+  const editor = form().ref.current
+  const dataTransfer = { types:['application/x-observatory-records'], getData:()=>assert.fail() }
+  draw().byClass('op-path').onDrop(point(0, 0, { dataTransfer, target:{closest:s=>s==='.ow-inspector'} }))
+  assert.equal(dataTransfer.dropEffect, 'none')
+  step().onChange({ target: { value: '145' } })
+  draw().byClass('op-path').onKeyDown(point(0, 0, {key:'Escape'}))
+  assert.equal(form()['data-modified'], true)
+  const caught = submit('save')
+  assert.equal(form()['aria-busy'], true)
+  assert.equal(draw().inspector.close, null)
+  pending.resolve(false)
+  await caught
+  assert.equal(form()['aria-busy'], false)
+  assert.equal(form()['data-modified'], true)
+  assert.equal(step().value, 145)
+  await draw().button('新连线样式 · 折线').onClick()
+  assert.equal(step().value, 145)
+  assert.equal(submitted[1][0].lineType, 'polyline')
+  for (const action of ['save', 'arrange', 'preset']) {
+    if (!form()) open()
+    await submit(action)
+    assert.equal(form(), undefined)
+  }
+  assert.equal(submitted.length, 5)
+  assert.ok(submitted.every(([, extra, except]) => extra === undefined && except === editor))
+  assert.equal(submitted[2][0].step, 145)
+})
+
+test('不同图的布局与节点表单互斥，关闭后能换图', context => {
+  const nodeEditor = { current: null }
+  const a = setup(context, { nodeEditor }), b = setup(context, { nodeEditor })
+  const layout = d => d.draw().button('布局与样式').onClick()
+  const edit = d => d.draw().pin('a').onDoubleClick(d.point(0, 0))
+  layout(a)
+  assert.ok(a.draw().byClass('op-layout-form'))
+  layout(b)
+  assert.equal(b.draw().byClass('op-layout-form'), undefined)
+  edit(b)
+  assert.equal(b.draw().byClass('op-node-form'), undefined)
+  a.draw().button('关闭').onClick()
+  assert.equal(a.draw().byClass('op-layout-form'), undefined)
+  edit(b)
+  assert.ok(b.draw().byClass('op-node-form'))
+  layout(a)
+  assert.equal(a.draw().byClass('op-layout-form'), undefined)
+})
+
+test('首条资料从空自动时间线进入，不写路径；预设和限定来源不承诺自动收录', context => {
+  const opened = []
+  const { draw, props, writes } = setup(context, { widget: { id: 'w', type: 'timeline' }, project: { records: [] }, records: [], open: mode => opened.push(mode) })
+  assert.ok(draw().button('添加起点'))
+  draw().button('添加资料').onClick()
+  assert.deepEqual(opened, ['record'])
+  props.designing = true
+  assert.equal(draw().button('添加资料'), undefined)
+  props.designing = false
+  props.widget = { ...props.widget, recordIds: [] }
+  assert.equal(draw().button('添加资料'), undefined)
+  assert.deepEqual(writes, [])
+})
+
+test('窄矮图框首屏显示起点而非空白边距，再次渲染不重置用户滚动', context => {
+  for (const reading of [true, false]) {
+    const { draw, props, viewport, writes } = setup(context, { reading })
+    viewport.clientHeight = 70
+    viewport.clientWidth = 82
+    draw()
+    const frame = pathFrame(props.widget.path)
+    assert.equal(viewport.scrollTop, -frame.top - 35)
+    assert.equal(viewport.scrollLeft, -10 - frame.left - 41)
+    viewport.scrollTop = 14
+    viewport.scrollLeft = 0
+    draw()
+    assert.equal(viewport.scrollTop, 14)
+    assert.equal(viewport.scrollLeft, 0)
+    assert.deepEqual(writes, [])
+  }
+})
+
+test('触摸标签可滚动，触摸编号仍可移动节点，展开手柄后可用键盘分叉', async context => {
+  const { draw, point, up, down, click, writes } = setup(context)
+  const start = point(-10, 0, { pointerType: 'touch' }), end = point(12, 31, { pointerType: 'touch' })
+  draw().byClass('op-label').onPointerDown(start)
+  await up(end)
+  assert.equal(writes.length, 0)
+  down('a', start)
+  await up(end)
+  assert.deepEqual([writes[0].nodes[0].x, writes[0].nodes[0].y], [12, 31])
+  click('a')
+  draw().button('延伸或分叉').onClick()
+  draw().button('延伸或分叉 →').onClick({ detail: 0 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(writes.length, 2)
+  const tip = writes[1].nodes.at(-1)
+  assert.deepEqual([tip.x, tip.y, writes[1].edges.at(-1).from], [208, 31, 'a'])
+  assert.deepEqual(draw().active, [tip.id])
+  assert.equal(draw().byClass('op-extend'), undefined)
+})
+
+test('浏览自动时间线不落盘；选中中间节点时普通添加从末尾继续，不遮挡下一行', async context => {
+  const items = records.map((r, i) => ({ ...r, date: `2026-01-0${i + 1}` }))
+  const { draw, click, writes } = setup(context, { widget: { id: 'w', type: 'timeline' }, records: items })
+  assert.equal(draw().byClass('op-path')['data-rail'], true)
+  assert.equal(draw().pin('tl-r2')['aria-label'], '节点 2 · 丙 · 2026-01-03')
+  click('tl-r2')
+  assert.equal(writes.length, 0)
+  await draw().button('添加节点').onClick()
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0].nodes.map(n => n.y), [0, 68, 136, 204, 272])
+  assert.equal(writes[0].edges.at(-1).from, 'tl-r0')
+  assert.equal(draw().byClass('op-path')['data-rail'], true)
+})
+
 test('时间线的样式示意标明作用范围，重复点选保留手调曲线，切换仅修改选中段', async context => {
   const { draw, writes, point } = setup(context, { widget: { id: 'w', type: 'timeline', path: graph() } })
   const samples = new Set()
+  draw().button('布局与样式').onClick()
   for (const name of ['直线', '折线', '曲线']) {
     const choice = draw().button(`新连线样式 · ${name}`)
     const svg = choice.children.find(child => child?.type === 'svg')
@@ -319,11 +614,16 @@ test('多位编号在路径容量上限仍以完整数字和可访问名称呈�
 test('长图在全图与原比例间切换，保留原来阅读位置或返回选中节点，导航本身不保存', context => {
   const path = graph()
   path.nodes[3].x = 2010
-  const { draw, viewport, tray, click, writes, toggles, selections } = setup(context, { widget: { id: 'w', type: 'path', path } })
+  const { draw, props, viewport, tray, click, writes, toggles, selections } = setup(context, { widget: { id: 'w', type: 'path', path } })
   viewport.scrollLeft = 625
   draw().button('查看全图').onClick()
   draw()
   assert.notEqual(draw().stage.style.transform, 'scale(1)')
+  props.reading=true
+  const fit=draw().byClass('op-sheet').style.zoom
+  assert.ok(fit<1 && fit>0)
+  props.reading=false
+  assert.equal(draw().stage.style.transform, `scale(${fit})`)
   viewport.scrollLeft = 0
   draw().button('还原比例').onClick()
   assert.equal(draw().stage.style.transform, 'scale(1)')
@@ -376,6 +676,78 @@ test('定位列表兼作连接终点选择器，Esc 保留起点，重复连接�
   assert.equal(draw().button('连接到已有节点').disabled, true)
 })
 
+test('同画板两张路径图从空表单开始互斥，双击、F2、工具栏共用检查，保存或取消才可换图', async context => {
+  const nodeEditor={current:null}
+  const first=setup(context,{nodeEditor}), second=setup(context,{nodeEditor,widget:{id:'other',type:'path',path:graph()}})
+  const otherWindow=setup(context,{nodeEditor:{current:null}})
+  const form=p=>p.draw().byClass('op-node-form')
+  const open=p=>p.draw().pin('a').onDoubleClick(p.point(0,0))
+  open(first)
+  assert.equal(form(first)['data-modified'],false)
+  open(second)
+  assert.equal(form(second),undefined)
+  assert.ok(second.draw().elements.some(n=>n.role==='alert'&&n.children.includes('请先保存或取消另一张路径图的节点编辑。')))
+  open(otherWindow)
+  assert.ok(form(otherWindow))
+  second.click('a')
+  second.draw().button('编辑标签和日期').onClick()
+  assert.equal(form(second),undefined)
+  first.draw().elements.find(p=>p.placeholder==='默认显示资料标题').onChange({target:{value:'第一份修改'}})
+  second.draw().pin('a').onKeyDown(second.point(0,0,{key:'F2'}))
+  second.draw().byClass('op-viewport').onKeyDown(second.point(0,0,{key:'F2'}))
+  assert.equal(form(second),undefined)
+  await form(first).onSubmit(first.point(0,0))
+  assert.equal(form(first),undefined)
+  assert.equal(first.writes[0].nodes[0].label,'第一份修改')
+  second.draw().button('编辑标签和日期').onClick()
+  assert.ok(form(second))
+  second.draw().button('取消').onClick()
+  assert.equal(form(second),undefined)
+  first.props.mayLeaveField=()=>false
+  open(first)
+  assert.equal(form(first),undefined)
+  first.props.mayLeaveField=()=>true
+  open(first)
+  assert.ok(form(first))
+  assert.deepEqual(second.writes,[])
+})
+
+test('整组节点和连线删除需确认，Esc、输入法、锁定和跨端更新均不会误删', async context => {
+  const { draw, click, point, props, writes } = setup(context)
+  const press = (key, extra = {}) => draw().byClass('op-viewport').onKeyDown(point(0, 0, { key, ...extra }))
+  const confirm = () => draw().button('确认移除')
+  click('a'); click('b', { shiftKey: true })
+  press('Delete', { nativeEvent: { keyCode: 229 } })
+  press('Backspace', { altKey: true })
+  assert.equal(confirm(), undefined)
+  press('Delete')
+  assert.ok(confirm())
+  assert.equal(draw().byClass('op-viewport').inert, true)
+  draw().byClass('op-path').onKeyDown(point(0, 0, { key: 'Escape' }))
+  assert.equal(confirm(), undefined)
+  assert.deepEqual(draw().active, ['a', 'b'])
+  press('Backspace')
+  props.project.revision = 2
+  assert.equal(confirm(), undefined)
+  props.widget.locked = true
+  press('Delete')
+  assert.equal(confirm(), undefined)
+  assert.equal(writes.length, 0)
+  props.widget.locked = false
+  draw().button('移除节点和相邻连线，保留资料').onClick()
+  await confirm().onClick()
+  assert.deepEqual(writes[0].nodes.map(n=>n.id), ['c', 'd'])
+  assert.deepEqual(writes[0].edges, [])
+  assert.deepEqual(props.project.records, records)
+  props.widget.path = graph()
+  draw().byClass('op-hit').onClick(point(30, 42))
+  draw().button('移除连线').onClick()
+  assert.equal(writes.length, 1)
+  await confirm().onClick()
+  assert.deepEqual(writes[1].edges.map(e=>e.id), ['bc'])
+  assert.deepEqual(writes[1].nodes, graph().nodes)
+})
+
 test('节点编辑保留未保存内容，Esc 可继续编辑，提交仅排除自身表单，失败和冲突仍可恢复', async context => {
   const saved = []
   const { draw, click, point, down, up, props } = setup(context, { onChange(...args) { saved.push(args); return saved.length > 1 } })
@@ -384,8 +756,17 @@ test('节点编辑保留未保存内容，Esc 可继续编辑，提交仅排除�
   click('a')
   draw().pin('a').onKeyDown({ ...event, key: 'F2' })
   assert.equal(draw().byClass('op-node-form')['data-modified'], false)
+  for (const name of ['布局与样式', '待安排 · 1', '延伸或分叉']) assert.equal(draw().button(name), undefined)
   field().onChange({ target: { value: '我的草稿' } })
   assert.equal(draw().byClass('op-node-form')['data-modified'], true)
+  const submissions = []
+  const shortcut = (key, extra) => draw().byClass('op-node-form').onKeyDown({ ...event, key, ...extra,
+    currentTarget:{requestSubmit(){submissions.push(key)}} })
+  shortcut('Enter', { ctrlKey:true, nativeEvent:{isComposing:true} })
+  shortcut('s', { ctrlKey:true, repeat:true })
+  shortcut('Enter', { metaKey:true })
+  shortcut('s', { ctrlKey:true })
+  assert.deepEqual(submissions, ['Enter','s'])
   assert.ok(draw().byClass('op-viewport').inert)
   click('b')
   down(null, event); await up(event)

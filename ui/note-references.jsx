@@ -3,12 +3,11 @@ import { keys, materialTarget } from './material-model.js'
 import { libraryRef, nodeKey } from './note-state.js'
 
 const recordName = (record, t) => record.title || record.text?.slice(0, 80) || record.url || t('未命名资料')
-const nodeName = (node, t) => [node.ref.side && t('侧栏'), node.widget.title || t('路径图'), node.label || `${t('节点')} ${node.index + 1}`]
+const nodeName = (node, t) => [node.widget.title || t('路径图'), node.label || `${t('节点')} ${node.index + 1}`]
   .filter(Boolean).join(' · ')
 
-export function ReferencePicker({ targets, selected, add, t, busy, side }) {
+export function ReferencePicker({ targets, selected, add, t, busy }) {
   const { records, nodes } = targets
-  const visible = Array.from(nodes).filter(([, node]) => !!node.ref.side === !!side)
   return <div className="on-options" role="group" aria-label={t('资料与节点')}>
     {!!selected.length && <button type="button" className="ob-btn" disabled={busy} onClick={() => add(selected)}>
       <Icon name="plus" size={14}/>{t('引用选中项')} ({selected.length})
@@ -18,13 +17,20 @@ export function ReferencePicker({ targets, selected, add, t, busy, side }) {
       <option value="" disabled>{t(records.size ? '引用资料' : '暂无资料')}</option>
       {Array.from(records.values(), record => <option value={record.id} key={record.id}>{recordName(record, t)}</option>)}
     </select>
-    <select className="ob-field" value="" aria-label={t('连接路径节点')} disabled={!visible.length || busy}
+    <select className="ob-field" value="" aria-label={t('连接路径节点')} disabled={!nodes.size || busy}
       onChange={e => add([nodes.get(e.target.value).ref])}>
-      <option value="" disabled>{t(visible.length ? '连接路径节点' : '暂无路径节点')}</option>
-      {visible.map(([key, node]) => <option value={key} key={key}>{nodeName(node, t)}</option>)}
+      <option value="" disabled>{t(nodes.size ? '连接路径节点' : '暂无路径节点')}</option>
+      {Array.from(nodes, ([key, node]) => <option value={key} key={key}>{nodeName(node, t)}</option>)}
     </select>
     <span className="ob-meta">{t('也可以将资料或节点拖入便签。')}</span>
   </div>
+}
+
+function Reference({ label, icon, onClick }) {
+  if (!onClick) return <span className="on-citation"><Icon name={icon} size={13}/>{label}</span>
+  return <button type="button" className="ob-btn ob-quiet" title={label} onClick={onClick}>
+    <Icon name={icon} size={13}/><span>{label}</span>
+  </button>
 }
 
 function RecordLink({ item, targets, open, t }) {
@@ -36,19 +42,15 @@ function RecordLink({ item, targets, open, t }) {
   const source = !item.nodeId && targets.widgets.get(item.widgetId)?.title
   const label = [source, recordName(record || current, t), field, range && `“${range.slice(0, 80)}”`,
     item.version && `v${item.version}`, !record && t('旧版本已过期')].filter(Boolean).join(' · ')
-  return <button type="button" className="ob-btn ob-quiet" title={label} onClick={() => open('detail', current, item)}>
-    <Icon name="book" size={13}/><span>{label}</span>
-  </button>
+  return <Reference label={label} icon="book" onClick={open && (() => open('detail', current, item))}/>
 }
 
-export function NoteReferences({ t, references, targets, open, remove, side }) {
+export function NoteReferences({ t, references, targets, open, remove }) {
   if (!references.length) return null
   return <ul className="on-references" aria-label={t('资料与节点')}>{references.map((ref, index) => {
     const node = ref.nodeId && targets.nodes.get(nodeKey(ref))
     return <li key={JSON.stringify(ref)}>
-      {ref.nodeId && (node ? <button type="button" className="ob-btn ob-quiet" title={nodeName(node, t)}
-        onClick={() => open('jump', side && !ref.side ? { ...node.ref, side: false } : node.ref)}>
-        <Icon name="link" size={13}/><span>{nodeName(node, t)}</span></button>
+      {ref.nodeId && (node ? <Reference label={nodeName(node, t)} icon="link" onClick={open && (() => open('jump', node.ref))}/>
         : <span className="ob-meta">{t('节点已移除')}</span>)}
       {ref.recordId && <RecordLink item={ref} {...{ targets, t, open }}/>}
       {remove && <button type="button" className="ob-btn ob-quiet on-remove" title={t('移除引用')}
