@@ -18,8 +18,8 @@
   },
   "files": [
     "index.js", "server", "skills", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg",
-    "PROJECT.md", "TASKS.md", "README.md", "CHANGELOG.md", "CONTRIBUTING.md",
-    "docs/COMPATIBILITY.md", "docs/V0.3.0.md", "docs/GUIDE.md", "docs/TESTING.md", "docs/assets/moon-journal.png"
+    "README.md", "CHANGELOG.md", "CONTRIBUTING.md",
+    "docs/COMPATIBILITY.md", "docs/REFERENCES.md", "docs/GUIDE.md", "docs/TESTING.md", "docs/assets/moon-journal.png"
   ],
   "dsh": {
     "bundle": {"patch": "./cordis.patch.yml"},

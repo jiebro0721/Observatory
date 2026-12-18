@@ -1,6 +1,6 @@
 # 五分钟试用观测站
 
-[开发版手册](./GUIDE.md) · [报告故障](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml) · [反馈体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml) · [查看已有问题](https://github.com/jiebro0721/Observatory/issues)
+[加载开发版](../CONTRIBUTING.md#从源码开发) · [开发版手册](./GUIDE.md) · [备份与排错](./COMPATIBILITY.md) · [查看已有问题](https://github.com/jiebro0721/Observatory/issues)
 
 这份清单针对**未发布的开发版**。安装了 `v0.3.0` 请用[对应版本清单](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/TESTING.md)。只做前五步即可，无需接入模型、创建对话或设置计划。最想知道的是：**你在哪一步停下来想了想，接下来该点哪里？**
 
@@ -60,7 +60,7 @@
 遇到错误用[故障表单](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml)，操作困惑用[体验表单](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)。没有 GitHub 账号，也可把下面几行发给邀请你试用的人。
 
 ```text
-环境与版本（系统、DSH 完整版本、观测站版本、安装方式）
+环境与版本（系统、DSH 完整版本、观测站发布标签或源码提交号、安装方式）
 我想做什么
 我依次点了什么
 我以为会看到什么
