@@ -15,7 +15,7 @@ assert.equal(bundle.version, manifest.version)
 const files = new Set(bundle.files.map(file => file.path))
 const required = [
   'package.json', 'index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/zh.json', 'locale/en.json',
-  'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
+  'LICENSE', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
   'docs/COMPATIBILITY.md', 'docs/REFERENCES.md', 'docs/GUIDE.md', 'docs/TESTING.md', 'docs/assets/moon-journal.png',
   ...readdirSync('server').filter(name => name.endsWith('.js')).map(name => `server/${name}`),
   ...Object.keys(tasks).map(name => `skills/${name}/SKILL.md`),

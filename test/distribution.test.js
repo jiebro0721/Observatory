@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import test from 'node:test'
+import {runInNewContext} from 'node:vm'
 import {transform} from 'esbuild'
+import {builtins,setPosition} from '../server/board-layout.js'
+import {budgetMax,normalizeBudget,normalizeIncrement} from '../server/budget.js'
+import {arrange} from '../server/layout.js'
+import {applyMaterials} from '../server/materials.js'
+import {normalizeLimits,readItem} from '../server/records.js'
+import {briefStatus,taskBlock} from '../ui/view-state.js'
+import {referenceProblem} from '../ui/references.js'
 
 const read=name=>readFile(new URL(`../${name}`,import.meta.url),'utf8')
 
@@ -27,6 +35,89 @@ test('DSH 插件清单与客户端实际依赖、语言包、宿主入口和锁�
     assert.ok(client.includes(id),`Missing client integration ${id}`)
   }
   assert.doesNotMatch(client,/require\(["']@deepseek-ai\//)
+})
+
+async function loadClient(){
+  const manifest=JSON.parse(await read('package.json'))
+  const client=await read(manifest.exports['./client'])
+  const entries=[],imports=[],slots=new Map(),locales={}
+  // No global React or CommonJS globals: only the loader can supply them.
+  runInNewContext(client,{window:{__ModuleLoader__:{load:entry=>entries.push(entry)}},AbortController,clearTimeout})
+  assert.equal(entries.length,1)
+  assert.equal(entries[0].id,manifest.name)
+  const plugin=entries[0].factory(id=>{
+    imports.push(id)
+    return {createElement:(type,props)=>({type,props}),useSyncExternalStore:(_,snapshot)=>snapshot()}
+  })
+  assert.deepEqual(imports,['react'])
+  assert.deepEqual([...plugin.inject],['slots','locale'])
+  let language='en'
+  plugin.apply({
+    effect:install=>install(),inject(){},
+    slots:{inject:(_,install)=>install(),register:(meta,render)=>slots.set(meta.name,{meta,render})},
+    locale:{
+      register:(_,lang,dict)=>{locales[lang]=dict},
+      bind:()=>(key,params)=>locales[language][key].replace(/\{(\w+)\}/g,(token,name)=>params?.[name]??token),
+    },
+  })
+  const main=slots.get('main').render()
+  assert.equal(main.props.side,false)
+  const {t}=main.type(main.props).props
+  return {t,label:slots.get('sidebar.panellist').meta.label,switchTo:lang=>{language=lang}}
+}
+
+test('分发客户端通过 DSH 工厂加载宿主 React，并在没有可选服务时注册主区和语言包',async()=>{
+  const {label,t,switchTo}=await loadClient()
+  assert.equal(label(),'Observatory')
+  assert.equal(t('阅读模式'),'Reading mode')
+  switchTo('zh')
+  assert.equal(t('阅读模式'),'阅读模式')
+  assert.equal(label(),'观测站')
+})
+
+test('动态组件名、工程状态、任务提示与实际服务端校验错误均有英文词条',async()=>{
+  const {t}=await loadClient()
+  const translated=key=>{
+    assert.match(key,/\p{Script=Han}/u)
+    assert.match(t(key),/[a-z]/i,key)
+    assert.doesNotMatch(t(key),/\p{Script=Han}/u,key)
+  }
+  for(const key of [
+    ...Object.values(builtins),briefStatus({status:'running',task:'search'}),briefStatus({status:'failed'}),
+    taskBlock('component','x',false),taskBlock('review','',true),referenceProblem({records:[]},[{recordId:'gone'}]),
+    '原任务未完成或已停止，请检查工程记录。','对话状态已变化，请重新核对。','当前任务未授权此操作',
+    '本次任务的范围要求相互矛盾，请改写后重新提交。本次均未执行。',
+    '原任务要求不允许续搜，请明确搜索范围后重新提交搜集任务。',
+    '原任务的执行实例已退出或不在当前工程库，本轮已中断，未自动重试。',
+  ])translated(key)
+  const check=action=>assert.throws(action,error=>{translated(error.message);return true})
+  check(()=>setPosition({},{group:'invalid group'}))
+  check(()=>arrange({layout:{columns:2,widgets:[]}}, {columns:2,widgets:[],sideIndependent:true},{}))
+  check(()=>readItem({title:42},true))
+  check(()=>normalizeBudget({tier:'missing'}))
+  for(const key of Object.keys(budgetMax)){
+    check(()=>normalizeBudget({tier:'custom',...budgetMax,[key]:0}))
+    check(()=>normalizeIncrement({...budgetMax,[key]:-1}))
+  }
+})
+
+test('仅在错误控件中翻译含参报错，保留用户字段、渠道名和任务编号原文',async()=>{
+  const {t,switchTo}=await loadClient()
+  const error=message=>t(message,{error:true})
+  const project={fields:[{id:'n',name:'标题 · {id} $&',type:'number'}],records:[]}
+  const check=(action,expected)=>assert.throws(action,({message})=>{
+    assert.equal(error(message),expected)
+    assert.equal(t(message),message)
+    switchTo('zh')
+    assert.equal(error(message),message)
+    switchTo('en')
+    return true
+  })
+  check(()=>applyMaterials(project,{action:'materials.save',item:{title:'test',values:{n:'abc'}}}),
+    'Check the value of “标题 · {id} $&”.')
+  check(()=>normalizeLimits({'知乎':1,zhihu:2}),'More than one limit was set for the channel “知乎”.')
+  assert.match(error('工程关联保存失败，未能确认撤销。请在 DSH 自动化中检查任务 id-123'),/task id-123 in DSH Automations/)
+  for(const text of ['附件 · 请检查「标题」的值','渠道 知乎 重复设置了上限！','未知错误','constructor'])assert.equal(error(text),text)
 })
 
 test('工作台不再打包旧专题界面、旧工具、定时检查和首页插图',async()=>{

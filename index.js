@@ -4,6 +4,7 @@ import { Workbench } from './server/workbench.js'
 import { registerCommands } from './server/commands.js'
 import { createRoutines } from './server/routines.js'
 import { createAccess } from './server/access.js'
+import { viewHistory } from './server/record-history.js'
 
 export const inject=['webServer','tools','agents']
 
@@ -28,7 +29,7 @@ export function serve(call) {
       }
       input=JSON.parse(Buffer.concat(chunks).toString('utf8'))
     } catch { return send(400,{error:'请求不完整，请重试'}) }
-    try { send(200,{value:await call(input)}) }
+    try { send(200,{value:viewHistory(await call(input),true)}) }
     catch (error) { send(400,{error:error.message}) }
   }
 }

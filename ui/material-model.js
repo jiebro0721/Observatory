@@ -1,4 +1,5 @@
 import { dateOf } from './record-view.js'
+import { imageRef } from '../server/attachment-ref.js'
 import { recordIds } from './references.js'
 
 export const materialNames = { text:'文本', link:'链接', image:'图片', document:'本地文档', table:'表格', data:'结构化数据' }
@@ -10,7 +11,7 @@ export const keys = { title:'标题', text:'正文', url:'原件链接', image:'
 export const recordMime = 'application/x-observatory-records'
 export const materialType = r => r.type || (r.file ? 'document' : r.table ? 'table' : r.data ? 'data' : r.url ? 'link' : r.image ? 'image' : 'text')
 export const splitTags = text => [...new Set(text.split(/[,，、\n]/).map(s => s.trim()).filter(Boolean))]
-export const isInline = url => /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/.test(url)
+export const isInline = url => /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/i.test(url) || !!imageRef(url)
 export const fieldValue = (r, key) => key.startsWith('values.') ? r.values?.[key.slice(7)] : r[key]
 export const patchField = (id, key, value) => key.startsWith('values.')
   ? { id, values: { [key.slice(7)]: value === '' ? null : value } }

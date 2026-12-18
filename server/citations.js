@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { imageRef } from './attachment-ref.js'
+import { sourceValue } from './attachments.js'
 
 // Keep only a locator and a content digest until the owner sends the quote.
 // A restart, a new binding, deletion or a changed excerpt invalidates the chip.
@@ -47,7 +49,7 @@ function locate(p, ref) {
   }
   valid(value!==undefined)
   return {loc,value,summary:{label:caption.slice(0,60),title:r.title,detail:`${p.code} · v${loc.version}${loc.nodeId?' · '+loc.nodeId:''}`,
-    body:(typeof value==='string'&&!value.startsWith('data:')?value:r.title).replace(/\s+/g,' ').slice(0,80)}}
+    body:(typeof value==='string'&&!value.startsWith('data:')&&!imageRef(value)?value:r.title).replace(/\s+/g,' ').slice(0,80)}}
 }
 
 export function revokeCitations(desk,sid){
@@ -101,7 +103,7 @@ export function consumeCitations(desk,sid,message){
       valid(item&&item.expires>desk.now()&&item.loc.project===p.id)
       const {loc,value}=locate(p,item.loc)
       valid(item.hash===digest(value))
-      return {...loc,value}
+      return {...loc,value:sourceValue(desk.catalog,p.id,value,loc.field)}
     })
   }catch{return failure}
 }

@@ -6,6 +6,30 @@ import { fixture, message } from './observatory-host.js'
 
 const menu = (project, task='new', request='r1', prompt='') => `${task} --project ${project} --request ${request}\n${prompt}`
 
+test('范围矛盾整批退回：新建、菜单、回退到工程目标均不写入或撤销原授权',async t=>{
+  const {session,desk}=fixture(t),chat=session('scope-check')
+  const p=desk.create({goal:'不要联网，但必须联网搜索'})
+  desk.bind(chat.id,p.id)
+  const active=await chat.queue('review 读取已有内容')
+  const before=desk.get(p.id),intent=desk.intent(chat.id)
+  for(const raw of [
+    'new 只建空白工程，搜集三条', 'new 新工程\n/ob organize 只排版，新增一张表格',
+    'new 保留手动位置，重排所有组件\n/ob organize', 'search', 'update',
+    'review 先看资料\n/ob search', 'review 本步可执行\n/ob update 不需要联网，先联网核实',
+    menu(p.id,'new','fallback'),menu(p.id,'organize','move','keep positions; move the cards'),
+  ]){
+    const result=chat.invoke(raw)
+    assert.equal(result.kind,'error',raw)
+    assert.match(result.text,/范围.*矛盾.*改写.*未执行/,raw)
+    assert.equal(chat.inbox.length,0)
+    assert.equal(desk.overview().projects.length,1)
+    assert.deepEqual(desk.intent(chat.id),intent)
+    assert.deepEqual(desk.current(chat.id),before)
+    assert.equal((await chat.call('current')).runId,active.runId)
+  }
+  await chat.call('finish',active)
+})
+
 test('工程任务回执可从已有记录中核对，拒绝改写任务，同名工程也不能误换绑',async t=>{
   const {session,desk}=fixture(t),chat=session('chat')
   await chat.enable()

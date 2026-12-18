@@ -7,6 +7,7 @@ import { Transfer } from './transfer.jsx'
 import { TaskMenu,taskName,reportsCounts } from './tasks.jsx'
 import { referenceInfo } from './references.js'
 import { MaterialEditor,MaterialDetail } from './materials.jsx'
+import { isInline } from './material-model.js'
 import { projectFrames,placeWidgets } from './board-math.js'
 
 const headings={manual:'手动创建',detail:'资料详情',settings:'工程设置',record:'添加资料',routine:'自动跟进',library:'个人库',widgets:'组件与模板',templates:'面板模板',
@@ -14,7 +15,7 @@ const headings={manual:'手动创建',detail:'资料详情',settings:'工程设�
 
 export function Alert({error,dismiss,refresh,t}){
   if(!error)return null
-  return <div className="ob-flex ob-error" role="alert"><span className="ob-grow">{t(error)}</span>
+  return <div className="ob-flex ob-error" role="alert"><span className="ob-grow">{t(error,{error:true})}</span>
     <Action label={t('重新读取')} name="refresh" onClick={refresh}/><Action label={t('关闭')} name="close" onClick={dismiss}/></div>
 }
 
@@ -32,7 +33,7 @@ function History({project:p,t,act,readOnly,dirty,sessionId,host}){
     </>:<>{p.runs.length?p.runs.map(r=><div key={r.id} className="ob-log"><div className="ob-flex"><b className="ob-grow">{r.task&&`${t(taskName(r.task))} · `}{t(r.status==='running'?'任务进行中':statuses[r.status])} · {stamp(r.started)}</b>
       {r.status==='running'&&!readOnly&&<button type="button" className="ob-btn" title={t('只停止向本轮写入，Agent 可在对话中另行停止')} onClick={()=>act({action:'run.stop',runId:r.id}).catch(()=>{})}>{t('停止收录')}</button>}</div>
       {r.sessionId&&<div className="ob-meta">{runOwner(r,sessionId,host,t)}</div>}
-      <p>{r.summary||r.prompt}</p>{r.summary&&r.prompt&&r.prompt!==r.summary&&<details><summary>{t('本次任务要求')}</summary>{r.prompt}</details>}
+      <p>{r.interrupted?t(r.summary):r.summary||r.prompt}</p>{r.summary&&r.prompt&&r.prompt!==r.summary&&<details><summary>{t('本次任务要求')}</summary>{r.prompt}</details>}
       <RunBudget run={r} t={t}/>
       {(reportsCounts(r.task)||!!(r.added||r.updated||r.skipped||r.limited))&&<><div className="ob-meta">{t('新增')} {r.added||0} · {t('更新')} {r.updated||0} · {t('跳过')} {r.skipped||0} · {t('超出上限')} {r.limited||0}</div>
       {Object.keys({...r.limits,...r.counts}).map(k=><span className="ob-badge" key={k}>{k} {r.counts?.[k]||0} / {r.limits?.[k]??'∞'}</span>)}</>}</div>):<div className="ob-meta">{t('还没有运行记录')}</div>}</>}
@@ -84,7 +85,7 @@ function Backup({root,backup,t,library,transfer}){
   return <div className="ob-stack"><Transfer {...{t,library,transfer}}/>
     <section className="ob-snapshot ob-stack"><strong>{t('本机工程快照')}</strong><div>{t('工程、组件与面板模板保存在本机。升级插件会保留这里的数据。')}</div>
     <code className="ob-path">{root}</code>
-    <p>{t('备份包含工程、对话关联和个人库。DSH 自动化任务单独保存。')}</p>
+    <p>{t('整库备份包含工程、附件、对话关联和个人库。工程 JSON 副本不含附件原件。DSH 自动化任务单独保存。')}</p>
     <button className="ob-btn" disabled={busy} onClick={async()=>{setBusy(true);try{const r=await backup();setFile(r.path)}catch{}finally{setBusy(false)}}}><Icon name="backup"/>{t('创建本地备份')}</button>
     {file&&<div role="status">{t('备份已保存')}<code className="ob-path">{file}</code></div>}</section></div>
 }
@@ -101,7 +102,7 @@ function Conflict({conflict,modal,t,acceptLatest,library}){
     if(key==='budget'&&v)return `${t(tierNames[v.tier])} · ${budgetSummary(v,t)}`
     if(key==='limits')return Object.entries(v||{}).map(([k,n])=>`${k} ${n}`).join(' · ')
     if(key==='file')return v?.name
-    if(key==='image'&&v?.startsWith('data:'))return t('本地图片')
+    if(key==='image'&&isInline(v))return t('本地图片')
     if(typeof v==='object'||typeof v==='boolean')return JSON.stringify(v)?.slice(0,1500)
     return v
   }

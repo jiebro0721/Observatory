@@ -36,6 +36,27 @@ const card = {
   title: '摘录卡', kind: 'cards', fields: ['title', 'text', 'url'], density: 'compact', accent: true, limit: 5,
 }
 
+test('首页只缓存小型缩览，按提交更新，异窗提交后失效且调用者不能修改缓存', t => {
+  const {desk,edit,open} = fixture(t), catalog = desk.catalog
+  const a = desk.create({title:'A'}), b = desk.create({title:'B'})
+  let reads = 0
+  const summarize = p => { reads++; return {title:p.title,details:{revision:p.revision}} }
+  const all = ()=>catalog.previews(summarize)
+  all()[0].details.revision=50
+  assert.equal(all()[0].details.revision,1)
+  assert.equal(reads,2)
+  catalog.bind('test',a.id)
+  const update=edit(b,'settings',{title:'B1'})
+  assert.throws(()=>edit(b,'settings',{title:'冲突'}))
+  assert.equal(all()[1].title,'B1')
+  assert.equal(reads,3)
+  const other=open()
+  other.action({action:'settings',project:a.id,revision:a.revision,title:'A1'})
+  edit(update,'settings',{title:'B2'})
+  assert.deepEqual(all().map(p=>p.title),['A1','B2'])
+  assert.equal(reads,5)
+})
+
 test('视图缓存按页面和会话区分，未修改时不重复读取正文，异窗修改后更新关联与缩览', t => {
   const { desk, edit, open } = fixture(t)
   const goal='🌙'.repeat(50),p=desk.create({goal}),sid='local-sidepanel'

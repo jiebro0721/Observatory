@@ -16,9 +16,9 @@ npm run check
 npm run check:package
 ```
 
-`npm run check` 从 `ui/` 重新生成 `client.js`，检查客户端与服务端入口语法，运行 `test/` 下的自动化测试。`npm run check:package` 用 `npm pack --dry-run` 检查安装包的完整性，不发布到 npm。仅修改界面时也可先用 `npm run build` 构建。
+`npm run check` 先运行 `npm run lint`（用 esbuild 逐文件解析源码、测试、样式与语言包，警告也会报错），再从 `ui/` 重新生成压缩的 `client.js`，检查入口语法并运行 `test/` 下的自动化测试。`npm run check:package` 用 `npm pack --dry-run` 检查安装包和文档链接，不发布到 npm。仅修改界面时也可先用 `npm run build` 构建。CI 在 Windows 与 Ubuntu 上分别检查 Node.js 24 和 26。
 
-实机试用前先核对[宿主兼容性和备份](./docs/COMPATIBILITY.md)。使用独立的 DSH 测试 profile，在「插件 → 添加插件」填入仓库根目录的绝对路径，安装后保留这个目录。用 `git rev-parse --short HEAD` 记录实际提交号，不能仅凭包版本判断安装来源。
+实机试用前先核对[宿主兼容性和备份](./docs/COMPATIBILITY.md)。**加载服务端时就会检查和升级旧工程库**。使用独立的 DSH 测试 profile，在「插件 → 添加插件」填入仓库根目录的绝对路径，安装后保留这个目录。用 `git rev-parse --short HEAD` 记录实际提交号，不能仅凭包版本判断安装来源。
 
 当前阶段未做真实模型验收。后续如获明确授权，仅用 **Command Code DeepSeek V4.1 Flash Latest** 和新建的虚构测试工程验证对话、联网和续搜、精确引用及单次投递。不得带入原工程资料或草稿。首次投递使用投递时的 DSH 默认模型，无法确认模型时跳过；完成后按[试用清单](./docs/TESTING.md#可选涉及模型或联网的验收)清理测试计划与工程。
 

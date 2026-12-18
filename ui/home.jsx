@@ -22,7 +22,7 @@ export function projectPreview(item,t){
   // Workbench.create derives the name from at most 42 code points of line one.
   const truncated=first.startsWith(item.title)&&Array.from(item.title).length===42
   const goal=clean(first)===title?rest.join(' '):truncated?'…'+item.goal.slice(item.title.length):item.goal
-  const snippet=[item.summary,goal].map(clean).find(text=>text&&text!==title&&text!==latest)
+  const snippet=[item.interrupted?t(item.summary):item.summary,goal].map(clean).find(text=>text&&text!==title&&text!==latest)
   const widgets=(item.widgets||[]).slice(0,3).map((type,i)=>{
     const [icon,label]=Object.hasOwn(kinds,type)?kinds[type]:['grid','组件']
     const name=item.widgetTitles?.[i]

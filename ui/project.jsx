@@ -85,7 +85,7 @@ function RunSummary({project:p,open,t,recentSession,host,side,sessionId,sessions
         {(reportsCounts(run.task)||!!(run.added||run.updated))&&<div>{t('新增')} {run.added??0} · {t('更新')} {run.updated??0}</div>}
         <RunBudget run={run} t={t}/>
         {active&&!!Object.keys(run.counts||{}).length&&<div>{Object.entries(run.counts).map(([k,n])=><span key={k}>{k} {n} / {run.limits?.[k]??'∞'}　</span>)}</div>}
-        <div className="ow-prose">{run.summary||run.prompt}</div>
+        <div className="ow-prose">{run.interrupted?t(run.summary):run.summary||run.prompt}</div>
         <button type="button" className="ob-btn ob-quiet" onClick={()=>open('history')}>{t('查看记录')}<Icon name="arrow"/></button>
       </div></details>}
     {sid&&!side&&<button type="button" className="ob-btn ob-quiet ow-linked" title={t('打开关联对话')} aria-label={t('打开关联对话')} onClick={()=>{if(!mayLeaveField())return;try{host.openSession(sid,p.id)}catch{open('chat')}}}><Icon name="chat" size={14}/><span>{t('打开关联对话')}</span></button>}

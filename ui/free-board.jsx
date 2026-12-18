@@ -424,7 +424,7 @@ function Board({ t, project, library, readOnly, renderWidget, act, open, dirty,
       const saved = await act(payload)
       if (saved && mounted.current) return saved
     } catch (error) {
-      setNotice(error?.message || t('未能保存画板'))
+      setNotice(t(error?.message || '未能保存画板'))
     } finally {
       pending.current = false
       setBusy(false)

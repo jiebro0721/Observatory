@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { cleanUrl } from './links.js'
+import { imageRef } from './attachment-ref.js'
 import { channelName, identity, publicationDate, readItem, snapshot } from './records.js'
 
 const types = ['text', 'link', 'image', 'document', 'table', 'data']
@@ -89,7 +90,9 @@ function decode(value) {
   return bytes
 }
 
-function readImage(value) {
+export const attachmentDigest = bytes => createHash('sha256').update(bytes).digest('hex')
+
+export function readImage(value) {
   const match = /^data:image\/(png|jpeg|webp|gif|avif);base64,/.exec(value)
   check(match, '请使用 PNG、JPEG、WebP、GIF 或 AVIF 图片')
   const bytes = decode(value.slice(match[0].length))
@@ -100,7 +103,7 @@ function readImage(value) {
   return value
 }
 
-function readFile(file) {
+export function readFile(file) {
   check(plain(file), '请选择支持的本地文档')
   const name = label(file.name, '文件名', 255)
   const ext = name.split('.').at(-1).toLowerCase()
@@ -158,8 +161,12 @@ function save(p, item, now, replacing = false) {
   for (const key of Object.values(extras)) {
     check(key === extra || item[key] == null, '资料内容和所选类型不一致')
   }
-  const content = extra && readers[type](raw[extra])
-  const inline = typeof raw.image === 'string' && raw.image.startsWith('data:') && readImage(raw.image)
+  // Only an untouched field or a version fetched from this record's own
+  // history may reuse a stored reference. New input must provide the bytes.
+  const storedFile = type === 'document' && (replacing || !Object.hasOwn(item,'file')) && raw.file?.blob
+  const content = storedFile ? raw.file : extra && readers[type](raw[extra])
+  const storedImage = (replacing || !Object.hasOwn(item,'image')) && imageRef(raw.image)
+  const inline = storedImage ? raw.image : typeof raw.image === 'string' && raw.image.startsWith('data:') && readImage(raw.image)
   const fallback = { document: content?.name?.slice(0,240), table: '表格', data: '结构化数据', image: '图片' }[type]
   const title = raw.title == null || raw.title === '' ? fallback : raw.title
   const { data, key } = readItem({ ...raw, title, image: inline ? '' : raw.image }, true, 256000)
@@ -178,6 +185,12 @@ function save(p, item, now, replacing = false) {
       unread: false, manual: true, runId: '', history: [] })
     return
   }
+  // Re-selecting the same validated original must not consume a version slot.
+  if (old.file?.blob && data.file?.data && data.file.name === old.file.name && data.file.mime === old.file.mime
+    && attachmentDigest(Buffer.from(data.file.data,'base64')) === old.file.blob) data.file = old.file
+  const picture = imageRef(old.image)
+  if (picture && data.image.startsWith(`data:${picture.mime};base64,`)
+    && attachmentDigest(Buffer.from(data.image.split(',')[1],'base64')) === picture.blob) data.image = old.image
   const contentChanged = Object.keys(data).some(k => !isDeepStrictEqual(k === 'type' ? old.type ?? inferredType(old) : old[k], data[k]))
   if (!contentChanged && isDeepStrictEqual(tags, old.tags ?? []) && isDeepStrictEqual(values, old.values ?? {})) return
   snapshot(old, now)

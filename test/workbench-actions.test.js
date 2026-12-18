@@ -13,7 +13,8 @@ const source = await readFile(new URL('index.jsx',ui),'utf8')
 const result = await build({
   stdin:{contents:source+'\nexport { App, Home, Project, Dialog, Alert }\nexport {TaskMenu} from "./tasks.jsx"'+
     '\nexport {Forms} from "./forms.jsx"\nexport {RunBudget} from "./budget.jsx"'+
-    '\nexport {Overview,overviewData} from "./overview.jsx"\nexport {Studio} from "./studio.jsx"',
+    '\nexport {Overview,overviewData} from "./overview.jsx"\nexport {Studio} from "./studio.jsx"'+
+    '\nexport {Attachment} from "./attachments.js"',
     loader:'jsx',resolveDir:fileURLToPath(ui)},
   bundle:true,write:false,format:'esm',target:'es2022',loader:{'.css':'empty'},
   banner:{js:`
@@ -32,13 +33,13 @@ const result = await build({
     }
   `},
 })
-const { App, Home, Project, Dialog, Alert, TaskMenu, Forms, RunBudget, Overview, overviewData, Studio, injectTest } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`)
+const { App, Home, Project, Dialog, Alert, TaskMenu, Forms, RunBudget, Overview, overviewData, Studio, injectTest, Attachment } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`)
 const tick = () => new Promise(resolve=>setImmediate(resolve))
 const t = key=>key
 const elements = node => node?.type ? [node,...node.children.flatMap(elements)] : []
 const find = (nodes,type) => nodes.find(n=>n.type===type)?.props
 
-function renderer(component,desk){
+function renderer(component,desk,attach){
   const slots=[]
   let cursor, effects
   const env={
@@ -65,10 +66,83 @@ function renderer(component,desk){
     injectTest(env)
     cursor=0;effects=[]
     const tree=elements(component(props))
+    attach?.(tree)
     for(const effect of effects)effect()
     return tree
   }
 }
+
+test('附件按工程复用请求，切换版本不闪回旧原件，失败可重试、阅读时无按钮',async ctx=>{
+  const {desk,edit}=fixture(ctx), project=desk.create({title:'本地原件'}).id
+  const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const file={name:'a.txt',mime:'text/plain',data:'YWJj'}
+  const [r]=edit(project,'materials.save',{item:{type:'document',image,file}}).records
+  const requests=[]
+  let fail=true
+  const provider={action:input=>{
+    requests.push(input)
+    if(fail&&input.blob===r.file.blob)throw new Error('本地附件缺失或损坏，请先恢复备份')
+    return desk.action(input)
+  }}
+  const a=renderer(Attachment,provider), b=renderer(Attachment,provider)
+  const photo={t,project,image:r.image,className:'om-thumb'}, doc={t,project,file:r.file}
+  const initial=a(photo)
+  assert.match(find(initial,'div').className,/om-thumb/)
+  b(photo)
+  await tick()
+  assert.equal(requests.length,1)
+  assert.equal(find(a(photo),'img').src,image)
+  assert.equal(find(b(photo),'img').src,image)
+  assert.equal(find(a(doc),'img'),undefined)
+  await tick()
+  const failed=a(doc)
+  assert.equal(find(failed,'a'),undefined)
+  assert.match(find(failed,'button')['aria-label'],/a\.txt.*损坏/)
+  fail=false
+  find(failed,'button').onClick({stopPropagation(){}})
+  a(doc);await tick()
+  assert.equal(find(a(doc),'a').href,'data:application/octet-stream;base64,YWJj')
+  const foreign={...photo,project:desk.create({title:'其他工程'}).id,reading:true}
+  assert.equal(find(b(foreign),'img'),undefined)
+  await tick()
+  assert.equal(find(b(foreign),'button'),undefined)
+  assert.equal(find(b(foreign),'img'),undefined)
+  assert.equal(requests.length,4)
+})
+
+test('离屏图片不读取；换到另一份文档后迟到的图片响应不会替换下载',async ctx=>{
+  const project='temporary-project', photo={t,project,image:'ob-image:png:'+'a'.repeat(64)}
+  const doc={t,project,file:{name:'下一份.txt',blob:'b'.repeat(64)}}
+  const before=Object.getOwnPropertyDescriptor(globalThis,'IntersectionObserver')
+  ctx.after(()=>{
+    if(before)Object.defineProperty(globalThis,'IntersectionObserver',before)
+    else delete globalThis.IntersectionObserver
+  })
+  let visible,disconnected=false
+  globalThis.IntersectionObserver=class {
+    constructor(notify) { visible=()=>notify([{isIntersecting:true}]) }
+    observe(target) { assert.equal(target.kind,'placeholder') }
+    disconnect() { disconnected=true }
+  }
+  const requests=[], late=Promise.withResolvers()
+  const render=renderer(Attachment,{action:({blob})=>{
+    requests.push(blob)
+    return blob===doc.file.blob?'YWJj':late.promise
+  }},tree=>{
+    const ref=find(tree,'div')?.ref
+    if(ref)ref.current={kind:'placeholder'}
+  })
+  render(photo);await tick()
+  assert.deepEqual(requests,[])
+  visible();await tick()
+  assert.ok(disconnected)
+  assert.deepEqual(requests,['a'.repeat(64)])
+  render(doc);await tick()
+  assert.equal(find(render(doc),'a').download,doc.file.name)
+  late.resolve('b2xk');await tick()
+  assert.equal(find(render(doc),'a').href,'data:application/octet-stream;base64,YWJj')
+  assert.deepEqual(requests,['a'.repeat(64),doc.file.blob])
+})
 
 async function mount(tctx,{side=false,host={}}={}){
   const f=fixture(tctx),{desk,edit}=f

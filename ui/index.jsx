@@ -1,4 +1,5 @@
 import { clientInject, mount, hostMessages } from './host.jsx'
+import { call } from './transport.js'
 import { Home } from './home.jsx'
 import { Project } from './project.jsx'
 import { Icon } from './icons.jsx'
@@ -6,7 +7,7 @@ import { Alert, Dialog } from './dialogs.jsx'
 import { studioEnglish } from './studio.jsx'
 import { canvasEnglish } from './canvas.jsx'
 import { formEnglish } from './forms.jsx'
-import { workbenchEnglish } from './messages.js'
+import { translateError,workbenchEnglish } from './messages.js'
 import { Example,exampleEnglish } from './example.jsx'
 import { transferEnglish } from './transfer.jsx'
 import { canMerge,changesBetween,draftKey,loadDrafts,storeDrafts,taskAttempt,taskBlock,taskSessions,ordinarySession } from './view-state.js'
@@ -29,17 +30,6 @@ import overviewCss from './overview.css'
 
 export const inject=clientInject
 const {useState,useRef,useEffect,useCallback}=React
-
-async function call(payload){
-  let result
-  try{
-    const response=await fetch('/observatory/project',{method:'POST',credentials:'same-origin',cache:'no-store',
-      headers:{'content-type':'application/json','x-observatory':'workbench'},body:JSON.stringify(payload)})
-    result=await response.json()
-  }catch{throw new Error('暂时无法连接观测站，请检查 DSH 后重试')}
-  if(result.error)throw new Error(result.error)
-  return result.value
-}
 
 const defaultHome={query:'',group:'',filter:'all'}
 function storage(){try{return window.sessionStorage}catch{return null}}
@@ -419,6 +409,6 @@ export function apply(ctx){
   const zh=Object.fromEntries(Object.keys(en).map(key=>[key,key]))
   for(const [lang,dict] of Object.entries({zh,en}))ctx.effect(()=>ctx.locale.register('observatory',lang,dict))
   const translate=ctx.locale.bind('observatory')
-  const t=key=>Object.hasOwn(en,key)?translate(key):key
+  const t=(key,options)=>Object.hasOwn(en,key)?translate(key):options?.error?translateError(key,translate):key
   mount(ctx,{App:props=><App {...props} t={t}/>,Icon,call,t})
 }

@@ -6,23 +6,24 @@ import { StickyNote } from './note.jsx'
 import { DesignedCard, EditValue } from './design-card.jsx'
 import { Overview } from './overview.jsx'
 import { MaterialPrompt, RecordActions, Tool, useMarquee, useToolPanel } from './materials.jsx'
-import { fieldValue, patchField, recordMime } from './material-model.js'
+import { fieldValue, patchField, recordMime, isInline } from './material-model.js'
+import { imageRef } from '../server/attachment-ref.js'
+import { Attachment } from './attachments.js'
 
 const labels={title:'标题',text:'摘要',image:'图片',author:'作者',url:'原件',date:'日期',channel:'渠道'}
 const fields={cards:['image','title','text','channel','author','date','url'],table:['title','channel','author','date','text','url']}
 const safeLink=url=>/^https?:\/\//i.test(url||'')
-const localPicture=url=>/^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(url||'')
-const picture=(field,value)=>field==='image'&&(safeLink(value)||localPicture(value))
+const picture=(field,value)=>field==='image'&&(safeLink(value)||isInline(value))
 const idRef=(w,r)=>({widgetId:w.id,recordId:r.id,version:r.version||1})
 const action=(act,operation,items)=>act({action:'materials.batch',operation,ids:items.map(r=>r.id)}).catch(()=>{})
 
-function Value({t,field,label,record:r,custom,begin,readOnly,reading,quote,table,quotes}){
+function Value({t,field,label,record:r,project,custom,begin,readOnly,reading,quote,table,quotes}){
   const initial=fieldValue(r,field)
   const [show,setShow]=React.useState('')
   if(!table&&!custom&&!initial)return null
   const value=typeof initial==='boolean'?t(initial?'是':'否'):String(initial??'')
   const image=picture(field,value)
-  const visible=image&&(show===value||localPicture(value))
+  const visible=image&&(show===value||isInline(value))
   const link=safeLink(value)&&(field==='url'||custom?.type==='url')
   const selectPart=event=>{
     if(readOnly||!value||event.detail>1||event.button!==0||!['text','title'].includes(field))return
@@ -36,7 +37,8 @@ function Value({t,field,label,record:r,custom,begin,readOnly,reading,quote,table
   return <div className={'ow-cell ow-'+(custom?'custom':field)} data-marked={marked} onDoubleClick={readOnly||image?undefined:e=>{if(!e.target.closest('a,button')){e.stopPropagation();begin(field,e.currentTarget)}}}>
     {!reading&&field==='title'&&r.unread&&<span className="ob-dot ob-live" role="img" aria-label={t('未读')} title={t('未读')}/>}
     {custom&&!table&&<span className="ob-meta">{label}</span>}
-    {visible?<img src={value} referrerPolicy="no-referrer" alt={r.title}/>:
+    {image&&imageRef(value)?<Attachment t={t} project={project.id} image={value} reading={reading} alt={r.title}/>:
+      visible?<img src={value} referrerPolicy="no-referrer" alt={r.title}/>:
       !reading&&link?<a href={value} target="_blank" rel="noopener noreferrer">{t('查看原件')} <Icon name="external" size={12}/></a>:
       !reading&&image?<button type="button" className="ob-btn ob-quiet" onClick={()=>setShow(value)}><Icon name="image"/>{t('显示图片')}</button>:
       <span className="ow-value" onMouseUp={readOnly?undefined:selectPart}>{value||'—'}</span>}
@@ -101,14 +103,14 @@ function RecordRow({t,table,columns,widget:w,record:r,project,readOnly,reading,a
     if(!e.target.closest('button,a,input,select,textarea,form,.ow-row-actions')&&(e.ctrlKey||e.metaKey||e.shiftKey))choose(r,e)
   }}
   const values=columns.map(({field,custom,label})=>{
-    const content=<Value {...{t,field,label,record:r,custom,begin,readOnly,reading,quote,quotes,table}}/>
+    const content=<Value {...{t,field,label,record:r,project,custom,begin,readOnly,reading,quote,quotes,table}}/>
     return table?<td key={field} role="cell" data-field={field}>
       <span className="ow-column-label ob-meta" aria-hidden="true">{label}</span>{content}
     </td>:<React.Fragment key={field}>{content}</React.Fragment>
   })
   if(table)return <tr {...attrs} role="row">{values}{tools&&<td role="cell" className="ow-tools-cell">{tools}</td>}</tr>
   return <article {...attrs}>
-    {w.component?.design?<DesignedCard {...{t,record:r,fields:project.fields||[],readOnly,reading,disabled:w.disabled,design:w.component.design,onEdit:edit,quote,mayLeaveField}}
+    {w.component?.design?<DesignedCard {...{t,record:r,projectId:project.id,fields:project.fields||[],readOnly,reading,disabled:w.disabled,design:w.component.design,onEdit:edit,quote,mayLeaveField}}
         open={(mode,item)=>open(mode,item,ref)} onAction={type=>act({action:type,record:r.id})}/>:<div className="ow-fields">{values}</div>}
     {tools}
   </article>

@@ -122,14 +122,13 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     submit(agent, state, ticket, guidance(body, blocked, menu), signal)
   }
 
-  function queue(agent, { task, project, prompt, signal, skill: guide, requestId, rest = [], continued }) {
+  function queue(agent, { task, project, prompt, signal, skill: guide, requestId, rest = [], continued, scope = restrictions(task,prompt) }) {
     checkAgent(agent)
     const state = states.get(agent)
     check(state?.enabled && !project.archived && desk.current(agent.id)?.id === project.id
       && project.routine?.sessionId !== agent.id, '请先开启当前对话并关联未归档的普通工程')
     check(typeof agent.followup === 'function', '当前对话无法给 Agent 排队')
     signal?.throwIfAborted()
-    const scope = restrictions(task, prompt)
     const actions = permissions(task, project.allowAgentComponents, false, scope)
     const run = continued ?? desk.start(project.id, agent.id, prompt, undefined, { task, requestId, search: !scope.offline })
     const ticket = { task, project: project.id, runId: run.id, actions, scope, rest, generation: state.generation }
@@ -147,7 +146,7 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     const ticket = state.active
     if (ticket && !ticket.advice) {
       const { run } = current(agent, ticket)
-      check(ticket.committed && run?.budget && !ticket.delivery && !ticket.asked, '本轮没有可追加的搜索预算')
+      check(ticket.committed && ticket.actions.includes('collect') && run?.budget && !ticket.delivery && !ticket.asked, '本轮没有可追加的搜索预算')
       // The command receipt is not a model message. Wake the next step of this
       // exact turn, coalescing any further additions before it reads current.
       const update = !ticket.update && note(budgetSource, '用户已主动追加本轮搜索预算，请先重新读取 current 的实际余额，再按原要求续搜。')
@@ -171,8 +170,23 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     }
     check(!state.completed && typeof agent.followup === 'function', '请等待当前任务序列完成')
     const guide = skill('search')
+    // Older stored runs may have received a budget despite an explicit offline
+    // or blank request. Check the same candidate as extendBudget *before* it
+    // creates a new running record. A fresh explicit task can change the scope.
+    const prior = project.runs.find(r => r.sessionId === agent.id && r.budget)
+    const refused = '原任务要求不允许续搜，请明确搜索范围后重新提交搜集任务。'
+    const scope = prior?.status === 'completed' ? restrictions('search',prior.prompt,true) : undefined
+    if (scope) check(!scope.offline, refused)
     const run = desk.extendBudget(project.id, agent.id, increment)
-    return queue(agent, { task: 'search', project, prompt: run.prompt, signal, skill: guide, continued: run })
+    try {
+      check(scope && run.continuedFrom === prior.id && run.prompt === prior.prompt, refused)
+      return queue(agent, { task: 'search', project, prompt: run.prompt, signal, skill: guide, scope, continued: run })
+    } catch (error) {
+      // The catalog can change between preflight and enqueue. Even when the
+      // ticket has not yet been submitted, this continuation must be settled.
+      desk.fail(project.id,run.id,error.message)
+      throw error
+    }
   }
 
   function current(agent, ticket) {

@@ -1,15 +1,18 @@
 import { Buffer, isUtf8 } from 'node:buffer'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { attachmentSchema, checkAttachments, readAttachment, storeAttachments, verifyOriginals } from './attachments.js'
+import { recordHistory } from './record-history.js'
 
-// Format 1. The profile's catalog.sqlite is authoritative. Each document is
-// complete JSON, including caller-managed timestamps and any component versions.
+// The SQLite catalog is authoritative. Its version is independent of the
+// project/library document version. Binary originals live only in SQLite.
 // A project code stays reserved even while archived. Bindings are profile local.
 // project.json and library.json are recovery copies, rebuilt from the committed
 // rows on open. No paths, installation defaults or legacy topics are imported.
-const format = 1
+const format = 2
+const documentVersion = 1
 const application = 0x4f425356 // OBSV
 const projectRows = 'SELECT id, code, CAST(document AS BLOB) AS bytes FROM projects'
 const schema = `
@@ -24,6 +27,7 @@ const schema = `
     id INTEGER PRIMARY KEY CHECK (id = 1), document TEXT NOT NULL
   ) STRICT;
   INSERT INTO library VALUES (1, '{"revision":0,"components":[],"templates":[],"preferences":{}}');
+  ${attachmentSchema}
   PRAGMA application_id = ${application};
   PRAGMA user_version = ${format};`
 
@@ -51,7 +55,7 @@ function sessionId(id) {
 
 function checkFormat(value) {
   for (const key of ['schema', 'schemaVersion']) {
-    if (Object.hasOwn(value, key) && value[key] !== format) throw new Error('未知文档格式版本，请升级观测站')
+    if (Object.hasOwn(value, key) && value[key] !== documentVersion) throw new Error('未知文档格式版本，请升级观测站')
   }
 }
 
@@ -108,8 +112,8 @@ function mirrorIssue(bytes, kind, target, restoring) {
   if (old.revision > target.revision || (!restoring && old.revision === target.revision)) return 'newer'
 }
 
-function prepareMirror(path, kind, value, mode = 'save') {
-  const bytes = Buffer.from(JSON.stringify(value))
+function prepareMirror(path, kind, value, mode = 'save', text = JSON.stringify(value)) {
+  const bytes = Buffer.from(text)
   if (!regularFile(path)) return { path, bytes, creating: mode === 'create' }
   if (mode === 'create') throw new Error('已有工程文件，请先恢复工程索引')
   const original = readFileSync(path)
@@ -117,6 +121,15 @@ function prepareMirror(path, kind, value, mode = 'save') {
   const issue = mirrorIssue(original, kind, value, mode === 'open')
   if (issue && mode !== 'open') throw new Error('副本损坏或版本超前，请重新打开观测站恢复副本')
   return { path, bytes, original, issue }
+}
+
+const fingerprint = bytes => bytes && createHash('sha256').update(bytes).digest('hex')
+
+function prepareProject(db, state, current) {
+  let text = JSON.stringify(recordHistory(state, true))
+  const value = document(text, 'project', current)
+  if (storeAttachments(db, value)) text = JSON.stringify(value)
+  return {value, text}
 }
 
 // Stage the replacement and flush any retained bytes before changing the live
@@ -160,6 +173,7 @@ export class Catalog {
   #root
   #instance = randomBytes(12).toString('base64url')
   #commits = 0
+  #previews
 
   constructor(rootDir) {
     if (typeof rootDir !== 'string' || !isAbsolute(rootDir) || rootDir.includes('\0')
@@ -175,7 +189,9 @@ export class Catalog {
       this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;')
       const { encoding } = this.#db.prepare('PRAGMA encoding').get()
       this.#decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: true })
-      this.#transaction(db => this.#restoreMirrors(db), 'open')
+      const upgraded = this.#transaction(db => this.#restoreMirrors(db), 'open')
+      // Do not publish references until the upgrade has actually committed.
+      if (upgraded) this.#transaction(db => this.#restoreMirrors(db), 'repair')
     } catch (error) {
       this.close()
       throw error
@@ -209,14 +225,29 @@ export class Catalog {
         // first so an interrupted bootstrap cannot leave an orphan library.
         db.exec('COMMIT')
         return
+      } else if (mode === 'open' && version === 1 && app === application) {
+        this.#restoreMirrors(db, true)
+        this.#snapshot(1, 'before-upgrade-')
+        db.exec(attachmentSchema)
+        const update = db.prepare('UPDATE projects SET document=? WHERE id=?')
+        for (const { id } of db.prepare('SELECT id FROM projects').all()) {
+          const value = recordHistory(this.#get(id), true)
+          storeAttachments(db, value)
+          update.run(JSON.stringify(value), id)
+        }
+        db.exec(`PRAGMA user_version=${format}; COMMIT`)
+        return true
       } else if (version !== format || app !== application) {
-        // v1 has no predecessor. Future migrations must snapshot the old
-        // catalog under this lock before modifying any rows or schema.
         throw new Error('未知工程索引格式版本，请升级观测站或检查数据目录')
       }
       const result = fn(db)
       db.exec('COMMIT')
-      if (mode === 'write') this.#commits++
+      if (mode === 'write') {
+        this.#commits++
+        // All project writers return the committed document. A rollback must
+        // never publish a preview or clear another connection's invalidation.
+        if (result?.id) this.#previews?.changed.add(result.id)
+      }
       return result
     } catch (error) {
       if (db.isTransaction) {
@@ -235,20 +266,37 @@ export class Catalog {
     return join(directory(join(projects, projectId(id))), 'project.json')
   }
 
-  #restoreMirrors(db) {
+  #restoreMirrors(db, beforeUpgrade = false) {
     // Validate every committed document and inspect all existing copies before
     // publishing even the first repair. Never import data from a recovery copy.
     const pending = []
     const inspect = (path, kind, value) => {
       const change = prepareMirror(path, kind, value, 'open')
-      if (change) pending.push(change)
+      // Old mirrors may still contain every embedded original and version.
+      // Keep fingerprints rather than the contents of all projects in RAM.
+      if (change && !beforeUpgrade) pending.push({kind, id:value.id, original:fingerprint(change.original)})
     }
     inspect(this.#libraryPath(), 'library', this.#library())
-    for (const value of this.#projects()) inspect(this.#projectPath(value.id), 'project', value)
-    if (!pending.length) return
+    for (const value of this.#projects()) {
+      if (!beforeUpgrade) {
+        recordHistory(value, false) // Validate before repairing any mirrors.
+        checkAttachments(db, value)
+      }
+      inspect(this.#projectPath(value.id), 'project', value)
+    }
+    if (!pending.length && !beforeUpgrade) {
+      if (db.prepare('PRAGMA foreign_key_check(project_attachments)').get()) throw new Error('本地附件缺失或损坏，请先恢复备份')
+      return
+    }
     if (db.prepare('PRAGMA integrity_check(1)').get().integrity_check !== 'ok'
-      || db.prepare('PRAGMA foreign_key_check(bindings)').get()) throw new Error('工程索引完整性检查失败，请先恢复备份')
-    for (const change of pending) publishMirror(change)
+      || db.prepare('PRAGMA foreign_key_check').get()) throw new Error('工程索引完整性检查失败，请先恢复备份')
+    for (const {kind,id,original} of pending) {
+      const path = kind === 'project' ? this.#projectPath(id) : this.#libraryPath()
+      const value = kind === 'project' ? this.#get(id) : this.#library()
+      const change = prepareMirror(path, kind, value, 'open')
+      if (change && fingerprint(change.original) !== original) throw new Error('副本已被其他程序修改，请重新打开观测站')
+      publishMirror(change)
+    }
   }
 
   // SQLite TEXT reads silently substitute U+FFFD for malformed input. Verify
@@ -268,23 +316,53 @@ export class Catalog {
     return row ? this.#readDocument(row, 'project') : null
   }
 
-  *#projects() {
-    const rows = this.#db.prepare(`${projectRows} ORDER BY rowid`).iterate()
+  *#projects(db = this.#db) {
+    const rows = db.prepare(`${projectRows} ORDER BY rowid`).iterate()
     for (const row of rows) yield this.#readDocument(row, 'project')
   }
 
-  get(id) { return this.#transaction(() => this.#get(id)) }
-  list() { return this.#transaction(() => [...this.#projects()]) }
+  get(id) {
+    return this.#transaction(() => {
+      const value = this.#get(id)
+      return value && recordHistory(value, false)
+    })
+  }
+  list() { return this.#transaction(() => Array.from(this.#projects(), value => recordHistory(value, false))) }
+  // Keep only small projections, not decoded documents or originals. Own writes
+  // refresh the affected rows; another handle's commit invalidates the index.
+  previews(projectPreview) {
+    return this.#transaction(db => {
+      const version = db.prepare('PRAGMA data_version').get().data_version
+      if (this.#previews?.version !== version || this.#previews?.projectPreview !== projectPreview) {
+        const rows = new Map()
+        for (const project of this.#projects()) rows.set(project.id, projectPreview(project))
+        this.#previews = {version, projectPreview, rows, changed:new Set()}
+      }
+      const {rows,changed} = this.#previews
+      for (const id of changed) rows.set(id, projectPreview(this.#get(id)))
+      changed.clear()
+      return structuredClone([...rows.values()])
+    })
+  }
+  codes() { return this.#transaction(db => db.prepare('SELECT code FROM projects').all().map(row => row.code)) }
+  attachment(id, digest) { return this.#transaction(db => readAttachment(db, projectId(id), digest)) }
+  runningProjects() {
+    return this.#transaction(db => {
+      const rows = db.prepare(`${projectRows} WHERE EXISTS (
+        SELECT 1 FROM json_each(projects.document, '$.runs') AS run
+        WHERE run.type='object' AND json_extract(run.value, '$.status') = 'running')`).iterate()
+      return Array.from(rows, row => recordHistory(this.#readDocument(row, 'project'), false))
+    })
+  }
 
   create(state) {
-    const text = JSON.stringify(state)
-    const value = document(text, 'project')
-    if (value.revision !== 1) throw new Error('新工程版本号必须为 1')
     let rollbackMirror
     return this.#transaction(db => {
+      const {value,text} = prepareProject(db, state)
+      if (value.revision !== 1) throw new Error('新工程版本号必须为 1')
       db.prepare('INSERT INTO projects VALUES (?, ?, ?)').run(value.id, value.code, text)
-      rollbackMirror = publishMirror(prepareMirror(this.#projectPath(value.id), 'project', value, 'create'))
-      return value
+      rollbackMirror = publishMirror(prepareMirror(this.#projectPath(value.id), 'project', value, 'create', text))
+      return recordHistory(value, false)
     }, 'write', () => rollbackMirror?.())
   }
 
@@ -293,12 +371,11 @@ export class Catalog {
       const current = this.#get(state.id)
       if (!current) throw new Error('工程不存在')
       const revision = nextRevision(current, expectedRevision)
-      const text = JSON.stringify({ ...state, revision })
-      const value = document(text, 'project', current)
+      const {value,text} = prepareProject(db, { ...state, revision }, current)
       db.prepare('UPDATE projects SET document=? WHERE id=?').run(text, value.id)
       if (value.archived) db.prepare('DELETE FROM bindings WHERE project=?').run(value.id)
-      publishMirror(prepareMirror(this.#projectPath(value.id), 'project', value))
-      return value
+      publishMirror(prepareMirror(this.#projectPath(value.id), 'project', value, 'save', text))
+      return recordHistory(value, false)
     }, 'write')
   }
 
@@ -339,7 +416,7 @@ export class Catalog {
       const text = JSON.stringify({ ...library, revision })
       const value = document(text, 'library')
       db.prepare('UPDATE library SET document=? WHERE id=1').run(text)
-      publishMirror(prepareMirror(this.#libraryPath(), 'library', value))
+      publishMirror(prepareMirror(this.#libraryPath(), 'library', value, 'save', text))
       return value
     }, 'write')
   }
@@ -351,14 +428,15 @@ export class Catalog {
     return this.#transaction(db=>{
       const current=this.#get(state.id)
       if(!current || current.archived || current.allowAgentComponents!==true)throw new Error('工程未允许 Agent 创建新组件')
-      const projectText=JSON.stringify({...state,revision:nextRevision(current,state.revision)})
+      const {value:project,text:projectText}=prepareProject(db,{...state,revision:nextRevision(current,state.revision)},current)
       const libraryText=JSON.stringify({...library,revision:nextRevision(this.#library(),library.revision)})
-      const project=document(projectText,'project',current), next=document(libraryText,'library')
-      const changes=[prepareMirror(this.#projectPath(project.id),'project',project),prepareMirror(this.#libraryPath(),'library',next)]
+      const next=document(libraryText,'library')
+      const changes=[prepareMirror(this.#projectPath(project.id),'project',project,'save',projectText),
+        prepareMirror(this.#libraryPath(),'library',next,'save',libraryText)]
       db.prepare('UPDATE projects SET document=? WHERE id=?').run(projectText,project.id)
       db.prepare('UPDATE library SET document=? WHERE id=1').run(libraryText)
       for(const change of changes){publishMirror(change);if(change)published.push(change)}
-      return project
+      return recordHistory(project,false)
     },'write',()=>{
       for(const {path,original,bytes} of published.reverse()){
         if(original && regularFile(path) && readFileSync(path).equals(bytes))publishMirror({path,bytes:original,original:bytes})
@@ -372,18 +450,41 @@ export class Catalog {
   // the writer lock. This leaves the catalog unchanged. Publish under a unique
   // name only after it completes.
   backup() {
-    return this.#transaction(() => {
-      const dir = directory(join(this.root, 'backups'))
-      const path = join(dir, `catalog-v${format}-${Date.now()}-${randomUUID()}.sqlite`)
-      const reader = new DatabaseSync(join(this.root, 'catalog.sqlite'), { readOnly: true })
+    return this.#transaction(() => this.#snapshot(format), 'backup')
+  }
+
+  #snapshot(version, reason = '') {
+    const dir = directory(join(this.root, 'backups'))
+    const path = join(dir, `catalog-v${version}-${reason}${Date.now()}-${randomUUID()}.sqlite`)
+    const temp = `${path}.tmp`
+    const reader = new DatabaseSync(join(this.root, 'catalog.sqlite'), { readOnly: true })
+    let staged
+    try {
+      reader.prepare('VACUUM INTO ?').run(temp)
+      staged = lstatSync(temp,{bigint:true})
+      const copy = new DatabaseSync(temp, { readOnly: true })
       try {
-        reader.prepare('VACUUM INTO ?').run(`${path}.tmp`)
-        renameSync(`${path}.tmp`, path)
-        return path
-      } finally {
-        reader.close()
+        if (copy.prepare('PRAGMA application_id').get().application_id !== application
+          || copy.prepare('PRAGMA user_version').get().user_version !== version
+          || copy.prepare('PRAGMA integrity_check(1)').get().integrity_check !== 'ok'
+          || copy.prepare('PRAGMA foreign_key_check').get()) throw new Error('备份校验失败，请检查工程库')
+        if (version === format) {
+          for (const project of this.#projects(copy)) {
+            recordHistory(project, false)
+            checkAttachments(copy, project)
+          }
+          verifyOriginals(copy)
+        }
+      } finally { copy.close() }
+      renameSync(temp, path)
+      return path
+    } catch (error) {
+      if (staged && regularFile(temp)) {
+        const current = lstatSync(temp,{bigint:true})
+        if (current.dev === staged.dev && current.ino === staged.ino) unlinkSync(temp)
       }
-    }, 'backup')
+      throw error
+    } finally { reader.close() }
   }
 
   close() { if (this.#db.isOpen) this.#db.close() }

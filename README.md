@@ -2,9 +2,9 @@
 
 **在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里，把值得跟进的资料留在一张画板上。**
 
-[安装 v0.3.0](#安装) · [试用开发版](#第一次试用开发版) · [使用手册](./docs/GUIDE.md) · [更新记录](./CHANGELOG.md) · [反馈问题](https://github.com/jiebro0721/Observatory/issues/new/choose)
+[下载开发版 ZIP](https://github.com/jiebro0721/Observatory/archive/refs/heads/main.zip) · [安装与试用](#第一次试用开发版) · [五分钟试用清单](./docs/TESTING.md) · [安装发布版 v0.3.0](#安装) · [反馈问题](https://github.com/jiebro0721/Observatory/issues/new/choose)
 
-> **`main` 是未发布的开发版。** 2026-12-18 的[阶段性快照 `0920874`](https://github.com/jiebro0721/Observatory/commit/09208744a8da1d45e7b44782f5bc88ba0b32548e)包含共享画板、阅读模式、七种按次授权的任务和搜索预算。包版本仍显示 `0.3.0`，不等于已发布的 `v0.3.0`。
+> **受邀审阅？请选择未发布的 `main` 开发版，不要下载 `v0.3.0`。** 两者在 DSH 中都显示 `0.3.0`。请只在独立的测试 profile 安装，加载插件就可能升级旧工程库，升级后不能直接降级。[备份与回退](./docs/COMPATIBILITY.md#数据与备份)
 
 今天摘一段原文，明天补一组数据，下周换个对话继续比较。观测站把原件、字段、便签和排版保存在同一个本地工程里。你可以在主区铺开资料，也可以在对话右栏接着看。
 
@@ -12,11 +12,29 @@
 
 图中是内置的「月相观察手记」，不是新工程的默认布局。点图册里的日期，时间线会定位到同一晚。四条记录都是虚构示例，不会写入你的资料库，也不调用模型。
 
-| 你想做什么 | 从这里开始 |
-| --- | --- |
-| 安装已发布版本 | [安装 v0.3.0](#安装) · [发布版手册](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/GUIDE.md) · [发布版试用清单](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/TESTING.md) |
-| 试用 `main` 的新功能 | [从源码构建](./CONTRIBUTING.md#从源码开发) · [五分钟试用](./docs/TESTING.md) · [开发版手册](./docs/GUIDE.md) |
-| 升级、备份或排错 | [验证范围与备份](./docs/COMPATIBILITY.md) · [常见问题](./docs/COMPATIBILITY.md#常见问题) |
+## 第一次试用开发版
+
+开发版包含共享画板、阅读模式、任务范围修正、中断恢复和附件去重。[查看更新记录](./CHANGELOG.md)
+
+**请使用虚构资料。** 新建对话或工程不能隔离旧库。插件加载时就会打开当前 profile 的工程库，遇到 v1 会先保存独立快照，再升级到 v2。旧插件不能直接打开 v2，也不保证迁移旧版多画板或右栏独立排版。
+
+### 下载与安装
+
+1. **下载。** 有人发给你固定版本的 ZIP 链接时，请用那个链接；否则[下载最新 `main` ZIP](https://github.com/jiebro0721/Observatory/archive/refs/heads/main.zip)。压缩包已包含构建好的客户端，不需要 Git，也不用运行 npm 命令。
+2. **解压。** 完整解压到固定位置，找到同时含有 `package.json`、`client.js` 和 `cordis.patch.yml` 的文件夹，复制它的绝对路径。不要选 ZIP 文件或外层目录。
+3. **安装。** 在 DSH 的 **插件 → 添加插件 → 包名或地址** 中粘贴文件夹路径，核对来源后安装并按提示启用。DSH 会链接这个目录，安装后不要移动或删除它。如果提示版本不兼容，请先[核对宿主版本](./docs/COMPATIBILITY.md)，不要跳过检查。
+
+### 五分钟试用
+
+从 DSH 左栏打开「观测站」。下面三步不需要发送消息、调用模型或开启自动跟进。
+
+1. **建工程。** 输入「观察校园里的树」，保留「默认面板」，按回车。左边是资料卡，右上是资料概览，右下是时间线。
+2. **放资料。** 在空资料卡点「添加资料」，记下「校门口的树，夏天树荫最浓」。收藏这条资料，点概览里的「已收藏」筛选画板，再点一次取消。
+3. **换个视野。** 拖画板空白处平移，按住 `Shift` 拖动可框选组件。点「阅读模式」原位只读浏览，按 `Esc` 恢复视野。
+
+想再试一步？用一份虚构文档加标签、替换原件，再从历史版本下载旧文件。也可以按[试用清单](./docs/TESTING.md)检查片段引用、撤销删除和窄栏排版。**反馈时请告诉我们：哪一步让你停下来想了想，原本以为会发生什么？** [反馈体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)
+
+[开发版手册](./docs/GUIDE.md) · [从源码构建与测试](./CONTRIBUTING.md#从源码开发) · [常见问题](./docs/COMPATIBILITY.md#常见问题)
 
 ## 安装
 
@@ -34,15 +52,7 @@ github:jiebro0721/Observatory#v0.3.0
 
 **没有 Git 或仓库拉取失败？** [下载 v0.3.0 ZIP](https://github.com/jiebro0721/Observatory/archive/refs/tags/v0.3.0.zip)，完整解压到固定位置。把同时包含 `package.json`、`client.js` 和 `cordis.patch.yml` 的**文件夹绝对路径**填入「添加插件」。不要填 ZIP 文件名。DSH 会链接这个目录，安装后别移动或删除它。两种方式选一种即可。
 
-## 第一次试用开发版
-
-请先[备份](./docs/COMPATIBILITY.md#数据与备份)，在独立的测试环境里[加载源码版](./CONTRIBUTING.md#从源码开发)。开发版只用主画板，不保证迁移旧版的多张画板或右栏独立排版。下列操作不用发送消息。
-
-1. **建工程。** 输入「观察校园里的树」，保留「默认面板」，按回车。左边是资料卡，右上是资料概览，右下是时间线。也可以从空白画布或个人模板开始。
-2. **放资料。** 在空资料卡点「添加资料」，记下「校门口的树，夏天树荫最浓」。试试收藏这条资料，再点概览里的「已收藏」筛选画板，再点一次取消。
-3. **换个视野。** 拖画板空白处平移，按住 `Shift` 拖动可框选组件；资料卡内的「框选」只选资料。点「阅读模式」原位只读浏览，按 `Esc` 恢复视野。主区和对话右栏共享排版，各自记住视野。
-
-接下来可以[做一张相机对照表](./docs/GUIDE.md#创建第一个工程)、[把路径节点放进便签](./docs/GUIDE.md#路径图与便签)，或[只引用原文里的一句话](./docs/GUIDE.md#发送只读的精确引用)。
+[发布版手册](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/GUIDE.md) · [发布版试用清单](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/TESTING.md)
 
 ## 开发版的数据、权限与费用
 
@@ -54,9 +64,13 @@ github:jiebro0721/Observatory#v0.3.0
 
 ## 反馈与开发
 
-遇到故障可以[报告问题](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml)，操作不顺手也欢迎[反馈体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)。请注明发布标签或源码提交号。Issues 公开可见，请只用虚构资料复现。
+遇到故障可以[报告问题](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml)，操作不顺手也欢迎[反馈体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)。请附上 **DSH 完整版本、操作系统、下载链接或提交号、复现步骤、预期和实际结果**。若下载的是滚动更新的 `main`，请注明下载时间。Issues 公开可见，请只用虚构资料复现，截图记得遮掉个人路径和真实对话。
 
 [参与开发](./CONTRIBUTING.md) · [阶段变化与发布记录](./CHANGELOG.md) · [历史文档](./CONTRIBUTING.md#历史文档) · [设计参考与第三方声明](./docs/REFERENCES.md)
+
+## 许可
+
+观测站采用 [MIT 许可](./LICENSE)。第三方项目和素材的来源及许可见[参考与声明](./docs/REFERENCES.md)。
 
 ## 致谢
 

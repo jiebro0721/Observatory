@@ -1,4 +1,6 @@
 import { Icon } from './icons.jsx'
+import { imageRef } from '../server/attachment-ref.js'
+import { Attachment } from './attachments.js'
 import { useInspector } from './inspector.js'
 import { referenceKey } from './references.js'
 import {
@@ -100,7 +102,7 @@ function useSave(act) {
 }
 
 function ErrorLine({ t, message }) {
-  return message ? <div role="alert" className="ob-meta om-error">{t(message)}</div> : null
+  return message ? <div role="alert" className="ob-meta om-error">{t(message,{error:true})}</div> : null
 }
 
 function ValueInput({ t, fieldKey, field, initial, ...props }) {
@@ -328,10 +330,12 @@ function SelectionBar({ t, selection, trash, busy, readOnly, clear, perform, rem
   </section>
 }
 
-function Picture({ r, t, small }) {
+function Picture({ r, t, project, small }) {
   const [remote, setRemote] = React.useState('')
   if (React.isValidElement(r.illustration)) return r.illustration
   if (!r.image) return null
+  if (imageRef(r.image)) return <Attachment image={r.image} t={t} project={project.id}
+    className={small ? 'om-thumb' : 'om-photo'} alt={labelOf(r,t)}/>
   if (isInline(r.image) || remote === r.image) return <img className={small ? 'om-thumb' : 'om-photo'} src={r.image}
     referrerPolicy="no-referrer" loading="lazy" draggable={false} alt={labelOf(r,t)} onError={() => setRemote('failed')}/>
   if (!/^https?:\/\//i.test(r.image)) return null
@@ -339,10 +343,10 @@ function Picture({ r, t, small }) {
   return <Tool icon="image" label={label} onClick={() => setRemote(r.image)} className="om-show-image">{label}</Tool>
 }
 
-function Thumbnail({ r, t }) {
+function Thumbnail({ r, t, project }) {
   const type = materialType(r)
   return <div className="om-kind" data-picture={!!(r.image || r.illustration)}>
-    {r.image || r.illustration ? <Picture r={r} t={t} small/> : <Icon name={icons[type]} size={20}/>}
+    {r.image || r.illustration ? <Picture r={r} t={t} project={project} small/> : <Icon name={icons[type]} size={20}/>}
     <span>{t(materialNames[type])}</span>
   </div>
 }
@@ -399,7 +403,7 @@ function MaterialRow({ r, state }) {
     <td>{actions}</td>
   </tr>
   return <article {...props} className="om-item">
-    {mark}<Thumbnail r={r} t={t}/>
+    {mark}<Thumbnail r={r} t={t} project={project}/>
     <div className="om-content">
       {heading}
       <div className="ob-meta">{[r.channel === '我的笔记' ? t('我的笔记') : r.channel, r.author, materialDay(r)].filter(Boolean).join(' · ')}</div>
@@ -712,7 +716,8 @@ export function MaterialEditor({ t, project, record, act, close, readOnly }) {
   const { busy, problem, setProblem, run } = useSave(act)
   const current = { text, table, data, image, document:file }
   const omitted = excludedContent(type,{file,table,data})
-  const fileChanged = file !== record?.file || isInline(image) && image !== record?.image ||
+  const replacedFile = file !== record?.file && !(file?.blob && file.blob === record?.file?.blob)
+  const fileChanged = replacedFile || isInline(image) && image !== record?.image ||
     (type !== 'table' && table !== original.table) || (type !== 'data' && data !== original.data)
   const values = project.fields ?? []
   function onLoad({value,source}) {
@@ -739,7 +744,7 @@ export function MaterialEditor({ t, project, record, act, close, readOnly }) {
     try {
       if (type === 'document') {
         if (!file) throw new Error('请选择支持的本地文档')
-        if (file !== record?.file) item.file = file
+        if (replacedFile) item.file = file
       }
       if (type === 'table') item.table = parseTable(table)
       if (type === 'data') item.data = parseData(data)
@@ -781,7 +786,8 @@ export function MaterialEditor({ t, project, record, act, close, readOnly }) {
         {picker}
       </>}
       {isInline(image) ? <div className="ob-flex">
-        <img className="om-thumb" alt={t('本地图片')} src={image}/>
+        {imageRef(image) ? <Attachment project={project.id} t={t} image={image} className="om-thumb" alt={t('本地图片')}/>
+          : <img className="om-thumb" alt={t('本地图片')} src={image}/>}
         <Tool icon="close" label={t('移除图片')} onClick={() => { setImage(''); setImports(prev => ({...prev,image:undefined})) }}>{t('移除图片')}</Tool>
       </div> : type === 'image' && <label>{t('图片链接')}<input type="url" name="image" className="ob-field" maxLength={8192}
         placeholder={t('填写公开网址')} value={image} onChange={e => setImage(e.target.value)}/></label>}
@@ -824,13 +830,16 @@ function SourceText({ name, text, highlight, select }) {
   </Block>
 }
 
-function SourceValue({ t, item, name, highlight, select, value }) {
+function SourceValue({ t, item, name, highlight, select, value, project }) {
   if (name === 'title' || name === 'text') return <SourceText {...{name,highlight,select}} text={value}/>
-  if (name === 'image') return <div className="ob-flex"><Picture r={item} t={t}/>
+  if (name === 'image') return <div className="ob-flex"><Picture r={item} t={t} project={project}/>
     {/^https?:\/\//i.test(value) && <a className="om-link" href={value} target="_blank" rel="noopener noreferrer">{t('查看图片')}<Icon name="external" size={13}/></a>}
   </div>
-  if (name === 'file') return <a className="om-link" download={value.name} href={`data:application/octet-stream;base64,${value.data}`}>
-    <Icon name="backup"/>{t('下载原件')} · {value.name}</a>
+  if (name === 'file') {
+    const label = <><Icon name="backup"/>{t('下载原件')} · {value.name}</>
+    return value.blob ? <Attachment className="om-link" t={t} project={project.id} file={value}>{label}</Attachment>
+      : <a className="om-link" download={value.name} href={`data:application/octet-stream;base64,${value.data}`}>{label}</a>
+  }
   if (name === 'tags') return <div><Tags tags={value}/></div>
   if (name === 'table') return <TablePreview t={t} table={value}/>
   if (name === 'data') return <pre className="om-copy om-code">{JSON.stringify(value,null,2)}</pre>
@@ -866,7 +875,7 @@ function DetailFields({ t, item, project, citation, selected, toggle, bring, qui
         </div>
         {edit === name && editable ? <QuickEdit {...{t,quick,project}} record={item}
           saved={() => { setFragment(null); afterEdit() }}/>
-          : <SourceValue {...{t,item,name,value}} highlight={focus ? citation : null}
+          : <SourceValue {...{t,item,name,value,project}} highlight={focus ? citation : null}
             select={range => setFragment(range && { name, ...range })}/>}
         {excerpt && <div className="ob-flex om-quote">
           <span className="ob-grow">{t('选区')} · {value.slice(excerpt.start,excerpt.end).slice(0,64)}</span>

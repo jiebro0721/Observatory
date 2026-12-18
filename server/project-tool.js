@@ -3,6 +3,7 @@ import { builtins, arrange, reviseLayout, check, text, fields } from './layout.j
 import { projectedPosition } from './board-layout.js'
 import { hasWriting } from './template-plan.js'
 import { budgetView } from './budget.js'
+import { sourceValue } from './attachments.js'
 
 export const toolName = 'observatory_project'
 const string = { type:'string' }
@@ -102,7 +103,11 @@ export function createProjectTool(desk,routines,ticket,authorize,finish){
         check(Number.isSafeInteger(offset)&&offset>=0)
         const matches=p.records.filter(r=>(!input.record||input.record===r.id) &&
           (!q||[r.title,r.channel,r.text,r.author,r.url,r.tags,...Object.values(r.values??{})].join(' ').toLowerCase().includes(q))).sort((a,b)=>b.updated-a.updated)
-        return {project:p.id,total:matches.length,offset,records:matches.slice(offset,offset+12).map(r=>recordView(r,!!input.record))}
+        const records=matches.slice(offset,offset+12).map(r=>{
+          const view=recordView(r,!!input.record)
+          return input.record?sourceValue(desk.catalog,p.id,view):view
+        })
+        return {project:p.id,total:matches.length,offset,records}
       }
       check(p.id===input.project,'请指定完整工程编号')
       if(action==='begin'){
@@ -142,7 +147,7 @@ export function createProjectTool(desk,routines,ticket,authorize,finish){
       }else if(action==='design'){
         check(input.revision===p.revision,'面板已更新，请重新读取 current')
         check(input.component && Object.keys(input.component).every(k=>Object.hasOwn(component.properties,k)),'请提交新的组件设计')
-        const instance=desk.design(p.id,p.revision,input.component)
+        const instance=desk.design(p.id,p.revision,input.component,run.id)
         return {project:p.id,revision:desk.get(p.id).revision,runId:run.id,widgetId:instance.id}
       }else if(action==='finish'){
         check(input.failed===undefined || typeof input.failed==='boolean','failed 需要布尔值')
@@ -151,7 +156,7 @@ export function createProjectTool(desk,routines,ticket,authorize,finish){
         Object.assign(run,{status:input.failed||paused?'failed':'completed',ended:desk.now(),
           summary:text(input.summary??(paused?'等待用户澄清，已暂停后续任务。':''),4000)})
       }else throw new Error('不支持的工程操作')
-      const saved=desk.save(p)
+      const saved=desk.save(p,run)
       if(action==='finish')finish(run.status==='completed')
       return {project:p.id,revision:saved.revision,runId:run.id,status:run.status,limits:run.limits,counts:run.counts,...(report?{report}:{}),
         added:run.added,updated:run.updated}

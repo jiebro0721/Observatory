@@ -1,7 +1,9 @@
 import { cleanDesign } from '../server/design.js'
 import { Icon } from './icons.jsx'
 import { useInspector } from './inspector.js'
-import { inputLimit } from './material-model.js'
+import { inputLimit, isInline } from './material-model.js'
+import { imageRef } from '../server/attachment-ref.js'
+import { Attachment } from './attachments.js'
 import { canInteract, chooseActions, editValue, fieldValue, performActions } from './design-interaction.js'
 import { actionLabels, fieldLabels, nodeName } from './design-model.js'
 
@@ -11,9 +13,9 @@ const directions={horizontal:[0,50,100,50],vertical:[50,0,50,100],rising:[0,100,
 const handles=['nw','n','ne','e','se','s','sw','w']
 const fieldName=(t,fields,key)=>fields?.find(f=>`values.${f.id}`===key)?.name || (fieldLabels[key] ? t(fieldLabels[key]) : key.slice(7))
 
-function Picture({t,src,fit,sample,reading}) {
+function Picture({t,src,fit,sample,reading,projectId}) {
   const [state,setState]=React.useState('closed')
-  const embedded=typeof src==='string' && /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/i.test(src)
+  const embedded=isInline(src)
   let url
   if (!embedded && src && src.length<=8192) {
     try {
@@ -32,6 +34,7 @@ function Picture({t,src,fit,sample,reading}) {
   if (sample || (!url && !embedded) || (embedded && state==='failed')) {
     return <div className="od-picture"><Icon name="image" size={24}/><span>{t('图片')}</span></div>
   }
+  if (imageRef(src)) return <Attachment image={src} project={projectId} reading={reading} t={t} alt={t('图片')} style={{objectFit:fit}}/>
   // A design cannot supply a URL. As on a built-in card, only the reader can
   // opt in to loading the current record's remote picture, never an action.
   if (reading && url && state!==src) return <div className="od-picture"><Icon name="image"/><span>{url.hostname}</span></div>
@@ -60,7 +63,8 @@ function Slot({t,node,live,fields}) {
   const boolean=fields?.some(f=>f.type==='boolean' && `values.${f.id}`===node.field)
   // Keep the editable preview a prefix so selection offsets match the source.
   // In reading mode the slot scrolls in place and must contain the whole field.
-  const display=node.field==='image' && value.startsWith('data:') ? t('内嵌图片')
+  const local=node.field==='image' && isInline(value)
+  const display=local ? t('内嵌图片')
     : boolean && value ? t(value==='true'?'是':'否') : live.reading ? value : value.slice(0,4096).replace(/[\uD800-\uDBFF]$/,'')
   const edit=event=>{ stop(event); if (!event.target.closest('button')) live.edit(node.field,event.currentTarget) }
   function selectText(e) {
@@ -73,9 +77,9 @@ function Slot({t,node,live,fields}) {
     }
   }
   return <div className="od-slot" title={live.reading?undefined:display.slice(0,500)} data-field={node.field}
-    onDoubleClick={live.edit?edit:undefined}>
+    onDoubleClick={live.edit&&!local?edit:undefined}>
     <span className="od-copy" data-empty={!display} onMouseUp={live.quote?selectText:undefined}>{display||name}</span>
-    <FieldTools {...{t,name}} field={node.field} edit={live.edit} quote={value&&live.quote}/>
+    <FieldTools {...{t,name}} field={node.field} edit={!local&&live.edit} quote={value&&live.quote}/>
   </div>
 }
 
@@ -102,7 +106,7 @@ function Content({node,t,live,fields}) {
     case 'field': return <Slot {...{node,t,live,fields}}/>
     case 'text': return <span className="od-copy">{node.text}</span>
     case 'image': return <><Picture key={live?.record.image?.startsWith('data:')?'embedded':live?.record.image}
-      src={live?.record.image} t={t} fit={node.fit} sample={live?.sample?'preview':!live} reading={live?.reading}/>
+      src={live?.record.image} projectId={live?.projectId} t={t} fit={node.fit} sample={live?.sample?'preview':!live} reading={live?.reading}/>
       {live?.record.image && <FieldTools t={t} name={t('图片')} field="image" quote={live.quote}/>}</>
     case 'button': case 'switch': return <Control {...{node,t,live}}/>
     case 'line': {
@@ -218,7 +222,7 @@ export function EditValue({t,record,fields,field,onEdit,close,sample,trigger}) {
     popover="manual" ref={panel}>{editor}</div>
 }
 
-function Card({t,design,record,fields,readOnly,reading,disabled,onEdit,onAction,open,sample,quote,mayLeaveField}) {
+function Card({t,design,record,projectId,fields,readOnly,reading,disabled,onEdit,onAction,open,sample,quote,mayLeaveField}) {
   const [hidden,setHidden]=React.useState(()=>new Set(design.nodes.filter(n=>n.hidden).map(n=>n.id)))
   const [switches,setSwitches]=React.useState({})
   const [editing,setEditing]=React.useState('')
@@ -265,7 +269,7 @@ function Card({t,design,record,fields,readOnly,reading,disabled,onEdit,onAction,
     trigger.current=button
     setEditing(field)
   } : null
-  const live={record,hidden,checked,locked,busy,run,edit,sample,reading,quote:!reading && !readOnly && quote}
+  const live={record,projectId,hidden,checked,locked,busy,run,edit,sample,reading,quote:!reading && !readOnly && quote}
   return <div className="od-card" aria-busy={busy}>
     <DesignSurface {...{design,t,fields,live}}/>
     {edit && editing && <EditValue key={editing} {...{t,record,fields,onEdit,sample,trigger}} field={editing} close={()=>setEditing('')}/>}

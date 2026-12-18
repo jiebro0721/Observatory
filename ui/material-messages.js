@@ -1,4 +1,11 @@
 export const materialsEnglish = {
+  '附件加载失败，重试':'Could not load attachment. Retry',
+  '无法显示本地图片':'Local image unavailable',
+  '本地附件缺失或损坏，请先恢复备份':'A local attachment is missing or damaged. Restore a backup first.',
+  '备份校验失败，请检查工程库':'Backup verification failed. Check the project catalog.',
+  '资料历史格式无效，请检查工程库':'Invalid record history. Check the project catalog.',
+  '整库备份包含工程、附件、对话关联和个人库。工程 JSON 副本不含附件原件。DSH 自动化任务单独保存。':'A full backup includes projects, attachments, chat links and your library. Project JSON copies omit attachment originals. DSH automations are stored separately.',
+  '暂时无法启动任务，请检查工程库目录是否可写。':'Cannot start this task. Check that the project catalog directory is writable.',
   '更多':'More', '详情':'Details', '字段操作':'Field actions',
   '匹配':'Matches', '筛选范围外仍选中':'Selected outside filter', '尚未展开':'Not yet shown', '仅保留匹配项':'Keep matches only',
   '其中有':'Includes', '条资料未显示在当前列表中。':'records not shown in this list.',

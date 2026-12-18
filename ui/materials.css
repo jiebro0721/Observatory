@@ -138,6 +138,7 @@
 .obv .om-copy {white-space:pre-wrap;word-break:break-word;line-height:1.8;user-select:text;overflow-wrap:anywhere;min-width:0}
 .obv .om-code {font-family:ui-monospace,monospace;font-size:12px;line-height:1.7}
 .obv .om-photo {display:block;max-width:100%;max-height:50vh;border-radius:9px;object-fit:contain;margin:auto}
+.obv .om-loading {display:grid;place-items:center;min-height:24px;text-align:center}
 .obv .om-link {color:var(--ob-accent);user-select:text;text-decoration:underline;text-underline-offset:3px}
 .obv .om-link svg {margin-inline:4px}
 .obv .om-quote {padding:6px 10px;font-size:12px;background:var(--ob-tint);position:sticky;bottom:54px}

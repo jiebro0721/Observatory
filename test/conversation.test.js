@@ -269,6 +269,87 @@ test('整理限制只收紧当前任务，不可由额外指令扩大，也不�
   assert.deepEqual(desk.get(p.id).layout,p.layout)
 })
 
+test('范围回归：空白与联网否定分开，数量限定保留预算，否定保留位置允许重排',async t=>{
+  const {session,desk,guards}=fixture(t),chat=session('scope')
+  for(const [command,online] of [
+    ['new 不需要联网，只整理已有资料',false],['new 不要做成空白工程，搜集三条',true],
+    ['new 别做成空白画板，先搜集几条',true],['search 不用搜索太多，先收 3 条',true],
+    ['update 请确保“不联网”',false],['search 搜集离线地图资料',true],
+  ]){
+    const target=await chat.queue(command),cur=await chat.call('current')
+    assert.ok(cur.widgets.length>0,command)
+    assert.equal(!!cur.budget,online,command)
+    assert.equal(cur.actions.includes('collect'),online,command)
+    assert.equal(cur.actions.includes('limits'),online,command)
+    const denial=guardCall(guards,chat,'web_search',{queries:['test']})
+    if(online)assert.equal(denial,undefined)
+    else {
+      assert.match(denial,/没有联网/)
+      assert.equal(chat.invoke('extend').kind,'error')
+      await assert.rejects(chat.call('collect',{...target,items:[]}),/未授权/)
+    }
+    await chat.call('finish',target)
+  }
+  for(const prompt of ['不要保留手动位置，全部重排','不用保留手动位置，按主题排']){
+    const target=await chat.queue('organize '+prompt),cur=await chat.call('current')
+    assert.ok(cur.widgets.every(w=>!w.fixed))
+    const widgets=cur.widgets.map(({id})=>({id}))
+    const x=cur.widgets[0].x+10
+    widgets[0].x=x
+    await chat.call('layout',{...target,revision:cur.revision,columns:cur.columns,widgets,reason:'移动'})
+    assert.equal(desk.get(target.project).layout.widgets[0].x,x)
+    await chat.call('finish',target)
+  }
+})
+
+test('省略要求沿用已保存的空白或离线目标；另发明确要求才恢复任务基线',async t=>{
+  const {session,desk}=fixture(t),chat=session('fallback')
+  for(const goal of ['只建空白工程','请勿联网']){
+    const p=desk.create({goal})
+    desk.bind(chat.id,p.id)
+    for(const task of ['search','update',`new --project ${p.id} --request fallback-${p.id}`]){
+      const target=await chat.queue(task),cur=await chat.call('current')
+      assert.equal(cur.budget,undefined)
+      assert.ok(!cur.actions.includes('collect'))
+      assert.equal(desk.get(p.id).runs[0].prompt,goal)
+      await chat.call('finish',target)
+    }
+    const target=await chat.queue('search 先搜三条')
+    assert.ok((await chat.call('current')).actions.includes('collect'))
+    await chat.call('finish',target)
+  }
+})
+
+test('历史预算不凌驾于原任务范围，续搜预检失败不写入，提交前中断不悬挂',async t=>{
+  const {session,desk}=fixture(t),chat=session('legacy-scope')
+  const p=desk.create({title:'旧工程'})
+  desk.bind(chat.id,p.id)
+  await chat.enable()
+  function prior(prompt){
+    desk.start(p.id,chat.id,prompt,undefined,{task:'new',active:true})
+    const stored=desk.get(p.id)
+    Object.assign(stored.runs[0],{status:'completed',ended:desk.now()})
+    desk.save(stored)
+    return desk.get(p.id)
+  }
+  for(const prompt of ['不想联网','只建空白工程','请勿联网，同时联网搜索']){
+    const before=prior(prompt)
+    assert.match(chat.invoke('extend').text,/不允许续搜|范围.*矛盾/)
+    assert.deepEqual(desk.get(p.id),before)
+    assert.equal(chat.inbox.length,0)
+  }
+  prior('不用搜索太多，先收 3 条')
+  const original=desk.extendBudget.bind(desk),controller=new AbortController()
+  desk.extendBudget=(...args)=>{
+    const run=original(...args)
+    controller.abort()
+    return run
+  }
+  assert.equal(chat.invoke('extend',{signal:controller.signal}).kind,'error')
+  assert.equal(desk.get(p.id).runs[0].status,'failed')
+  assert.equal(chat.inbox.length,0)
+})
+
 test('一个 new 轮次能搜索、收录、按已核实资料创建分组并排版；不借机改写既有绑定',async t=>{
   const {session,desk}=fixture(t)
   const chat=session('combined'),target=await chat.queue('new 官方教程')

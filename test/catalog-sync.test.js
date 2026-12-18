@@ -36,7 +36,7 @@ function retained(file, reason) {
     .map(name => join(dirname(file), name))
 }
 
-test('既有 v1 索引无需迁移，反复读取令牌不写文件，重开后旧令牌失效', t => {
+test('v1 仅升级一次并留独立快照，反复读令牌和重开都不写库，旧令牌失效', t => {
   const { root, file, sql, open } = profile(t)
   sql.exec(`
     CREATE TABLE projects (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, document TEXT NOT NULL) STRICT;
@@ -47,8 +47,16 @@ test('既有 v1 索引无需迁移，反复读取令牌不写文件，重开后�
     PRAGMA application_id = 0x4f425356;
     PRAGMA user_version = 1;`)
   sql.prepare('INSERT INTO projects VALUES (?, ?, ?)').run(project.id, project.code, JSON.stringify(project))
-  const original = readFileSync(file)
   const db = open()
+  assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 2)
+  const backups = join(root, 'backups'), [name] = readdirSync(backups)
+  assert.match(name, /^catalog-v1-before-upgrade-.*\.sqlite$/)
+  const saved = new DatabaseSync(join(backups, name), { readOnly:true })
+  try {
+    assert.equal(saved.prepare('PRAGMA user_version').get().user_version, 1)
+    assert.equal(saved.prepare('SELECT document FROM projects').get().document, JSON.stringify(project))
+  } finally { saved.close() }
+  const original = readFileSync(file)
   const files = () => readdirSync(root, { recursive: true }).sort().map(name =>
     [name, statSync(join(root, name), { bigint: true }).mtimeNs])
   const before = files()
@@ -62,6 +70,7 @@ test('既有 v1 索引无需迁移，反复读取令牌不写文件，重开后�
   assert.notEqual(reopened.syncToken(), token)
   assert.deepEqual(reopened.get(project.id), project)
   assert.deepEqual(readFileSync(file), original)
+  assert.deepEqual(readdirSync(backups), [name])
 })
 
 test('工程、库和绑定每次提交都更新本连接与另一连接的令牌，查询和备份保持不变', t => {
@@ -276,6 +285,25 @@ test('读取、暂存、保留原件、发布任一环节出现 I/O 错误时，
   }
   open().close()
   assert.deepEqual(JSON.parse(readFileSync(projectFile)), project)
+})
+
+test('批量检查后若其他程序修改旧副本，逐份修复时不覆盖新内容',t=>{
+  const {projectFile,open}=profile(t)
+  const db=open()
+  db.create(project)
+  db.close()
+  writeFileSync(projectFile,'broken')
+  let times=0
+  const read=fs.readFileSync
+  const stub=t.mock.method(fs,'readFileSync',(path,...args)=>{
+    if(path===projectFile && ++times===2)writeFileSync(projectFile,'外部刚刚修改')
+    return read(path,...args)
+  })
+  try {
+    syncBuiltinESMExports()
+    assert.throws(open,/副本已被其他程序修改/)
+  } finally {stub.mock.restore();syncBuiltinESMExports()}
+  assert.equal(readFileSync(projectFile,'utf8'),'外部刚刚修改')
 })
 
 test('当前进程新建事务提交失败后保留 uncommitted 文件，并允许同 ID 重试', t => {

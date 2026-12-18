@@ -49,6 +49,14 @@ function elapsed(run, now) {
   return Math.min(limits.minutes * minute, elapsedMs + current)
 }
 
+// An interrupted segment ends at its last recorded activity, not at reopen.
+// Retain prior segments and reservations; a queued continuation never ticked.
+export function freezeBudget(run) {
+  if (run.budget?.activeAt == null) return
+  run.budget.elapsedMs = elapsed(run, run.ended)
+  run.budget.activeAt = null
+}
+
 export function budgetView(run, now = Date.now()) {
   if (!run?.budget) return
   const { tier, limits, used } = run.budget

@@ -1,3 +1,19 @@
+// Only error views opt into these server formats. Captured names and IDs are
+// parameters, never translation keys (even if a field is named “标题”).
+const errorFormats = [
+  [/^请检查「(?<field>[^\r\n]{1,48})」的值$/, '请检查「{field}」的值'],
+  [/^渠道 (?<channel>[^\r\n]{1,256}) 重复设置了上限$/, '渠道 {channel} 重复设置了上限'],
+  [/^工程关联保存失败，未能确认撤销。请在 DSH 自动化中检查任务 (?<id>\S{1,256})$/, '工程关联保存失败，未能确认撤销。请在 DSH 自动化中检查任务 {id}'],
+]
+
+export function translateError(message, translate) {
+  for (const [pattern, key] of errorFormats) {
+    const match = pattern.exec(message)
+    if (match) return translate(key, match.groups)
+  }
+  return message
+}
+
 export const workbenchEnglish = {
   '其他窗口已修改工程。请复制需要保留的输入，取消编辑后重新读取。':'Another window changed this project. Copy your edits, cancel editing and reload.',
   '任务进行中':'Task in progress','先选择一项任务':'Choose a task first','请先在工程设置中允许创建组件':'Enable widget creation in project settings first',
@@ -173,7 +189,6 @@ export const workbenchEnglish = {
 
   // Backups, linked chats and archiving
   '工程、组件与面板模板保存在本机。升级插件会保留这里的数据。': 'Projects, widgets and panel templates stay on this device through plugin updates.',
-  '备份包含工程、对话关联和个人库。DSH 自动化任务单独保存。': 'Backups include projects, chat links and your library. DSH automations are stored separately.',
   '创建本地备份': 'Create local backup',
   '备份已保存': 'Backup saved',
   '关联对话': 'Linked chats',
@@ -200,7 +215,25 @@ export const workbenchEnglish = {
   '子 Agent 不继承观测站权限': 'Subagents do not inherit access to Observatory.',
   '请使用 DSH 原生 /ob 命令提交任务': 'Use the native DSH /ob command to submit a task.',
   '此请求已用于另一项操作，请重新提交。': 'This request was already used for another action. Submit it again.',
+  '原任务未完成或已停止，请检查工程记录。': 'The original task did not finish or was stopped. Check the project history.',
+  '对话状态已变化，请重新核对。': 'The chat status changed. Check it again.',
+  '本次任务的范围要求相互矛盾，请改写后重新提交。本次均未执行。': 'The scope instructions conflict. Revise and resubmit the request. No tasks ran.',
+  '原任务要求不允许续搜，请明确搜索范围后重新提交搜集任务。': 'The original instructions do not allow further searches. Specify the search scope and submit a new collection task.',
+  '原任务的执行实例已退出或不在当前工程库，本轮已中断，未自动重试。': 'The original task runner exited or is not connected to this project library. The run was interrupted and was not retried automatically.',
+  '当前任务未授权此操作': 'This task does not allow this action.',
+  '工程未允许 Agent 创建新组件': 'This project does not allow the Agent to create widgets.',
   '命令已取消。': 'Command canceled.',
+
+  // Search budget validation (settings require positive values; extensions can include zero).
+  '请选择搜索预算档位': 'Choose a search budget tier.',
+  '搜索查询数必须是 1 至 1000 的整数': 'Enter a whole number from 1 to 1,000 for search queries.',
+  '原文访问数必须是 1 至 5000 的整数': 'Enter a whole number from 1 to 5,000 for page fetches.',
+  '搜索时长（分钟）必须是 1 至 1440 的整数': 'Enter a whole number from 1 to 1,440 for search time in minutes.',
+  '搜索查询数必须是 0 至 1000 的整数': 'Add 0 to 1,000 search queries in whole numbers.',
+  '原文访问数必须是 0 至 5000 的整数': 'Add 0 to 5,000 page fetches in whole numbers.',
+  '搜索时长（分钟）必须是 0 至 1440 的整数': 'Add 0 to 1,440 whole minutes of search time.',
+  '至少追加一项搜索预算': 'Increase at least one search limit.',
+  '累计搜索预算过大': 'The total search budget is too large.',
 
   // Alerts from project requests
   '暂时无法连接观测站，请检查 DSH 后重试': 'Could not reach Observatory. Check DSH and try again.',
@@ -261,7 +294,8 @@ export const workbenchEnglish = {
   '请先将组件移到已有画板': 'Move the widget to an existing board first.',
   '请检查组件的位置、尺寸和层级': 'Check the widget’s position, size and layer.',
   '请检查组件的显示设置': 'Check the widget’s display settings.',
-  '请检查组件分组和画板编号': 'Check the widget group and board ID.',
+  '请检查组件分组': 'Check the widget group.',
+  '请使用当前共享画板': 'Use the current shared board.',
   '请检查组件设置': 'Check the widget settings.',
   '请检查组件绑定的工程资料': 'Check the project records linked to the widget.',
   '只有路径图可以设置节点和连线': 'Only paths support nodes and connections.',
@@ -282,10 +316,19 @@ export const workbenchEnglish = {
   '请填写 18000 字以内的文字': 'Enter up to 18,000 characters.',
   '文件名请填写 1 至 255 个字符': 'Enter a file name of 1 to 255 characters.',
   '资料必须是对象': 'A record must be an object.',
+  '资料写入参数无效': 'Invalid record save parameters.',
   '资料操作参数无效': 'Invalid record action parameters.',
   '未知的资料操作': 'Unknown record action.',
   '未知的批量操作': 'Unknown bulk action.',
   '批量操作状态无效': 'Invalid bulk action state.',
+  '渠道名称必须是文字': 'The channel name must be text.',
+  '发布日期必须是文字': 'The publication date must be text.',
+  '资料编号必须是文字': 'The record ID must be text.',
+  '标题必须是文字': 'The title must be text.',
+  '摘要必须是文字': 'The summary must be text.',
+  '作者必须是文字': 'The author name must be text.',
+  '原件网址必须是文字': 'The source URL must be text.',
+  '图片网址必须是文字': 'The image URL must be text.',
   '渠道名称不能超过 256 个字符': 'Channel names can contain up to 256 characters.',
   '发布日期不能超过 64 个字符': 'Publication dates can contain up to 64 characters.',
   '资料编号不能超过 128 个字符': 'Record IDs can contain up to 128 characters.',
@@ -296,9 +339,12 @@ export const workbenchEnglish = {
   '图片网址不能超过 8192 个字符': 'Image URLs can contain up to 8,192 characters.',
   '找不到资料': 'Record not found.',
   '找不到要编辑的资料': 'The record you were editing is missing.',
+  '请检查「{field}」的值': 'Check the value of “{field}”.',
   '这条原件已在工程中，或内容未发生变化': 'This source is already in the project or its content is unchanged.',
   '该原件网址已有另一条资料': 'Another record uses this source URL.',
   '请提供有效的渠道名称': 'Enter a valid channel name.',
+  '渠道 {channel} 重复设置了上限': 'More than one limit was set for the channel “{channel}”.',
+  '渠道上限必须是按渠道名称填写的对象': 'Provide limits keyed by channel name.',
   '渠道上限必须是 1 至 1000 的整数': 'Enter a whole number from 1 to 1,000 for the channel limit.',
   '发布日期请填写有效的 YYYY-MM-DD 或 ISO 日期时间，也可以留空': 'Use YYYY-MM-DD or an ISO timestamp, or leave the date blank.',
   '请填写资料内容或原件网址': 'Add record details or a source URL.',
@@ -325,6 +371,7 @@ export const workbenchEnglish = {
   'DSH 未预留专用会话': 'DSH did not reserve a dedicated chat.',
   '工程已归档或已有自动化任务': 'This project is archived or already has an automation.',
   '工程关联保存失败，已撤销新建的 DSH 任务': 'Could not link the project. The new DSH task was removed.',
+  '工程关联保存失败，未能确认撤销。请在 DSH 自动化中检查任务 {id}': 'Could not link the project or confirm cancellation. Check task {id} in DSH Automations.',
   '未知自动化操作': 'Unknown automation action.',
   '请先恢复已归档的工程': 'Restore the archived project first.',
   '工程尚未设置自动化任务': 'No automation set for this project.',

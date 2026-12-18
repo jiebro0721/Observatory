@@ -60,17 +60,7 @@ export function readSkill(task) {
   return skill
 }
 
-// These constraints can only narrow an explicit command, never select one.
-export function restrictions(task, prompt) {
-  const blank = task === 'new' && /(?:空白(?:工程|画板|画布|项目)|只(?:创|新)?建(?:一个)?空白|\b(?:empty|blank) (?:project|board|canvas)\b)/i.test(prompt)
-  const offline = blank || /离线|(?:不|别|禁止|无需|取消|跳过)(?:要|用|再|做|进行|允许)?(?:任何)?(?:联网|上网|搜|检索|网搜|初搜)|\b(?:offline|(?:no|never|do not|don't) (?:web |online )?(?:search|browse|internet|network|fetch))\b/i.test(prompt)
-  if (task !== 'organize') return { blank, offline }
-  const noAdd = /(?<![不仅])(?:只|仅仅?)(?:需|要|做|进行)?(?:排版|重排|调整(?:现有|已有)?(?:组件|画板)?的?(?:布局|位置|尺寸))|\b(?:layout only|only (?:rearrange|move|resize))\b/i.test(prompt)
-    || /(?:不(?:要|用|能|可|允许)?|别|禁止|无需)(?:再|额外)?(?:新增|添加|增加|新建|创建)|\b(?:no new (?:widgets?|components?)|(?:do not|don't) (?:add|create))\b/i.test(prompt)
-  const keepPositions = /(?:保留|保持|不(?:要)?(?:改[动变]?|动|调整)|别(?:改|动))(?:我(?:的)?)?(?:(?:当前|原来|原有|已有|现有|手动(?:摆放|设置|调整)?|组件|画板)的?){0,3}(?:位置|坐标|布局)|(?:位置|坐标|布局)(?:保持)?不变/.test(prompt)
-    || /(?:不(?:要|用)?|别|禁止|无需)(?:移动|重排|排版)|\b(?:(?:keep|preserve) (?:the )?(?:manual |current )?(?:positions|layout)|(?:do not|don't) move)\b/i.test(prompt)
-  return { blank, offline, noAdd, keepPositions }
-}
+export { restrictions } from './task-scope.js'
 
 export function permissions(task, design, scheduled = false, { blank, offline, noAdd, keepPositions } = {}) {
   const writes = tasks[task].actions.filter(key => !blank && !(offline && ['limits','collect'].includes(key))

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { lstatSync, mkdirSync } from 'node:fs'
 import { Catalog } from './catalog.js'
+import { RunLifecycle } from './run-lifecycle.js'
 import { projectedPosition, sharedLayout, starterLayout } from './board-layout.js'
 import { applyRecords, normalizeLimits } from './records.js'
 import { budgetView, extendSearchBudget, newBudget, normalizeBudget, spendBudget } from './budget.js'
@@ -17,6 +18,7 @@ function preview(p) {
   const running=p.runs.find(r=>r.status==='running')
   return {...identity(p),revision:p.revision,updated:p.updated,created:p.created,pinned:p.pinned,archived:p.archived,
     group:p.group,goal:p.goal.slice(0,220),origin:p.origin,count:p.records.length,unread:p.records.filter(x=>x.unread).length,
+    ...(p.runs[0]?.interrupted && {interrupted:true}),
     latest:newest?.title,channel:newest?.channel,summary:p.runs[0]?.summary?.slice(0,200),status:running?.status??p.runs[0]?.status,task:(running??p.runs[0])?.task,
     columns:layout.columns,widgetTitles:layout.widgets.slice(0,3).map(w=>w.title),
     widgets:layout.widgets.slice(0,6).map(x=>x.component?.kind||x.type),scheduled:p.routine?.active,scheduledAt:p.routine?.scheduledAt}
@@ -44,12 +46,18 @@ function addRun(p,sid,now,prompt,limits){
 }
 
 export class Workbench {
+  #runs
   constructor(root, now=Date.now) {
     this.catalog=new Catalog(root)
     this.now=now
     this.notices=new Map()
+    try {this.#runs=new RunLifecycle(this.catalog)}
+    catch(error){this.catalog.close();throw error}
   }
-  close(){this.notices.clear();this.catalog.close()}
+  close(){
+    this.notices.clear()
+    try {this.#runs.close()} finally {this.catalog.close()}
+  }
   workspace(){
     const path=join(this.catalog.root,'观测站')
     mkdirSync(path,{recursive:true,mode:0o700})
@@ -109,7 +117,13 @@ export class Workbench {
     const value=this.notices.get(sid)
     return value && this.now()-value.at<60000?value:null
   }
-  save(p){return this.catalog.save({...projectData(p),updated:this.now()},p.revision)}
+  save(p,run){
+    const updated=this.now()
+    if(run?.status==='running')run.lastActivityAt=updated
+    const saved=this.catalog.save({...projectData(p),updated},p.revision)
+    this.#runs.committed(saved)
+    return saved
+  }
   library(){return currentLibrary(this.catalog.library())}
   create({goal='',title='',template,origin='manual',limits,budget}={}){
     goal=text(goal,16000)
@@ -117,7 +131,7 @@ export class Workbench {
     check(title,'请填写工程名称或目标')
     const library=this.library(), now=this.now()
     let id=uid()
-    const codes=new Set(this.catalog.list().map(p=>p.code))
+    const codes=new Set(this.catalog.codes())
     while(codes.has(codeOf(id)))id=uid()
     return this.catalog.create({schema:1,id,code:codeOf(id),title,goal:goal||title,created:now,updated:now,
       revision:1,origin,group:'',instructions:'',archived:false,pinned:false,limits:normalizeLimits(limits),budget:normalizeBudget(budget),
@@ -132,8 +146,7 @@ export class Workbench {
     if(meta.requestId)run.requestId=text(meta.requestId,128,true)
     if(meta.deliveryId&&run.routine)run.deliveryId=text(meta.deliveryId,256,true)
     if(meta.search!==false&&['new','search','update'].includes(run.task))run.budget=newBudget(p.budget,meta.active?run.started:null)
-    this.save(p)
-    return run
+    return this.#runs.start(run,()=>this.save(p))
   }
   budgetRun(id,sid,runId){
     const p=this.current(sid)
@@ -154,14 +167,14 @@ export class Workbench {
     const view=spendBudget(run,name,args,this.now())
     // The catalog compares revisions under its writer lock. A concurrent edit
     // must reject this dispatch rather than accepting a stale reservation.
-    this.save(p)
+    this.save(p,run)
     return {...view,reservation:{project:id,runId,key,amount:view.used[key]-before}}
   }
   refundBudget({project,runId,key,amount}){
-    const p=this.get(project),used=p.runs.find(r=>r.id===runId)?.budget?.used
+    const p=this.get(project),run=p.runs.find(r=>r.id===runId),used=run?.budget?.used
     check(used&&Number.isSafeInteger(amount)&&amount>0&&used[key]>=amount,'找不到本次搜索预留额度')
     used[key]-=amount
-    this.save(p)
+    this.save(p,run)
   }
   extendBudget(id,sid,increment,activeRunId){
     if(activeRunId!=null){
@@ -181,8 +194,7 @@ export class Workbench {
     // Continue collecting only; a finished new/update must not regrant its
     // initialization, design or layout privileges.
     Object.assign(run,{task:'search',continuedFrom:prior.id,counts:{...prior.counts},budget:extendSearchBudget(prior,increment,now)})
-    this.save(p)
-    return run
+    return this.#runs.start(run,()=>this.save(p))
   }
   fail(project,runId,message){
     const p=this.get(project), r=p.runs.find(x=>x.id===runId)
@@ -192,7 +204,7 @@ export class Workbench {
     }
   }
   overview(){
-    const projects=this.catalog.list().map(preview).sort((a,b)=>+b.pinned-+a.pinned || b.updated-a.updated)
+    const projects=this.catalog.previews(preview).sort((a,b)=>+b.pinned-+a.pinned || b.updated-a.updated)
     return {projects,library:this.library(),root:this.catalog.root}
   }
   details(id){
@@ -230,7 +242,7 @@ export class Workbench {
   }
   // Only the scoped tool calls this entry. A proposal cannot supply an existing
   // component ID, a target project binding, other instances or extra permissions.
-  design(id,revision,component){
+  design(id,revision,component,runId){
     const p=this.get(id),lib=this.library(),now=this.now()
     check(!p.archived&&p.allowAgentComponents===true,'工程未允许 Agent 创建新组件')
     check(p.revision===revision,'工程已更新，请重新读取后再保存')
@@ -244,6 +256,8 @@ export class Workbench {
     const next=arrange(p,{...p.layout,widgets:[...p.layout.widgets.map(({id})=>({id})),addition]},lib)
     reviseLayout(p,next,`创建组件「${result.title}」`,'agent',now)
     p.updated=now
+    const run=runId&&p.runs.find(r=>r.id===runId)
+    if(run?.status==='running')run.lastActivityAt=now
     return this.catalog.saveDesign(p,lib).layout.widgets.at(-1)
   }
   libraryChange(p){
@@ -286,6 +300,7 @@ export class Workbench {
       case 'library.transfer':return this.transfer(input)
       case 'home':return this.overview()
       case 'project':return this.details(project)
+      case 'attachment':return this.catalog.attachment(project,input.blob)
       case 'workspace':return this.workspace()
       case 'binding':{const cur=this.current(sessionId);return cur?identity(cur):null}
       case 'bind':{

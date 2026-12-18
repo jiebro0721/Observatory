@@ -122,10 +122,11 @@ function execute(desk, access, { agent, signal, rawInput }, first) {
       return panel(current,`${label(current)}已收到这次任务，可在工程内查看进度。`,{runId:prior.id})
     }
     // Validate every step and its private guide before mutating any project.
-    const [step, ...rest] = steps.map(item => ({...item,skill:access.skill(item.task)}))
+    const [step, ...rest] = steps.map((item,i) => ({...item,
+      scope:restrictions(item.task,item.prompt,!batch[i].body),skill:access.skill(item.task)}))
     check(typeof agent.followup === 'function', '当前对话无法给 Agent 排队')
     const project = creating ? desk.create({ goal: prompt, origin: 'command',
-      ...(restrictions(action,prompt).blank && {template:'blank'}) }) : current
+      ...(step.scope.blank && {template:'blank'}) }) : current
     if (creating) desk.bind(sid, project.id)
     const run = access.queue(agent, { ...step, project, signal, requestId: request, rest })
     const suffix = rest.length ? `共 ${steps.length} 步，逐项成功后继续；失败或需澄清时暂停。` : '可在工程内查看进度。'
