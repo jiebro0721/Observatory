@@ -17,8 +17,8 @@ const required = [
   'package.json', 'index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/zh.json', 'locale/en.json',
   'LICENSE', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
   'docs/README.md', 'docs/COMPATIBILITY.md', 'docs/REFERENCES.md', 'docs/GUIDE.md', 'docs/QUICKSTART.md', 'docs/TESTING.md',
-  'docs/assets/watch-before.png', 'docs/assets/watch-after.png', 'docs/assets/watch-after-detail.png',
-  'docs/assets/watch-after-bottom.png', 'docs/assets/watch-sources.png', 'docs/assets/watch-runs.png',
+  'docs/assets/observatory.svg', 'docs/assets/watch-before.png', 'docs/assets/watch-after.png',
+  'docs/assets/watch-board.png', 'docs/assets/watch-sources.png', 'docs/assets/watch-runs.png',
   ...readdirSync('server').filter(name => name.endsWith('.js')).map(name => `server/${name}`),
   ...Object.keys(tasks).map(name => `skills/${name}/SKILL.md`),
   ...Object.keys(guideTopics).map(name => `skills/shared/${name}.md`),
@@ -48,4 +48,4 @@ for (const path of required.filter(path => path.endsWith('.md'))) {
   }
 }
 assert.deepEqual(assets, new Set(required.filter(path => path.startsWith('docs/assets/'))), 'Unreferenced documentation asset')
-console.log(`${bundle.name}@${bundle.version} · ${files.size} files · ${Object.keys(tasks).length} task guides · ${Object.keys(guideTopics).length} shared guides · ${commands.length} commands · ${assets.size} screenshots · package links checked`)
+console.log(`${bundle.name}@${bundle.version} · ${files.size} files · ${Object.keys(tasks).length} task guides · ${Object.keys(guideTopics).length} shared guides · ${commands.length} commands · ${assets.size} documentation assets · package links checked`)

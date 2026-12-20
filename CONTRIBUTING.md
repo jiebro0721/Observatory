@@ -2,11 +2,13 @@
 
 ## 试用与反馈
 
-初次使用请看[快速上手](./docs/QUICKSTART.md)，按功能查阅请看[文档索引](./docs/README.md)。验证功能请用[本版验收清单](./docs/TESTING.md)，仍在使用 `v0.3.0` 请用[旧版清单](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/TESTING.md)。[报告故障](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml)或[反馈使用体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)时，请标明 DSH 完整版本和观测站标签或提交号。请用虚构资料复现，公开讨论中不要附工程库、完整日志、密钥、附件或真实对话。
+不写代码也可以参与。先用[五分钟试用清单](./docs/TESTING.md#先试这五步)检查本地功能，或按[快速上手](./docs/QUICKSTART.md)走一遍搜集、整理和排版。旧版请用对应的[历史清单](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/TESTING.md)。
+
+[报告故障](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml)或[反馈使用体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)时，写清 DSH 完整版本、观测站标签或提交号、操作步骤和实际结果。请用虚构资料复现，公开讨论中不要附工程库、完整日志、密钥、附件或真实对话。
 
 ## 从源码开发
 
-准备 Git、Node.js 24 或更新版本与 npm。`main` 是滚动更新的开发分支。只想试用请看[直接安装](./README.md#安装)。要复现 0.4.0 的[四条资料示例](https://github.com/jiebro0721/Observatory/blob/bc9c41024d9cea2cbda2120e0bed60b1eef02572/docs/QUICKSTART.md)，可在新克隆的目录里、安装依赖前执行 `git switch --detach bc9c410`。更早的开发快照见[历史文档](#历史文档)。复现发布版则换成已发布的标签。
+准备 Git、Node.js 24 或更新版本与 npm。以下命令使用 `main`。要复现以前的版本，请在 `npm ci` 前切换到对应的标签或[历史提交](#历史文档)。只想使用插件可以[直接安装](./README.md#安装)。
 
 ```sh
 git clone https://github.com/jiebro0721/Observatory.git
@@ -20,7 +22,7 @@ npm run check:package
 
 实机试用前先核对[宿主兼容性和备份](./docs/COMPATIBILITY.md)。**加载服务端时就会检查和升级旧工程库**。使用独立的 DSH 测试 profile，在「插件 → 添加插件」填入仓库根目录的绝对路径，安装后保留这个目录。用 `git rev-parse --short HEAD` 记录实际提交号，不能仅凭包版本判断安装来源。
 
-[历史实机记录](./docs/TESTING.md#实机验收记录)仅覆盖所列构建与操作，不能代替本版验收。后续如获明确授权，仅用 **Command Code DeepSeek V4.1 Flash Fast（latest）** 和新建的独立测试工程验证对话、联网和续搜、精确引用及单次投递。不得带入原工程资料或草稿。首次投递使用投递时的 DSH 默认模型，无法确认模型时跳过；完成后按[试用清单](./docs/TESTING.md#可选涉及模型或联网的验收)清理测试计划与工程。
+[实机记录](./docs/TESTING.md#实机验收记录)只覆盖所列版本和操作。验证模型、联网或计划投递前，先确认服务商、模型、费用和授权。用独立的测试工程，不带入日常资料或草稿。首次投递使用投递时的 DSH 默认模型，无法确认时请跳过。完成后按[试用清单](./docs/TESTING.md#可选涉及模型或联网的验收)清理自己创建的测试计划与工程。
 
 ## 改动放在哪里
 
@@ -49,6 +51,8 @@ npm run check:package
 4. 影响入口、权限或升级行为时，更新手册和[版本记录](./CHANGELOG.md)。请保留已有参考来源和第三方声明。
 
 ## 历史文档
+
+按版本查阅：[0.4.0 的四条资料示例](https://github.com/jiebro0721/Observatory/blob/bc9c41024d9cea2cbda2120e0bed60b1eef02572/docs/QUICKSTART.md) · [0.3.0 使用手册](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/GUIDE.md)。
 
 旧稿固定在阶段性提交 `0920874`，不随 `main` 改写。早期命令、独立画板和任务数量不代表当前实现。查现行行为请用[使用手册](./docs/GUIDE.md)，查版本差异请看[更新记录](./CHANGELOG.md)。
 
