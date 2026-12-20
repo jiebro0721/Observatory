@@ -19,11 +19,12 @@ node_modules/
 /docs/TASKS.md
 /screenshots/
 /docs/assets/*
-!/docs/assets/api-board.png
-!/docs/assets/api-new.png
-!/docs/assets/api-materials.png
-!/docs/assets/api-quotes.png
-!/docs/assets/api-tasks.png
-!/docs/assets/api-weekly.png
+!/docs/assets/watch-board.png
+!/docs/assets/watch-new.png
+!/docs/assets/watch-materials.png
+!/docs/assets/watch-sources.png
+!/docs/assets/watch-custom.png
+!/docs/assets/watch-add.png
+!/docs/assets/watch-detail.png
 # Previously published image, retained for earlier documentation
 !/docs/assets/moon-journal.png

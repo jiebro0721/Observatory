@@ -82,7 +82,9 @@ test('强制终止独立进程后释放锁，按该轮最后活动结算，既�
     desk.extendBudget(id, 'a', {queries:1,fetches:0,minutes:1}, run.id)
     now += 30_000
     desk.chargeBudget(id, 'a', run.id, 'web_fetch', {url:'https://example.org'})
-    process.on('message', () => {})
+    // Keep the worker's Workbench (and its SQLite lease) reachable until
+    // SIGKILL. An idle IPC listener alone only keeps the process alive.
+    process.on('message', () => process.send(desk.get(id).runs.find(r => r.id === run.id).status))
     process.send(run.id)`
   const child = spawn(process.execPath, ['--input-type=module', '-e', worker, root, id], {
     stdio:['ignore','inherit','inherit','ipc'],
@@ -94,6 +96,10 @@ test('强制终止独立进程后释放锁，按该轮最后活动结算，既�
     clock.now = 86_400_000
     const other = open()
     assert.equal(other.get(id).runs[0].status, 'running')
+    const observed = once(child, 'message')
+    child.send('status')
+    const [status] = await observed
+    assert.equal(status, 'running')
     other.bind('b', id)
     live = other.start(id, 'b', '本机任务', undefined, { task:'review' })
     assert.equal(locks().length, 2)
@@ -146,7 +152,9 @@ test('快照恢复到另一目录不继承活动锁；排队的续搜保留已�
 test('工具写入只推进本轮活动时间，用户或其他对话的后续编辑不延长计时', async t => {
   let now = 0
   const { desk, session, edit } = host(t, { now:()=>now })
+  desk.action({action:'sources.save',libraryRevision:desk.library().revision,sources:[{url:'https://example.org/',description:'限本次任务读取'}]})
   const chat = session('chat'), target = await chat.queue('new 测试资料')
+  assert.equal(desk.get(target.project).runs[0].sourcePolicy.entries.length, 1)
   now = 45_000
   await chat.call('collect', { ...target, items:[{ url:'https://example.org', title:'示例' }] })
   now = 86_400_000
@@ -160,6 +168,8 @@ test('工具写入只推进本轮活动时间，用户或其他对话的后续�
     assert.equal(p.pinned, true)
     assert.equal(p.records.length, 1)
     assert.equal(p.runs[0].ended, 45_000)
+    assert.equal(p.runs[0].sourcePolicy.count, 1)
+    assert.equal(p.runs[0].sourcePolicy.entries, undefined)
     assert.equal(budgetView(p.runs[0], now).used.minutes, .75)
   } finally { reopened.close() }
 })

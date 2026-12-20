@@ -7,6 +7,7 @@ import { capturePositions,restorePositions } from './reading-position.js'
 import { taskSession } from './view-state.js'
 import { RunBudget } from './budget.jsx'
 import { taskName,reportsCounts } from './tasks.jsx'
+import { runSources } from './source-model.js'
 import { WidgetBody } from './widget.jsx'
 import { Materials } from './materials.jsx'
 
@@ -82,6 +83,7 @@ function RunSummary({project:p,open,t,recentSession,host,side,sessionId,sessions
         <div className="ob-flex ob-meta"><span>{stamp(run.started)}</span>{run.sessionId&&<span>{runOwner(run,sessionId,host,t)}</span>}</div>
         {(reportsCounts(run.task)||!!(run.added||run.updated))&&<div>{t('新增')} {run.added??0} · {t('更新')} {run.updated??0}</div>}
         {run.explained!=null&&<div>{t('已更新资料说明')} · {run.explained} {t('条资料')}</div>}
+        {(run.sourcePolicy||run.budget||run.outOfScope!=null)&&<div className="ob-meta">{runSources(run,t)}</div>}
         <RunBudget run={run} t={t}/>
         {active&&!!Object.keys(run.counts||{}).length&&<div>{Object.entries(run.counts).map(([k,n])=><span key={k}>{k} {n} / {run.limits?.[k]??'∞'}　</span>)}</div>}
         <div className="ow-prose">{run.interrupted?t(run.summary):run.summary||run.prompt}</div>
@@ -165,6 +167,7 @@ export function Project(props){
       <div className="ow-meta">
         <details className="ow-goal"><summary title={t('工程目标')}><code>{p.code}</code>{!!p.group&&<span>{p.group}</span>}<Icon name="down" size={12}/></summary>
           <div className="ow-pop"><strong>{p.title}</strong><div className="ob-meta">{p.code}{p.group&&' · '+p.group}</div>{p.title!==p.goal&&p.goal&&<div className="ow-prose">{p.goal}</div>}</div></details>
+        <Action name="link" label={t('工程信源')} className="ob-btn ob-quiet ow-linked" onClick={()=>open('sources')}>{t('信源')}</Action>
         <RunSummary {...props}/>
       </div>
       <div className="ow-actions">

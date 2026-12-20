@@ -5,6 +5,8 @@ import { Studio } from './studio.jsx'
 import { Action, statuses, stamp, runOwner } from './project.jsx'
 import { Transfer } from './transfer.jsx'
 import { TaskMenu,taskName,reportsCounts } from './tasks.jsx'
+import { Sources } from './sources.jsx'
+import { runSources } from './source-model.js'
 import { referenceInfo } from './references.js'
 import { MaterialEditor,MaterialDetail } from './materials.jsx'
 import { isInline } from './material-model.js'
@@ -35,6 +37,7 @@ function History({project:p,t,act,readOnly,dirty,sessionId,host}){
       {r.sessionId&&<div className="ob-meta">{runOwner(r,sessionId,host,t)}</div>}
       <p>{r.interrupted?t(r.summary):r.summary||r.prompt}</p>{r.summary&&r.prompt&&r.prompt!==r.summary&&<details><summary>{t('本次任务要求')}</summary>{r.prompt}</details>}
       <RunBudget run={r} t={t}/>
+      {(r.sourcePolicy||r.budget||r.outOfScope!=null)&&<div className="ob-meta">{runSources(r,t)}</div>}
       {r.explained!=null&&<div className="ob-meta">{t('已更新资料说明')} · {r.explained} {t('条资料')}</div>}
       {(reportsCounts(r.task)||!!(r.added||r.updated||r.skipped||r.limited))&&<><div className="ob-meta">{t('新增')} {r.added||0} · {t('更新')} {r.updated||0} · {t('跳过')} {r.skipped||0} · {t('超出上限')} {r.limited||0}</div>
       {Object.keys({...r.limits,...r.counts}).map(k=><span className="ob-badge" key={k}>{k} {r.counts?.[k]||0} / {r.limits?.[k]??'∞'}</span>)}</>}</div>):<div className="ob-meta">{t('还没有运行记录')}</div>}</>}
@@ -47,6 +50,7 @@ function Options({t,project:p,side,sessionId,readOnly,preview,act,choose,open,cl
   return <div className="ob-stack ob-options">
     <div className="ob-meta">{p.title} · {p.code}</div>
     {option('book','全部资料',()=>open('records'))}
+    {option('link','工程信源',()=>open('sources'))}
     {option('clock','运行与改版记录',()=>open('history'))}
     {!readOnly&&<>{option('pin',p.pinned?'取消置顶':'置顶',()=>change('pin'))}
       {option('stack','组件与模板',()=>open('widgets'))}
@@ -139,7 +143,9 @@ export function Dialog(props){
       setConfirm(()=>callback)
     }else callback()
   }
-  const done=mode==='settings'&&modal.fromMenu?()=>open('menu',value):close
+  const returnTo=mode==='sources'&&modal.fromSettings&&!props.readOnly?'settings':
+    (mode==='settings'||mode==='sources')&&modal.fromMenu?'menu':null
+  const done=returnTo?saved=>open(returnTo,value,undefined,mode==='sources'?saved:undefined):close
   const requestClose=()=>leave(done)
   async function insert(type){
     const active=projectFrames(project.layout)
@@ -162,20 +168,22 @@ export function Dialog(props){
   React.useLayoutEffect(()=>{
     if(error||conflict||confirm)dialog.current?.querySelector('.ob-modal-scroll')?.scrollTo({top:0})
   },[error,conflict,confirm])
-  const heading=mode==='record'&&value?'编辑资料':mode==='chat'&&value?.length?'带入对话':headings[mode]
+  const heading=mode==='sources'?(project?'工程信源':'全局信源'):mode==='record'&&value?'编辑资料':mode==='chat'&&value?.length?'带入对话':headings[mode]
   return <dialog ref={dialog} className={'ob-modal'+(studio?' ob-modal-studio':mode==='menu'?' ob-modal-menu':'')} aria-labelledby={title} onCancel={e=>{e.preventDefault();if(confirm)resume();else requestClose()}}>
     <div className="ob-flex ob-modal-head"><h2 id={title} className="ob-grow">{mode==='menu'&&'/ob · '}{t(heading)}</h2><Action name="close" label={t('关闭')} onClick={requestClose}/></div>
     <Alert {...{t,error,dismiss,refresh}}/>
+    {modal.sourcesSaved&&!error&&<div className="ob-discard" role="status">{t('工程信源已保存')}</div>}
     {confirm&&<div className="ob-flex ob-discard" role="alert"><span className="ob-grow">{t('还有内容未保存')}</span><button className="ob-btn ob-quiet" onClick={()=>{setConfirm(null);confirm()}}>{t('放弃草稿')}</button><button className="ob-btn" autoFocus onClick={resume}>{t('继续编辑')}</button></div>}
     <div className="ob-modal-scroll" inert={!!confirm} onSubmitCapture={event=>{if(conflict){event.preventDefault();event.stopPropagation();event.currentTarget.scrollTo({top:0})}}}>
       {conflict&&<Conflict {...props}/>}
       {studio?<Studio {...{library,save,t,project,applyPreset,leave,insert}} parentAlerts onClose={close} initial={mode==='templates'?'templates':'components'}/>:
         mode==='more'?<Options {...props}/>:mode==='menu'?<TaskMenu {...props} initial={value}/>:mode==='chat'?<Chat {...props} value={value}/>:mode==='backup'?<Backup {...props}/>:
+        mode==='sources'?<Sources {...props} close={done} leave={leave}/>:
         mode==='record'?<MaterialEditor {...props} record={value} selected={props.refs}/>:
         mode==='detail'&&project?<MaterialDetail {...props} record={project.records.find(r=>r.id===value.id)??value} selected={props.refs} citation={modal.citation}
           open={(...args)=>leave(()=>open(...args))} place={ids=>leave(()=>props.place(ids))} bring={items=>leave(()=>props.bring(items))}/>:
         mode==='rebind'?<ChangeBinding {...props}/>:mode==='archive'?<Archive {...props}/>:
-        mode==='history'?<History {...props} {...{mode,value,open}}/>:<Forms {...props} {...{mode,value,open}} close={done}/>}
+        mode==='history'?<History {...props} {...{mode,value,open}}/>:<Forms {...props} {...{mode,value}} open={mode==='settings'?(...args)=>leave(()=>open(...args)):open} close={done}/>}
     </div>
   </dialog>
 }

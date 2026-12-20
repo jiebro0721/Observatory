@@ -130,7 +130,7 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
     check(typeof agent.followup === 'function', '当前对话无法给 Agent 排队')
     signal?.throwIfAborted()
     const actions = permissions(task, project.allowAgentComponents, false, scope)
-    const run = continued ?? desk.start(project.id, agent.id, prompt, undefined, { task, requestId, selection, search: !scope.offline })
+    const run = continued ?? desk.start(project.id, agent.id, prompt, undefined, { task, requestId, selection, search: actions.includes('collect') })
     const ticket = { task, project: project.id, runId: run.id, actions, scope, selection, rest, generation: state.generation }
     submit(agent, state, ticket, taskText(task, guide, project, {
       runId: run.id, prompt, actions, scope, selection, continuedFrom: run.continuedFrom, remaining: rest.length,

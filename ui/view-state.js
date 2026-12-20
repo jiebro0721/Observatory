@@ -34,7 +34,12 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const editable=['title','text','author','url','channel','date','image','type','values','tags','data','file','table']
 const settings=['title','group','goal','instructions','limits','allowed','allowAgentComponents','budget']
 export function changesBetween(base,latest,payload){
-  if(payload.action==='settings')return settings.filter(key=>!same(base[key],latest[key]))
+  if(payload.action==='settings'){
+    // Source preferences are a separate partial settings write. Never replay an
+    // old source list over another window's new policy, or vice versa.
+    const fields=payload.sourcePolicy?['sourcePolicy',...settings.filter(key=>Object.hasOwn(payload,key))]:settings
+    return fields.filter(key=>!same(base[key],latest[key]))
+  }
   if(['record','materials.save'].includes(payload.action)&&payload.item.id){
     const before=base.records.find(x=>x.id===payload.item.id),after=latest.records.find(x=>x.id===payload.item.id)
     return editable.filter(key=>!same(before?.[key],after?.[key]))

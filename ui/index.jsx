@@ -9,6 +9,8 @@ import { studioEnglish } from './studio.jsx'
 import { canvasEnglish } from './canvas.jsx'
 import { formEnglish } from './forms.jsx'
 import { translateError,workbenchEnglish } from './messages.js'
+import { sourceEnglish } from './source-english.js'
+import { sourceCatalogEnglish } from './source-catalog-english.js'
 import { Example,exampleEnglish } from './example.jsx'
 import { transferEnglish } from './transfer.jsx'
 import { canMerge,changesBetween,draftKey,loadDrafts,storeDrafts,taskAttempt,taskBlock,taskSessions,ordinarySession,organizeDefault } from './view-state.js'
@@ -28,6 +30,7 @@ import projectCss from './project.css'
 import entriesCss from './entries.css'
 import inspectorCss from './inspector.css'
 import overviewCss from './overview.css'
+import sourceCss from './sources.css'
 
 export const inject=clientInject
 const {useState,useRef,useEffect,useCallback}=React
@@ -122,7 +125,13 @@ function App({host,sessionId,side,request,t}){
         setBinding(data.binding)
         host.updateBinding(sessionId,data.binding)
         if(route.project&&route.mode!=='preview'&&data.binding?.id!==route.project){
-          if(keepTaskForm){setReadError(t('对话关联已变更，请重新选择'));return}
+          if(keepTaskForm){
+            // The requested project and the session binding are independent.
+            // Refresh the original editor's layers, never switch its target.
+            if(data.project?.id===route.project)setPage(data)
+            latestToken.current=null
+            setReadError(t('对话关联已变更，请重新选择'));return
+          }
           update({mode:'list'})
           setNotice(t('对话关联已变更，请重新选择'))
           return
@@ -157,7 +166,7 @@ function App({host,sessionId,side,request,t}){
     window.addEventListener('focus',sync);document.addEventListener('visibilitychange',sync)
     return ()=>{clearInterval(id);window.removeEventListener('focus',sync);document.removeEventListener('visibilitychange',sync)}
   },[route,busy,modal,project?.runs,reload])
-  const refresh=()=>{if(!mayLeaveField())return;dismiss();void reload(false,true,modal?.mode==='menu')}
+  const refresh=()=>{if(!mayLeaveField())return;dismiss();void reload(false,true,['menu','sources'].includes(modal?.mode))}
   // Quick edits live in their row. Keep the row mounted until the user saves
   // or cancels. Editors inside a dialog have their own discard confirmation.
   function mayLeaveField(except){
@@ -315,7 +324,7 @@ function App({host,sessionId,side,request,t}){
     ++seq.current
     setPage(prev=>prev?.project?.id===saved.id&&saved.revision>=prev.project.revision?{...prev,project:saved}:prev)
     if(payload.action==='materials.batch'&&payload.operation==='delete')setRefs(prev=>prev.filter(r=>!payload.ids.includes(r.recordId)))
-    if(side&&payload.action==='settings')host.updateBinding(sessionId,{id:saved.id,title:saved.title,code:saved.code})
+    if(side&&payload.action==='settings'&&!payload.sourcePolicy)host.updateBinding(sessionId,{id:saved.id,title:saved.title,code:saved.code})
     if(saved.archived){setEditing(false);if(side)visit(null,'list')}
     const feedback={record:'资料已保存','materials.save':'资料已保存',settings:'工程设置已保存','widget.add':'组件已添加',undo:'已撤销排版',redo:'已重做排版','template.apply':'模板已应用，可撤销',archive:saved.archived?'已归档':'已恢复工程'}[payload.action]
     if(payload.action==='materials.batch'&&payload.operation==='delete'){
@@ -323,6 +332,8 @@ function App({host,sessionId,side,request,t}){
       setNotice({text:`${t('已移至回收站')} · ${ids.length}`,action:'restore',ids,project:saved.id})
     }else if(payload.action==='materials.save'&&!payload.item.id&&view.tab!=='materials'){
       setNotice({text:t('资料已保存'),action:'place',ids:[saved.records.at(-1).id],project:saved.id})
+    }else if(payload.sourcePolicy){
+      if(!modal?.fromSettings&&!modal?.fromMenu)setNotice(t('工程信源已保存'))
     }else if(feedback)setNotice(t(feedback))
     return saved
   })
@@ -331,16 +342,31 @@ function App({host,sessionId,side,request,t}){
     const lib=await call({...payload,libraryRevision:library.revision})
     ++seq.current
     setPage(prev=>prev&&prev.library.revision<lib.revision?{...prev,library:lib}:prev)
+    if(payload.action==='sources.save')setNotice(t('全局信源已保存'))
     return lib
   })
-  const open=(mode,value,citation)=>{
+  const saveSources=payload=>once(async()=>{
+    try{return await (payload.action==='settings'?act(payload):save(payload))}
+    catch(error){
+      // Preserve this modal even if a sidebar was rebound. The draft can then
+      // compare its original two layers with the current, jointly read view.
+      if(/已更新|版本冲突|归档工程/.test(error.message))await reload(false,true,true)
+      throw error
+    }
+  })
+  const open=(mode,value,citation,savedProject)=>{
     if(reading||!mayLeaveField())return
     dismiss();setConflict(null)
     if(mode==='records'){close();setPlacing([]);setView(v=>({...v,tab:'materials'}));return}
     if(mode==='jump'){
       close();setView(v=>({...v,tab:'board',canvas:{...v.canvas,jump:value}}));return
     }
-    setModal({mode,value,citation,fromMenu:modal?.mode==='menu',base:['settings','record'].includes(mode)?project:null})
+    // Discard any pending poll from before the sources dialog was opened.
+    if(mode==='sources')++seq.current
+    // A sources detour must also retain a task draft reached via Settings.
+    const fromSettings=mode==='sources'&&modal?.mode==='settings'
+    const fromMenu=modal?.mode==='menu'||!!(modal?.fromMenu&&(fromSettings||mode==='settings'&&modal.fromSettings))
+    setModal({mode,value,citation,fromMenu,fromSettings,sourcesSaved:!!savedProject,base:['settings','record'].includes(mode)?savedProject??project:null})
     if(mode==='detail'&&!readOnly&&value.deletedAt==null&&value.unread)act({action:'read',record:value.id}).catch(()=>{})
   }
   const schedule=payload=>guard(async()=>{
@@ -390,7 +416,7 @@ function App({host,sessionId,side,request,t}){
   }
   const common={t,side,binding,host,project,preview,readOnly,library,open,close,choose,act,ask,visit,save,busy,selected,onSelect,filter,setFilter,dirty,drafts,setDraftFor,facet,setFacet,
     refs,toggle,selectMany,bring,place,placing,setPlacing,view,setView,mayLeaveField,sessionId,submitTask,recentSession,projects:page?.projects,sessions:sessionChoices}
-  return <div className={'obv'+(side?' ob-side':'')}><style>{css+projectCss+entriesCss+boardCss+materialsCss+noteCss+designCss+inspectorCss+overviewCss}</style>
+  return <div className={'obv'+(side?' ob-side':'')}><style>{css+projectCss+entriesCss+boardCss+materialsCss+noteCss+designCss+inspectorCss+overviewCss+sourceCss}</style>
     {!reading&&!modal&&<Alert {...{error:alert,dismiss,refresh,t}}/>}
     <div className="ob-scroll" ref={scroller}>
       {!page?alert?<div className="ob-zero"><button className="ob-btn" onClick={()=>visit(null,'list')}>{t('我的工程')}</button></div>:<progress aria-label={t('读取中')}/>:
@@ -401,14 +427,14 @@ function App({host,sessionId,side,request,t}){
     {!reading&&!modal&&notice&&(notice.action?<div className="ob-notice ob-notice-action ob-flex" onMouseEnter={()=>setHoldNotice(true)} onMouseLeave={()=>setHoldNotice(false)} onFocus={()=>setHoldNotice(true)} onBlur={()=>setHoldNotice(false)}>
       <span role="status">{notice.text}</span><button className="ob-btn" disabled={noticeBusy||readOnly} onClick={noticeAction}>{t(notice.action==='place'?'放入画板':'撤销删除')}</button>
       <button className="ob-btn" aria-label={t('关闭提示')} onClick={()=>setNotice('')}><Icon name="close" size={14}/></button></div>:<div className="ob-notice" role="status">{notice}</div>)}
-    {modal&&page&&<Dialog key={modal.mode} {...common} {...{modal,error:alert,dismiss,refresh,create,backup,transfer,applyPreset,schedule,conflict}} root={page.root} path={page.path}
+    {modal&&page&&<Dialog key={modal.mode} {...common} {...{modal,error:alert,dismiss,refresh,create,backup,transfer,applyPreset,schedule,conflict,saveSources}} root={page.root} path={page.path}
       acceptLatest={()=>{setModal({...modal,base:conflict.project});dismiss();setConflict(null)}}/>}
   </div>
 }
 
 export function apply(ctx){
   const en={...hostMessages,...commandEnglish,...studioEnglish,...canvasEnglish,...formEnglish,...workbenchEnglish,...exampleEnglish,...transferEnglish,
-    ...boardEnglish,...pathEnglish,...materialsEnglish,...designEnglish,...noteEnglish}
+    ...boardEnglish,...pathEnglish,...materialsEnglish,...designEnglish,...noteEnglish,...sourceEnglish,...sourceCatalogEnglish}
   const zh=Object.fromEntries(Object.keys(en).map(key=>[key,key]))
   for(const [lang,dict] of Object.entries({zh,en}))ctx.effect(()=>ctx.locale.register('observatory',lang,dict))
   const translate=ctx.locale.bind('observatory')

@@ -1,16 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fixture, message, reminder } from './observatory-host.js'
+import { fixture, guardCall, message, reminder } from './observatory-host.js'
 import { controls, tasks } from '../server/tasks.js'
 
 const nextTurn = () => new Promise(resolve => setImmediate(resolve))
-const guardCall = (guards, chat, name, args={}) => {
-  const exec = {...chat.exec(args), name, definition:{name}}
-  for (const guard of guards) {
-    const denial = guard(exec)
-    if (denial) return denial
-  }
-}
 
 test('从未调用命令时零注入；未开启时任务仅收到最小指引，真实 on 后列全表但本轮没有工具',async t=>{
   const {session,desk,access,guards}=fixture(t)

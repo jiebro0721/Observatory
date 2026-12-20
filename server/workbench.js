@@ -4,6 +4,7 @@ import { Catalog } from './catalog.js'
 import { RunLifecycle } from './run-lifecycle.js'
 import { projectedPosition, sharedLayout, starterLayout } from './board-layout.js'
 import { applyRecords, normalizeLimits } from './records.js'
+import { effectiveSourcePolicy, normalizeSourcePolicy, normalizeSources, sealSources, sourceDigest } from './sources.js'
 import { budgetView, extendSearchBudget, newBudget, normalizeBudget, spendBudget } from './budget.js'
 import { uid, builtins, text, check, firstLayout, asTemplate, arrange, reviseLayout, definition, applyTemplate, restoreLayout, designTemplate } from './layout.js'
 import { applyMaterials } from './materials.js'
@@ -117,10 +118,11 @@ export class Workbench {
     const value=this.notices.get(sid)
     return value && this.now()-value.at<60000?value:null
   }
-  save(p,run){
+  save(p,run,libraryRevision){
     const updated=this.now()
     if(run?.status==='running')run.lastActivityAt=updated
-    const saved=this.catalog.save({...projectData(p),updated},p.revision)
+    for(const entry of p.runs)if(entry.status!=='running')sealSources(entry)
+    const saved=this.catalog.save({...projectData(p),updated},p.revision,libraryRevision)
     this.#runs.committed(saved)
     return saved
   }
@@ -151,8 +153,14 @@ export class Workbench {
     }
     if(meta.requestId)run.requestId=text(meta.requestId,128,true)
     if(meta.deliveryId&&run.routine)run.deliveryId=text(meta.deliveryId,256,true)
-    if(meta.search!==false&&['new','search','update'].includes(run.task))run.budget=newBudget(p.budget,meta.active?run.started:null)
-    return this.#runs.start(run,()=>this.save(p))
+    let library
+    if(meta.search!==false&&['new','search','update'].includes(run.task)){
+      library=this.catalog.library()
+      const policy=effectiveSourcePolicy(library,p)
+      if(policy)run.sourcePolicy=policy
+      run.budget=newBudget(p.budget,meta.active?run.started:null)
+    }
+    return this.#runs.start(run,()=>this.save(p,undefined,library?.revision))
   }
   budgetRun(id,sid,runId){
     const p=this.current(sid)
@@ -196,11 +204,14 @@ export class Workbench {
     check(!runs.some(r=>r.status==='running'),'本对话仍有任务未结束，不能另开续搜轮次')
     const prior=runs.find(r=>r.budget)
     check(prior?.status==='completed'&&!prior.routine&&prior.ended!=null&&prior.budget.activeAt!=null,'本对话没有已完成且可继续的搜索')
+    const library=this.catalog.library(),policy=effectiveSourcePolicy(library,p)
+    check(prior.sourcePolicy?.digest===sourceDigest(policy),'信源已变化，请重新提交搜集任务。')
     const now=this.now(),run=addRun(p,sid,now,prior.prompt,prior.limits)
+    if(policy)run.sourcePolicy=policy
     // Continue collecting only; a finished new/update must not regrant its
     // initialization, design or layout privileges.
     Object.assign(run,{task:'search',continuedFrom:prior.id,counts:{...prior.counts},budget:extendSearchBudget(prior,increment,now)})
-    return this.#runs.start(run,()=>this.save(p))
+    return this.#runs.start(run,()=>this.save(p,undefined,library.revision))
   }
   fail(project,runId,message){
     const p=this.get(project), r=p.runs.find(x=>x.id===runId)
@@ -292,6 +303,8 @@ export class Workbench {
       const name=p.kind+'s'
       lib[name]=lib[name].filter(x=>x.id!==p.id)
       if(p.kind==='component'&&lib.versions)lib.versions=lib.versions.filter(x=>x.id!==p.id)
+    } else if(p.action==='sources.save') {
+      lib.sources=normalizeSources(p.sources)
     } else if(p.action==='preferences') {
       check(['grid','list'].includes(p.view))
       lib.preferences={...lib.preferences,view:p.view}
@@ -318,7 +331,7 @@ export class Workbench {
       case 'citations.check':validateCitations(this.get(project),input.refs);return true
       case 'create':return this.create({...input,origin:input.origin==='home'?'home':'manual'})
       case 'backup':return {path:this.catalog.backup()}
-      case 'template.design':case 'template.save':case 'component.save':case 'library.remove':case 'preferences':return this.libraryChange(input)
+      case 'template.design':case 'template.save':case 'component.save':case 'library.remove':case 'preferences':case 'sources.save':return this.libraryChange(input)
     }
     const p=this.get(project), now=this.now()
     check(input.revision===p.revision,'工程已更新，已保留你的输入。请先查看最新版本。')
@@ -336,13 +349,18 @@ export class Workbench {
         }
         if(input.limits!==undefined)p.limits=normalizeLimits(input.limits)
         if(input.budget!==undefined)p.budget=normalizeBudget(input.budget)
+        if(input.sourcePolicy!==undefined){
+          const library=this.catalog.library()
+          check(input.libraryRevision===library.revision,'个人库已更新，请刷新再保存')
+          p.sourcePolicy=normalizeSourcePolicy(input.sourcePolicy,library)
+        }
         if(input.allowAgentComponents!==undefined){check(typeof input.allowAgentComponents==='boolean');p.allowAgentComponents=input.allowAgentComponents}
         if(input.allowed!==undefined){
           const all=new Set([...Object.keys(builtins),...this.catalog.library().components.map(x=>x.id),...p.layout.widgets.map(x=>x.type)])
           check(Array.isArray(input.allowed)&&input.allowed.every(x=>all.has(x)),'组件已发生变化')
           p.allowed=[...new Set(input.allowed)]
         }
-        break
+        return this.save(p,undefined,input.sourcePolicy!==undefined?input.libraryRevision:undefined)
       }
       case 'pin':p.pinned=!p.pinned;break
       case 'archive':{

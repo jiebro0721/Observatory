@@ -97,6 +97,7 @@ function overview(desk,p,run,ticket) {
     ...(ticket.selection && {selected:ticket.selection.length}),
     ...(run?{runId:run.id,counts:run.counts}:{}),limits:run?.limits??p.limits,records:p.records.length,
     ...(run?.budget&&{budget:budgetView(run,now)}),
+    ...(actions.includes('collect')&&run?.budget&&run.sourcePolicy?.entries&&{sourcePolicy:run.sourcePolicy}),
     allowed:p.allowed.filter(type=>Object.hasOwn(kinds,type)).map(type=>({type,title:kinds[type]})),
     columns:p.layout.columns,widgets:p.layout.widgets.map((w,i)=>({id:w.id,type:w.type,title:w.title,
       ...bindingSummary(p,w),...(w.component && {kind:w.component.design?'cards':w.component.kind}),
@@ -207,6 +208,7 @@ export function createProjectTool(desk,routines,ticket,authorize,finish){
       if(action==='collect'){
         report=applyRecords(p,{items:input.items,runId:run.id,now:desk.now()})
         for(const k of ['added','updated','limited','skipped'])run[k]=(run[k]||0)+report[k]
+        if(report.outOfScope)run.outOfScope=(run.outOfScope||0)+report.outOfScope
         if(ticket.actions.includes('explain') && report.ids.length){
           const records=new Map(p.records.map(r=>[r.id,r]))
           report.changed=report.ids.map(id=>{

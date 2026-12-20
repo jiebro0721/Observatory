@@ -4,6 +4,7 @@ import { Attachment } from './attachments.js'
 import { useInspector } from './inspector.js'
 import { referenceKey } from './references.js'
 import { hasExplanation, recordLink } from './record-view.js'
+import { sourceNames } from './source-model.js'
 import {
   accepts, beginQuickEdit, boxHits, checkPayload, chooseMaterials, detailRef, draftStatus, excludedContent, explanationChange,
   fieldChanged, fieldDraft, fieldNames, fieldValue, filterMaterials, importWouldReplace, inputLimit, isInline, keys, materialDay,
@@ -715,8 +716,10 @@ function ImportFile({ t, type, onLoad, source, pending, setPending, setProblem }
   </div>
 }
 
-export function MaterialEditor({ t, project, record, act, close, readOnly }) {
+export function MaterialEditor({ t, project, library, record, act, close, readOnly }) {
   const editor = React.useRef(null)
+  const sourceList = React.useId()
+  const names = React.useMemo(() => sourceNames(library,project), [library,project])
   const [type, setType] = React.useState(record ? materialType(record) : 'text')
   const [text, setText] = React.useState(record?.text ?? '')
   const [original] = React.useState(() => ({ table:record?.table ? tableText(record.table) : '',
@@ -815,7 +818,8 @@ export function MaterialEditor({ t, project, record, act, close, readOnly }) {
           <ValueInput {...{t, field}} fieldKey={`values.${field.id}`} initial={record?.values?.[field.id]}/></label>)}</div>
       </section>}
       <div className="om-pair">
-        {control('channel', { placeholder:t('自动识别或手动填写') })}
+        {control('channel', { list:names.length ? sourceList : undefined, placeholder:t('自动识别或手动填写') })}
+        {!!names.length && <datalist id={sourceList}>{names.map(name => <option key={name} value={name}/>)}</datalist>}
         {control('author')}
       </div>
       {control('date', { placeholder:t('YYYY-MM-DD 或 ISO 时间') })}

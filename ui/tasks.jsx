@@ -1,4 +1,6 @@
 import { Icon } from './icons.jsx'
+import { SourceStatus } from './sources.jsx'
+import { sourceOverview } from './source-model.js'
 import { taskTarget,taskAccess,taskBlock,ordinarySession,organizeSelection,organizeDefault } from './view-state.js'
 
 const tasks=[
@@ -15,7 +17,7 @@ const tasks=[
 export const taskName=id=>tasks.find(x=>x[0]===id)?.[1]||id
 export const reportsCounts=task=>!task||['search','new','update'].includes(task)
 
-export function TaskMenu({t,project:p,sessionId,host,sessions=[],busy,readOnly,submitTask,choose,projects=[],open,initial,refs}){
+export function TaskMenu({t,project:p,library,sessionId,host,sessions=[],busy,readOnly,submitTask,choose,projects=[],open,initial,refs}){
   const [task,setTask]=React.useState(initial?.task||''),[body,setBody]=React.useState(initial?.body??'')
   const [selection,setSelection]=React.useState(initial?.selection)
   const available=React.useMemo(()=>task==='organize'&&p?organizeSelection(p,refs):null,[task,p,refs])
@@ -33,7 +35,8 @@ export function TaskMenu({t,project:p,sessionId,host,sessions=[],busy,readOnly,s
   const [query,setQuery]=React.useState('')
   const input=React.useRef(null)
   const chosen=tasks.find(x=>x[0]===task)
-  const block=stale?'所选资料已变化，请重新选择资料':taskBlock(chosen?.[0],body,p?.allowAgentComponents,scoped?selection:undefined)
+  const sources=React.useMemo(()=>p&&sourceOverview(library,p),[library,p])
+  const block=stale?'所选资料已变化，请重新选择资料':task&&reportsCounts(task)&&sources?.problem||taskBlock(chosen?.[0],body,p?.allowAgentComponents,scoped?selection:undefined)
   const switchBlock=access==='off'&&taskBlock('on',body)
   const canSubmit=enabled&&!busy&&!switching&&!readOnly&&!block
   const onSession=id=>{++accessRead.current;setStatus(null);setSid(id)}
@@ -100,6 +103,7 @@ export function TaskMenu({t,project:p,sessionId,host,sessions=[],busy,readOnly,s
     if(canSubmit)return send(task)
   }}>
     <div className="ob-flex"><strong className="ob-grow">{p.title}</strong><code className="ob-meta">{p.code}</code></div>
+    <SourceStatus {...{t,library,project:p,sources}} disabled={busy||!!switching} onOpen={()=>open('sources',{task,sid,body,selection})}/>
     <div className="ob-stack ob-task-access" data-mode={mode}>
       {!!sessionId&&!current&&<div className="ob-meta">{t('这是专用定时对话，请在普通对话中提交任务。')}</div>}
       {!current&&<label className="ob-flex"><span className="ob-meta">{t('选择对话')}</span><select className="ob-field ob-grow" value={sid} onChange={e=>onSession(e.target.value)} disabled={busy}>

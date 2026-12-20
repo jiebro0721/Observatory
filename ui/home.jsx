@@ -107,6 +107,7 @@ export function Home({t,side,binding,projects,library,launch,open,visit,choose,c
       <h1 className="ob-flex ob-grow"><Icon size={21}/>{t(side?'选择工程':start?'观测站':'我的工程')}</h1>
       {start&&archiveCount>0&&!side&&<button className="ob-btn ob-quiet" onClick={()=>pickFilter('archived')}><Icon name="archive"/>{t('查看已归档工程')} · {archiveCount}</button>}
       {!start&&!side&&<button className="ob-btn ob-quiet" onClick={example}><Icon name="eye"/>{t('示例面板')}</button>}
+      <button type="button" className="ob-btn" onClick={()=>open('sources')}><Icon name="link"/>{t('全局信源')}</button>
       <button className="ob-btn ob-quiet" onClick={()=>open('library')}><Icon name="stack"/>{t('个人库')}</button>
       <button className="ob-btn ob-quiet" title={t('数据与备份')} aria-label={t('数据与备份')} onClick={()=>open('backup')}><Icon name="backup"/><span className="ob-wide">{t('数据与备份')}</span></button>
     </header>

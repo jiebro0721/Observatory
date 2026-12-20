@@ -6,14 +6,20 @@
 
 ## 演示工程与文档
 
-项目首页和[快速上手](./QUICKSTART.md)的画面截自 Windows 桌面 DSH 原生界面中的独立工程。四条记录手动录入，标题和正文是对公开资料的摘记，未使用个人账单或真实对话。任务菜单和自动跟进截图展示提交前的设置，不代表已调用模型或创建计划。
+项目首页和[快速上手](./QUICKSTART.md)使用 **0.5.0** 在 Windows 桌面 DSH 中新建的「DeepSeek 全公开动向」工程。下表八条公开摘记均为手动录入，工程信源、资料库、技术报告详情和画板都是实机截图，已裁去无关区域并隐去工程编号。没有发送对话、创建计划或使用个人账单。请以原件最新内容为准。
 
 | 资料 | 用于核对 |
 | --- | --- |
 | [2026 年 8 月 13 日公告](https://api-docs.deepseek.com/zh-cn/news/news260813/) | 峰谷定价从北京时间 8 月 17 日 00:00 生效。 |
 | [2026 年 9 月 10 日公告](https://api-docs.deepseek.com/zh-cn/news/news260910/) | V4.1 Flash 的调用名与旧名称的兼容处理。历史公告中的计划不代表当前服务状态。 |
-| [DeepSeek API 更新日志](https://api-docs.deepseek.com/zh-cn/updates/) | 12 月 14 日的 1214 版本更新不改变调用方式和价格；另可核对 Pro 服务安排的后续说明。 |
-| [模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) | 2026 年 12 月 20 日核对的人民币单价、计量单位和时段规则。用量为假设值，示例只计算模型 token 费用。 |
+| [DeepSeek API 更新日志](https://api-docs.deepseek.com/zh-cn/updates/) | 2026 年 12 月 14 日网页、App 和 API 同步升级到 1214，调用名、调用方式和价格不变。 |
+| [模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) | 2026 年 12 月 20 日核对的人民币单价、计量单位、时段、上下文与最大输出。示例只按假定用量计算模型 token 费用。 |
+| [DeepSeek-V4 预览版](https://www.deepseek.com/zh/news/v4-preview/) | 2026 年 4 月 24 日开放体验与开源权重，区分网页、App、API 和本地部署。 |
+| [DeepSeek-V4 技术报告](https://arxiv.org/abs/2606.19348) | 按 arXiv 首版提交日 2026 年 4 月 26 日记录。百万 token 指上下文长度，不是一次输出的汉字数。 |
+| [应用 API 公告](https://api-docs.deepseek.com/zh-cn/news/news261113/) | 2026 年 11 月 13 日向开发者开放的功能及示例，不能据此推断 App 首次上线这些功能的日期。 |
+| [DeepSeek Harness](https://www.deepseek.com/zh/harness/) | 2026 年 12 月 20 日核对的产品页：桌面端、插件扩展和宿主开源。核对日不是发布日期。 |
+
+**另行核验，不算第九条资料。** [DeepSeek 官网](https://www.deepseek.com/zh/)页脚「扫码关注公众号」的[二维码](https://www.deepseek.com/images/qr-wechat.png)用来核对公众号 `DeepSeek`，不提供文章列表。具体文章以可公开阅读的原文为准；只见验证页时请标明「待微信核对」，[手动补入公开原文](./QUICKSTART.md#核对-deepseek-官方微信公众号)。[OI Wiki](https://oi-wiki.org/) 仅用于演示自行添加信源。
 
 中文首页的图文结构、命令速查以及索引与手册的分工参考了 [dsh-TUI 中文首页](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/README_ZH.md)、[文档索引](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/docs/README.md)和[使用说明](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/docs/user-guide.md)。截图、命令和操作说明均对应观测站自身。
 

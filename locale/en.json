@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Observatory",
-    "description": "Open Observatory in the left sidebar. Type a goal and press Enter for cards, a record overview and a timeline. “Reading mode” hides editing tools. Use “Create and open the /ob menu” for one Agent task. Linking a chat grants no project access. “Add to chat” drafts quotes. Sending shares a read-only snapshot of your selection that stays in chat. Tasks, quotes and schedules may share data with configured providers and incur charges. Disabling keeps local data. Manage schedules separately in DSH."
+    "description": "Open Observatory in the left sidebar. Type a goal and press Enter for cards, a record overview and a timeline. Add global sources on the home page or specify URLs and descriptions per project. “Reading mode” hides editing tools. Use “Create and open the /ob menu” for one Agent task. Linking a chat grants no project access. “Add to chat” drafts quotes. Sending shares a read-only snapshot of your selection that stays in chat. Tasks, quotes and schedules may share data and source information with configured providers and incur charges. Disabling keeps local data. Manage schedules separately in DSH."
   }
 }

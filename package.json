@@ -1,6 +1,6 @@
 {
   "name": "@local/observatory",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "license": "MIT",
   "description": "观测站 · 在 DSH 对话和工作台中搜集、整理与持续跟进资料",
@@ -21,8 +21,8 @@
     "index.js", "server", "skills", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg",
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE",
     "docs/README.md", "docs/COMPATIBILITY.md", "docs/REFERENCES.md", "docs/GUIDE.md", "docs/QUICKSTART.md", "docs/TESTING.md",
-    "docs/assets/api-board.png", "docs/assets/api-new.png", "docs/assets/api-materials.png",
-    "docs/assets/api-quotes.png", "docs/assets/api-tasks.png", "docs/assets/api-weekly.png"
+    "docs/assets/watch-board.png", "docs/assets/watch-new.png", "docs/assets/watch-materials.png",
+    "docs/assets/watch-sources.png", "docs/assets/watch-custom.png", "docs/assets/watch-add.png", "docs/assets/watch-detail.png"
   ],
   "dsh": {
     "bundle": {"patch": "./cordis.patch.yml"},

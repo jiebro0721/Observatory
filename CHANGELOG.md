@@ -1,10 +1,21 @@
 # 版本记录
 
+## 0.5.0
+
+从[安装说明](./README.md#安装)复制 `main` 地址即可试用滚动版。固定版本请先查 [GitHub 标签](https://github.com/jiebro0721/Observatory/tags)。升级前先[备份工程库](./docs/COMPATIBILITY.md#数据与备份)。
+
+- **[全局信源与工程信源](./docs/GUIDE.md#全局信源与工程信源)**　首页可设常用网站，工程可继承、单独启停、修改名称和说明或恢复默认。内置项默认关闭。新增只需公开网址，不用写代码或提示词。
+- **[只收指定信源](./docs/GUIDE.md#只收指定信源)**　默认选定信源仅供参考，不限制 `web_search` 或 `web_fetch`，可访问和收录其他公开来源。严格模式只约束 AI 自动收录的原件网址，不限制手工录入或联网访问。渠道上限和搜索预算仍独立生效。运行中改信源下轮生效；任务完成后若生效信源已变，请发起新搜集。
+- **[DeepSeek 官方微信公众号](./docs/QUICKSTART.md#核对-deepseek-官方微信公众号)**　官网二维码只用于核对账号，不代表允许收录整个微信站点。严格模式请另加确认过的文章直链。遇验证页标注「待微信核对」，可手动补入公开原文。
+- **[快速上手](./docs/QUICKSTART.md)**　新建「DeepSeek 全公开动向」实机工程，用八条公开摘记和七张截图演示账号核验、工程选源、添加网址、核对上下文与输出、区分权重开放与软件开源。[本版与旧版实测范围](./docs/TESTING.md#实机验收记录)分开记录。
+
+---
+
 ## 0.4.0
 
 **升级前先[备份工程库](./docs/COMPATIBILITY.md#数据与备份)。** 插件加载时首次打开 v1 库，先校验并留存独立快照，再升级为 v2。旧版插件不能直接打开新库。主区与对话右栏改为共用一张画板，不保证保留旧版多画板和右栏独立布局。
 
-[快速上手](./docs/QUICKSTART.md) · [文档索引](./docs/README.md) · [使用手册](./docs/GUIDE.md) · [实测范围与限制](./docs/TESTING.md#实机验收记录) · [GitHub 版本标签](https://github.com/jiebro0721/Observatory/tags)
+[0.4.0 开发快照](https://github.com/jiebro0721/Observatory/tree/bc9c41024d9cea2cbda2120e0bed60b1eef02572) · [当时的快速上手](https://github.com/jiebro0721/Observatory/blob/bc9c41024d9cea2cbda2120e0bed60b1eef02572/docs/QUICKSTART.md) · [实测范围与限制](./docs/TESTING.md#实机验收记录) · [GitHub 版本标签](https://github.com/jiebro0721/Observatory/tags)
 
 ### 工程与画板
 

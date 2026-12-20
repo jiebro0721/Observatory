@@ -6,7 +6,7 @@
 
 ## 从源码开发
 
-准备 Git、Node.js 24 或更新版本与 npm。`main` 是滚动更新的开发分支。要复现[阶段性快照](./CHANGELOG.md)，可在新克隆的目录里、安装依赖前执行 `git switch --detach 0920874`。复现发布版则换成对应标签。
+准备 Git、Node.js 24 或更新版本与 npm。`main` 是滚动更新的开发分支。只想试用请看[直接安装](./README.md#安装)。要复现 0.4.0 的[四条资料示例](https://github.com/jiebro0721/Observatory/blob/bc9c41024d9cea2cbda2120e0bed60b1eef02572/docs/QUICKSTART.md)，可在新克隆的目录里、安装依赖前执行 `git switch --detach bc9c410`。更早的开发快照见[历史文档](#历史文档)。复现发布版则换成已发布的标签。
 
 ```sh
 git clone https://github.com/jiebro0721/Observatory.git
@@ -20,7 +20,7 @@ npm run check:package
 
 实机试用前先核对[宿主兼容性和备份](./docs/COMPATIBILITY.md)。**加载服务端时就会检查和升级旧工程库**。使用独立的 DSH 测试 profile，在「插件 → 添加插件」填入仓库根目录的绝对路径，安装后保留这个目录。用 `git rev-parse --short HEAD` 记录实际提交号，不能仅凭包版本判断安装来源。
 
-[发布前实机记录](./docs/TESTING.md#实机验收记录)仅覆盖已列出的操作。后续如获明确授权，仅用 **Command Code DeepSeek V4.1 Flash Fast（latest）** 和新建的独立测试工程验证对话、联网和续搜、精确引用及单次投递。不得带入原工程资料或草稿。首次投递使用投递时的 DSH 默认模型，无法确认模型时跳过；完成后按[试用清单](./docs/TESTING.md#可选涉及模型或联网的验收)清理测试计划与工程。
+[历史实机记录](./docs/TESTING.md#实机验收记录)仅覆盖所列构建与操作，不能代替本版验收。后续如获明确授权，仅用 **Command Code DeepSeek V4.1 Flash Fast（latest）** 和新建的独立测试工程验证对话、联网和续搜、精确引用及单次投递。不得带入原工程资料或草稿。首次投递使用投递时的 DSH 默认模型，无法确认模型时跳过；完成后按[试用清单](./docs/TESTING.md#可选涉及模型或联网的验收)清理测试计划与工程。
 
 ## 改动放在哪里
 
@@ -35,6 +35,7 @@ npm run check:package
 ## 修改任务时
 
 - 每个任务入口写明常规步骤、何时额外读取和何时停止。查重、写说明、排版与设计等共用操作按需加载，普通聊天不加载。写入、联网和工程权限由宿主校验。
+- 修改[信源规则](./docs/GUIDE.md#全局信源与工程信源)时，分别测试全局继承、工程覆盖、仅核验项、严格模式空列表、网址边界、运行中修改和续搜。只向允许搜集的任务提供生效配置，确认只读和离线任务看不到配置，手工编辑与渠道上限不受影响。
 - 修改 `/ob organize` 时测试选区去重、跨工程隔离、版本冲突和说明过期。修改 `/ob layout` 时检查绑定重组、锁定和未授权组件、手写便签及个人组件限制。`new` 和 `update` 复用这些规则，核对新增、变化和未变资料的处理。
 - 对照[适配清单](./docs/COMPATIBILITY.md#适配新版-dsh-的检查清单)核对原生 `/` 候选、带参命令和菜单状态。同步中英文文案，检查八份任务入口和共用指引都随包分发。开发计划不随包发布，用户文档中的本地链接须指向包内文件。
 
@@ -43,7 +44,7 @@ npm run check:package
 截图原件、临时导出和本地打包结果放在 `.check/`。只将裁去侧栏、账号、工程编号、对话与本机路径且已检查元数据的成图放在 `docs/assets/`，逐张登记到 `.gitignore`、`package.json` 和 `scripts/check-package.js` 的公开清单。提交前用 `git status --short --untracked-files=all` 和 `git diff --cached --stat` 分别核对未跟踪文件和暂存内容；忽略规则不会移除已跟踪文件。
 
 1. 从最新 `main` 创建分支，一次解决一个可描述的问题。修复故障时尽量附能重现问题的测试。
-2. 修改客户端后提交重新构建的 `client.js`，以便按 Git 标签安装时直接使用。新增运行时文件时同步检查 `package.json` 的 `files`、导出和分发清单。
+2. 修改客户端后提交重新构建的 `client.js`，以便按 `main` 或 Git 标签安装时直接使用。新增运行时文件时同步检查 `package.json` 的 `files`、导出和分发清单。
 3. 运行上面的两个检查和 `git diff --check`。说明系统、宿主版本、复现步骤与未测范围，分开记录自动化结果和真实 DSH 操作。
 4. 影响入口、权限或升级行为时，更新手册和[版本记录](./CHANGELOG.md)。请保留已有参考来源和第三方声明。
 

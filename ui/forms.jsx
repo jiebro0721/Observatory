@@ -2,6 +2,7 @@ import css from './forms.css'
 import { Icon } from './icons.jsx'
 import { budgetMax, budgetPresets } from '../server/budget.js'
 import { budgetSummary, tierNames } from './budget.jsx'
+import { SourceStatus } from './sources.jsx'
 
 export const formEnglish = {
   '取消':'Cancel', '保存中…':'Saving…', '保存更改':'Save changes', '创建工程':'Create project',
@@ -284,7 +285,7 @@ function Permissions({t, project, library}) {
   </section>
 }
 
-function Settings({t, act, project, library, close}) {
+function Settings({t, act, project, library, close, open, value}) {
   const [duplicate, setDuplicate] = React.useState(false)
   return <SaveForm t={t} close={close} submit={t('保存设置')} save={(data,form) => {
     const counts = data.getAll('limit')
@@ -309,6 +310,7 @@ function Settings({t, act, project, library, close}) {
     </div>
     <Field label={t('工程目标')} name="goal" defaultValue={project.goal} maxLength={16000} rows={3} required/>
     <Field label={t('长期要求')} name="instructions" defaultValue={project.instructions} maxLength={4000} rows={3} placeholder={t('每轮都要遵守的整理要求')}/>
+    <SourceStatus {...{t, project, library}} onOpen={() => open('sources',value)}/>
     <SearchBudget t={t} budget={project.budget}/>
     <Limits t={t} limits={project.limits} duplicate={duplicate} clearError={() => setDuplicate(false)}/>
     <Permissions t={t} project={project} library={library}/>

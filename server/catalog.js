@@ -366,8 +366,11 @@ export class Catalog {
     }, 'write', () => rollbackMirror?.())
   }
 
-  save(state, expectedRevision) {
+  save(state, expectedRevision, expectedLibraryRevision) {
     return this.#transaction(db => {
+      if (expectedLibraryRevision !== undefined && this.#library().revision !== expectedLibraryRevision) {
+        throw new Error('个人库已更新，请刷新再保存')
+      }
       const current = this.#get(state.id)
       if (!current) throw new Error('工程不存在')
       const revision = nextRevision(current, expectedRevision)

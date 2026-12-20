@@ -1,4 +1,5 @@
 import { BlockList, isIP } from 'node:net'
+import { biliHost, shortBili, stripTracking, xHost, youtubeHost } from './link-query.js'
 
 const MAX_URL = 8192
 const special = new BlockList()
@@ -19,19 +20,6 @@ unicast.addSubnet('2000::', 3, 'ipv6')
 export function isPublicAddress(address) {
   if (isIP(address) === 4) return !special.check(address)
   return isIP(address) === 6 && unicast.check(address, 'ipv6') && !special.check(address, 'ipv6')
-}
-
-const biliHost = host => /(^|\.)bilibili\.com$/.test(host)
-const shortBili = host => /(^|\.)(b23\.tv|bili2233\.cn)$/.test(host)
-const youtubeHost = host => /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/.test(host)
-const xHost = host => /(^|\.)(x\.com|twitter\.com)$/.test(host)
-
-function tracking(host, name) {
-  if (/^(utm_.*|fbclid|gclid|dclid|msclkid|gbraid|wbraid|igshid|mc_cid|mc_eid|_ga|_gl|spm|spm_id_from|ref_src|ref_url)$/.test(name)) return true
-  if (biliHost(host) || shortBili(host)) return /^(vd_source|bsource|from|from_source|share_.*|shareid|timestamp|unique_k|bbid|buvid|broadcast_type|is_story_h5|mid|plat_id)$/.test(name)
-  if (youtubeHost(host)) return /^(si|feature|ab_channel|pp)$/.test(name)
-  if (host === 'mp.weixin.qq.com') return /^(from|scene|ascene|subscene|clicktime|enterid|isappinstalled|sharer_share.*|share.*|sessionid_from|mpshare|srcid|version|platform|devicetype)$/.test(name)
-  return xHost(host) && /^(s|t)$/.test(name)
 }
 
 // Inspect fragment parameters and nested/encoded query strings too. Never put
@@ -70,13 +58,7 @@ export function cleanUrl(value) {
       || /(^|\.)(localhost|local|lan|internal|home\.arpa)$/.test(host)) {
     throw new Error('请使用公网网址，不能分享本机或内网地址')
   }
-  url.hostname = host
-  // Preserve the original encoding of non-tracking values, e.g. WeChat __biz.
-  url.search = url.search.slice(1).split('&').filter(field => {
-    const [name] = new URLSearchParams(field).keys()
-    return name && !tracking(host, name.toLowerCase())
-  }).join('&')
-  if (!url.hash) url.hash = ''
+  stripTracking(url)
   if (url.href.length > MAX_URL) throw new Error('原件网址过长，请使用较短的公开分享链接')
   return url.href
 }

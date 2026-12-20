@@ -11,6 +11,14 @@ import { Workbench } from '../server/workbench.js'
 
 export const message = (text,kind='user') => ({id: randomUUID(),role:'user',source:{kind},content:[{type:'text',text}]})
 
+export function guardCall(guards, chat, name, args={}) {
+  const exec = {...chat.exec(args), name, definition:{name}}
+  for (const guard of guards) {
+    const denial = guard(exec)
+    if (denial) return denial
+  }
+}
+
 export function reminder(project,id='daily') {
   const text = ['[SCHEDULE REMINDER]', 'This is a scheduled message from the user',
     `schedule_id_json: ${JSON.stringify(id)}`, 'occurrence_at: 2099-10-29T01:00:00.000Z',

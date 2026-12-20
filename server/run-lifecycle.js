@@ -2,6 +2,7 @@ import { lstatSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { freezeBudget } from './budget.js'
+import { sealSources } from './sources.js'
 
 const interrupted = '原任务的执行实例已退出或不在当前工程库，本轮已中断，未自动重试。'
 const validId = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)
@@ -76,6 +77,7 @@ function recover(catalog, project) {
       run.interrupted = true
       run.summary = interrupted
       freezeBudget(run)
+      sealSources(run)
       changed = true
     }
     if (!changed) return

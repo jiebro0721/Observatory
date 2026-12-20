@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { cleanUrl, identify, videoPart } from './links.js'
+import { matchingSource } from './sources.js'
 
 const MAX_HISTORY = 10
 const MAX_BATCH = 60
@@ -100,7 +101,7 @@ export function publicationDate(value) {
   return date
 }
 
-export function readItem(item, manual, maxText = 12000) {
+export function readItem(item, manual, maxText = 12000, policy) {
   if (!object(item)) throw new Error('资料必须是对象')
   const id = field(item.id, '资料编号', 128)
   const title = field(item.title, '标题', 240)
@@ -112,27 +113,33 @@ export function readItem(item, manual, maxText = 12000) {
   if (!manual && !source) throw new Error('自动收集的资料必须有公开原件网址')
   if (!title && !text && !source && !imageUrl) throw new Error('请填写资料内容或原件网址')
   const url = source && cleanUrl(source)
+  const match = matchingSource(url, policy)
+  if (!manual && policy?.mode === 'only' && !match) return null
   const image = imageUrl && cleanUrl(imageUrl)
   const host = url && new URL(url).hostname
   const platform = url && (/(^|\.)github\.com$/.test(host) ? 'GitHub' : identify(url).platform)
   const label = field(item.channel, '渠道名称', 256)
-  const channel = channelName(platform && platform !== host ? platform : label || host || '我的笔记')
+  const channel = channelName(platform && platform !== host ? platform : label || match?.name || host || '我的笔记')
   return { id, key: url && identity(url), data: { title, text, url, image, channel, author, date } }
 }
 
 // Keep first-hit order and fill in missing evidence from later hits in the same
 // batch. Replaying that batch must not create alternating revisions.
-function readBatch(items, manual) {
-  const batch = items.map(item => readItem(item, manual))
+function readBatch(items, manual, policy, report) {
+  const batch = items.map(item => readItem(item, manual, undefined, policy))
   if (manual) return batch
   const unique = new Map()
   for (const entry of batch) {
+    // Exclude hits before merging alternate URLs: an unapproved alias must
+    // never contribute an excerpt to an otherwise eligible original.
+    if (!entry) { report.outOfScope = (report.outOfScope ?? 0) + 1; continue }
     const first = unique.get(entry.key)
     if (!first) {
       unique.set(entry.key, entry)
       continue
     }
     if (first.id && entry.id && first.id !== entry.id) throw new Error('同一原件对应多个资料编号')
+    report.skipped++
     first.id ||= entry.id
     for (const key of excerptFields) first.data[key] ||= entry.data[key]
   }
@@ -227,8 +234,9 @@ export function applyRecords(project, { items, runId, manual = false, now = Date
   const run = !manual && typeof runId === 'string' && runId && project.runs?.find(entry => entry.id === runId)
   if (!manual && !run) throw new Error('找不到本工程的搜集轮次，请核对轮次编号')
   const limits = manual ? {} : normalizeLimits(run.limits??project.limits)
-  const batch = readBatch(items, manual)
-  const report = { added: 0, updated: 0, skipped: items.length - batch.length, limited: 0, ids: [] }
+  const policy = manual ? undefined : run.sourcePolicy
+  const report = { added: 0, updated: 0, skipped: 0, limited: 0, ids: [] }
+  const batch = readBatch(items, manual, policy, report)
   const byId = new Map(), byUrl = new Map()
   for (const record of project.records) {
     byId.set(record.id, record)
@@ -245,6 +253,10 @@ export function applyRecords(project, { items, runId, manual = false, now = Date
     }
     if (!data.title && (manual || !record)) data.title = data.url ? new URL(data.url).hostname.slice(0, 240) : '我的笔记'
     if (record) {
+      if (policy?.mode === 'only' && !matchingSource(record.url, policy)) {
+        report.outOfScope = (report.outOfScope ?? 0) + 1
+        continue
+      }
       const oldKey = record.url && identity(record.url)
       if (!revise(record, data, manual, runId, now)) {
         report.skipped++

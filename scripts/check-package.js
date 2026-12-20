@@ -17,8 +17,8 @@ const required = [
   'package.json', 'index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/zh.json', 'locale/en.json',
   'LICENSE', 'README.md', 'CONTRIBUTING.md', 'CHANGELOG.md',
   'docs/README.md', 'docs/COMPATIBILITY.md', 'docs/REFERENCES.md', 'docs/GUIDE.md', 'docs/QUICKSTART.md', 'docs/TESTING.md',
-  'docs/assets/api-board.png', 'docs/assets/api-new.png', 'docs/assets/api-materials.png',
-  'docs/assets/api-quotes.png', 'docs/assets/api-tasks.png', 'docs/assets/api-weekly.png',
+  'docs/assets/watch-board.png', 'docs/assets/watch-new.png', 'docs/assets/watch-materials.png',
+  'docs/assets/watch-sources.png', 'docs/assets/watch-custom.png', 'docs/assets/watch-add.png', 'docs/assets/watch-detail.png',
   ...readdirSync('server').filter(name => name.endsWith('.js')).map(name => `server/${name}`),
   ...Object.keys(tasks).map(name => `skills/${name}/SKILL.md`),
   ...Object.keys(guideTopics).map(name => `skills/shared/${name}.md`),
@@ -26,8 +26,14 @@ const required = [
 assert.deepEqual([...files].sort(), required.sort(), 'Check package.json files and the package checklist')
 for (const file of bundle.files) assert.ok(file.size > 0, `Empty file: ${file.path}`)
 const readme = read('README.md')
-assert.ok(readme.includes(`github:jiebro0721/Observatory#v${manifest.version}`), 'README install tag is stale')
-assert.ok(readme.includes(`/archive/refs/tags/v${manifest.version}.zip`), 'README ZIP tag is stale')
+// Branch builds may not have a release tag. Keep the two install routes usable
+// and check any advertised release against the manifest, not an assumed tag.
+assert.ok(readme.includes('github:jiebro0721/Observatory#main'), 'Missing main install spec')
+assert.ok(readme.includes('/archive/refs/heads/main.zip'), 'Missing main ZIP link')
+assert.ok(readme.includes(`**${manifest.version}**`), 'README package version is stale')
+for (const [,version] of readme.matchAll(/(?:github:jiebro0721\/Observatory#v|\/archive\/refs\/tags\/v)(\d+\.\d+\.\d+)/g)) {
+  assert.equal(version, manifest.version, 'README install tag is stale')
+}
 const commands = [...readme.matchAll(/^\|\s*`\/ob (\w+)`\s*\|/gm)].map(match => match[1])
 assert.deepEqual(commands.sort(), [...Object.keys(controls), ...Object.keys(tasks)].sort(), 'README command table is out of sync')
 const assets = new Set()
