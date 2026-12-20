@@ -6,20 +6,20 @@
 
 ## 演示工程与文档
 
-项目首页和[快速上手](./QUICKSTART.md)使用 **0.5.0** 在 Windows 桌面 DSH 中新建的「DeepSeek 全公开动向」工程。下表八条公开摘记均为手动录入，工程信源、资料库、技术报告详情和画板都是实机截图，已裁去无关区域并隐去工程编号。没有发送对话、创建计划或使用个人账单。请以原件最新内容为准。
+项目首页和[快速上手](./QUICKSTART.md)使用 **2026-12-20** 在 Windows 桌面 DSH `0.3.0-rc.4` 中从新普通对话完成的实机工程「DeepSeek 全公开动向」。模型为 DeepSeek 账号下的 DeepSeek-V4.1-Flash（1214，Max 推理等级）。它通过 `/ob` 实际检索并收录 **2023–2026 共 60 条不同原件**：DeepSeek 官方 API 文档 20 条、官方 GitHub 23 条、arXiv 15 条、官方 HuggingFace 模型卡 2 条；每条均关联相应运行，资料说明全部由 `/ob organize` 写入。截图仅取自该次实机，裁去无关的侧栏、对话、账号、窗口边框和工程编号，没有重绘产品界面，也没有使用个人账单或私密资料。在线页面与搜索内容会更新，计数和具体措辞只是当日记录；请点原件核对最新内容。
 
-| 资料 | 用于核对 |
+本次进入画板的主要原件入口：
+
+| 原件类别 | 从哪里核对 |
 | --- | --- |
-| [2026 年 8 月 13 日公告](https://api-docs.deepseek.com/zh-cn/news/news260813/) | 峰谷定价从北京时间 8 月 17 日 00:00 生效。 |
-| [2026 年 9 月 10 日公告](https://api-docs.deepseek.com/zh-cn/news/news260910/) | V4.1 Flash 的调用名与旧名称的兼容处理。历史公告中的计划不代表当前服务状态。 |
-| [DeepSeek API 更新日志](https://api-docs.deepseek.com/zh-cn/updates/) | 2026 年 12 月 14 日网页、App 和 API 同步升级到 1214，调用名、调用方式和价格不变。 |
-| [模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) | 2026 年 12 月 20 日核对的人民币单价、计量单位、时段、上下文与最大输出。示例只按假定用量计算模型 token 费用。 |
-| [DeepSeek-V4 预览版](https://www.deepseek.com/zh/news/v4-preview/) | 2026 年 4 月 24 日开放体验与开源权重，区分网页、App、API 和本地部署。 |
-| [DeepSeek-V4 技术报告](https://arxiv.org/abs/2606.19348) | 按 arXiv 首版提交日 2026 年 4 月 26 日记录。百万 token 指上下文长度，不是一次输出的汉字数。 |
-| [应用 API 公告](https://api-docs.deepseek.com/zh-cn/news/news261113/) | 2026 年 11 月 13 日向开发者开放的功能及示例，不能据此推断 App 首次上线这些功能的日期。 |
-| [DeepSeek Harness](https://www.deepseek.com/zh/harness/) | 2026 年 12 月 20 日核对的产品页：桌面端、插件扩展和宿主开源。核对日不是发布日期。 |
+| 2023–2024 开源起点与技术报告 | [DeepSeek-Coder](https://github.com/deepseek-ai/DeepSeek-Coder)、[DeepSeek-LLM](https://github.com/deepseek-ai/DeepSeek-LLM)、[DeepSeek-V2](https://github.com/deepseek-ai/DeepSeek-V2)、[V3 公告](https://api-docs.deepseek.com/zh-cn/news/news1226/) |
+| 2025 推理、模型与多模态 | [R1 公告](https://api-docs.deepseek.com/zh-cn/news/news250120/)、[R1 技术报告](https://arxiv.org/abs/2501.12948)、[V3.2-Exp](https://api-docs.deepseek.com/zh-cn/news/news250929/)、[Janus](https://github.com/deepseek-ai/Janus) |
+| 2025–2026 接口、推理系统与开源工具 | [API 更新日志](https://api-docs.deepseek.com/zh-cn/updates/)、[官方仓库](https://github.com/deepseek-ai/)、[DeepEP](https://github.com/deepseek-ai/DeepEP)、[FlashMLA](https://github.com/deepseek-ai/FlashMLA) |
+| 2026 模型与产品 | [V4 预览公告](https://api-docs.deepseek.com/zh-cn/news/news260424/)、[V4 技术报告](https://arxiv.org/abs/2606.19348)、[Harness](https://github.com/deepseek-ai/deepseek-harness)、[2026-08-13 公告](https://api-docs.deepseek.com/zh-cn/news/news260813/) |
 
-**另行核验，不算第九条资料。** [DeepSeek 官网](https://www.deepseek.com/zh/)页脚「扫码关注公众号」的[二维码](https://www.deepseek.com/images/qr-wechat.png)用来核对公众号 `DeepSeek`，不提供文章列表。具体文章以可公开阅读的原文为准；只见验证页时请标明「待微信核对」，[手动补入公开原文](./QUICKSTART.md#核对-deepseek-官方微信公众号)。[OI Wiki](https://oi-wiki.org/) 仅用于演示自行添加信源。
+以上只是入口索引；完整 60 条原件、日期、摘记和资料说明属于本次展示工程的本机数据，不随源码安装包分发，以免把个人库当固定演示文件。想看全量解析结果，请按[快速上手](./QUICKSTART.md)用 `/ob` 自己搜集，或在本次演示环境里查看。公开原件的著作权与商标权属于发布者；这里只保留链接、短摘和事实性核对，不重新分发全文。
+
+**公众号按需核验，不是本案必需来源。** 本次官网、官方文档、官方仓库和论文已经足够，工程没有启用公众号入口。若确有文章线索，可从 [DeepSeek 官网](https://www.deepseek.com/zh/)页脚「扫码关注公众号」打开[二维码](https://www.deepseek.com/images/qr-wechat.png)核对账号 `DeepSeek`；页面打不开时标「待微信核对」，不推断没有更新，也不能把二维码当作某篇文章的发布证据。需要时在工程信源添加已确认的公开文章直链并核对原文；它不是自动访问微信文章的工具。[OI Wiki](https://oi-wiki.org/) 只用于演示如何自行添加一个网站信源。
 
 中文首页的图文结构、命令速查以及索引与手册的分工参考了 [dsh-TUI 中文首页](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/README_ZH.md)、[文档索引](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/docs/README.md)和[使用说明](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/docs/user-guide.md)。截图、命令和操作说明均对应观测站自身。
 

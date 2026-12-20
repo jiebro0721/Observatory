@@ -6,23 +6,51 @@
 
 **观测站是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的本地资料画板插件。** 围绕一个问题建工程，把原文、摘录和笔记留在一起。在对话右栏核对出处，展开到主区排版；下次有新消息，回到同一个工程继续跟进。
 
-![观测站 0.5.0 实机：DeepSeek 全公开动向，八条公开资料、一条收藏，左侧是资料卡，右侧是来源分布和时间线](./docs/assets/watch-board.png)
+![观测站 0.5.0 实机：DeepSeek 全公开动向，60 条原件按四年展开的年度研究地图](./docs/assets/watch-after.png)
 
-**「百万上下文」，就是一次能输出一百万个汉字吗？** [技术报告](https://arxiv.org/abs/2606.19348)讲的是上下文长度，[接口文档](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)还单列了最大输出。两者都按 token 计量，不能直接换成汉字数。
+**60 条原件，2023–2026 四个年份，全部由一次 `/ob` 新对话实际搜集、整理和排版。** 实测版本 **0.5.0**。2026-12-20，在 Windows 桌面 DSH `0.3.0-rc.4` 中新建普通对话，选 **DeepSeek 账号下的 DeepSeek-V4.1-Flash（1214，Max 推理等级）**，按真实用户流程依次发送 `/ob on`、`/ob new`、三次 `/ob search`、`/ob organize 全部资料` 和两次 `/ob layout`。
 
-这是 **0.5.0** 的[实机工程「DeepSeek 全公开动向」](./docs/QUICKSTART.md)。从官方公众号的身份核验开始，用八条公开原件对照研究、产品、开源与计费。工程名里的「全」是关注范围，不表示已经收齐每条消息。
+四轮收录共 **53 次搜索查询、107 次原文访问**，得到 60 条不同原件，**手工录入 0 条**。其中 2023 年 2 条、2024 年 14 条、2025 年 27 条、2026 年 17 条；来源包括 DeepSeek 官方 API 文档 20 条、官方 GitHub 23 条、arXiv 15 条和官方 HuggingFace 模型卡 2 条。随后模型为全部 60 条写入中文资料说明，再按四年概览、版本主线、研究工程卡和证据索引重排画板。
 
-## 能做什么
+> 这是网页内容与模型输出随时间变化的真实案例，不是预先做好的静态原型，也不声称穷尽 DeepSeek 的全部公开信息。本轮的原始资料、提示要求、每次收录数和未测范围见[快速上手](./docs/QUICKSTART.md)与[实机记录](./docs/TESTING.md#实机验收记录)。
+
+## 同一批资料，排版前后
+
+**之前：默认面板。** 资料卡、资料概览、时间线都读取全部 60 条。整理后的正文和资料说明堆在一张不断滚动的卡片里，右栏的小概览只能重复显示总量。这不是“信息不足”，而是缺少层次。
+
+<p align="center"><img src="./docs/assets/watch-before.png" width="834" alt="排版前实机：默认资料卡、概览、时间线挤在右栏，60 条资料和说明堆叠"></p>
+
+调用 `/ob layout` 后，模型在实际工程里新增并绑定了年度概览、精选时间线、研究工程卡和对照表，隐藏了旧三件套，但没有删除任何资料。第一次排完后发现四张年度卡太窄、两边空得多，又实际调用 `/ob layout` 精修：四卡从 210 加宽到 **308×176**，两列拉宽到 **624** 和 **632**，留 16–24 的间距并底部对齐。
+
+**之后：年度研究地图。** 顶部四张卡片一眼显示 2 / 14 / 27 / 17 = 60；左侧从 Coder 到 V4.1-Flash-1214 串起 14 个版本与产品节点；右侧从研究与工程角度给 12 条代表记录，下方 8 条证据索引把论文与系统放在一起。
+
+<p align="center"><img src="./docs/assets/watch-after-detail.png" width="1030" alt="/ob layout 后实机：四张年度概览、14 条版本主线、研究工程卡和证据索引，全用真实原件绑定"></p>
+
+向下平移同一块画板，还能看到时间线尾部、工程卡和证据表：
+
+<p align="center"><img src="./docs/assets/watch-after-bottom.png" width="1030" alt="同一画板下半部：版本主线后段、DeepEP 工程卡与论文和系统对照表"></p>
+
+## 信什么，由官网文档说话
+
+官方资料已经足够覆盖主线，因此这次没有把微信作为必需来源，也没有启用公众号核验入口。工程里选择了 **DeepSeek 研究与动态、DeepSeek API 文档、DeepSeek Harness、DeepSeek 开源项目、arXiv** 五项；`github.com/deepseek-ai`、`api-docs.deepseek.com`、arXiv 与 HuggingFace 的读者读到的都是可点开的原件。
+
+<p align="center"><img src="./docs/assets/watch-sources.png" width="370" alt="本工程的五项信源：官方文档、官方开源仓库和 arXiv。公众号未启用。默认优先参考不限制联网访问。"></p>
+
+**默认模式下，选定信源只是参考，不限制 `web_search` 或 `web_fetch`。** 工程内没有设置联网防火墙；切到「只收指定信源」也只限制 AI 自动收录的原件网址，仍可检索、访问候选并手工录入。需要公众号时再用它是核验入口，不是文章目录。
+
+[查看工程运行记录](./docs/assets/watch-runs.png)：从 `/ob` 搜集、写 60 条说明到两次排版，完整任务、查询量、原文访问与新增数量都在里面，可随工程复查。
+
+## 还能做什么
 
 | 功能 | 用法 |
 | --- | --- |
-| [资料库](./docs/GUIDE.md#整理和恢复资料) | 保存文本、链接、图片、文档、表格和 JSON。按来源、日期或标签筛选，按自定义字段排序，回看历史版本、恢复误删资料。 |
-| [自由画板](./docs/GUIDE.md#在画板和右栏工作) | 把同一条资料放进卡片、表格或时间线。用路径图串起事件，在便签里引用节点。主区和对话右栏共用一张画板。 |
-| [对话引用](./docs/GUIDE.md#发送只读的精确引用) | 选一句话、几个字段或整条资料带入草稿。发送前核对范围，无需让模型读取整个工程。 |
-| [工程任务](./docs/GUIDE.md#八种工程任务) | 用 `/ob` 搜集原件、回答问题、比较差异、写资料说明或排版。可以只整理选区，也可以要求保留手动布局。 |
-| [全局信源与工程信源](./docs/GUIDE.md#全局信源与工程信源) | 填一个公开网址就能添加信源，例如 `https://oi-wiki.org/`。常用网站设为全局默认，单个工程可另选。默认选定信源仅供参考，不限制 `web_search` 或 `web_fetch`，AI 仍可查找、访问和收录其他公开原件。 |
-| [持续跟进](./docs/GUIDE.md#自动跟进) | 手动更新，或按单次、每天、每周跟进。设置搜索预算和各渠道收录上限，从运行记录查看变化。 |
-| [个人库](./docs/GUIDE.md#复用组件和面板预设) | 设计自己的资料卡、对照表和交互组件，把常用布局存成模板，给下一个工程复用。 |
+| [资料库](./docs/GUIDE.md#整理和恢复资料) | 保存文本、链接、图片、文档、表格和 JSON，按来源、日期或标签筛选，按自定义字段排序，回看版本历史。 |
+| [自由画板](./docs/GUIDE.md#在画板和右栏工作) | 同一条资料可进入资料卡、概览、时间线、对照表或路径图。`/ob layout` 可按主题重排、调尺寸与绑定。 |
+| [真实搜集与整理](./docs/GUIDE.md#八种工程任务) | `/ob new`、`search`、`update` 联网并去重收录；`organize` 写包含具体事实的中文资料说明。 |
+| [可核对引用](./docs/GUIDE.md#发送只读的精确引用) | 选一句话、几个字段或整条资料带入草稿，发送前看清范围。 |
+| [两级信源](./docs/GUIDE.md#全局信源与工程信源) | 全局设默认、工程可继承或独立调整。填一个公开网址就能添加，例如 `https://oi-wiki.org/`。 |
+| [持续跟进](./docs/GUIDE.md#自动跟进) | 手动更新，或按单次、每天、每周设置跟进；可限制查询、原文访问、时长和每渠道新增数。 |
+| [个人库](./docs/GUIDE.md#复用组件和面板预设) | 自己设计资料卡、对照表与交互组件，保存常用布局供其他工程复用。 |
 
 ## 安装
 
@@ -42,43 +70,19 @@ github:jiebro0721/Observatory#main
 
 核对第三方插件来源后点「安装」，按提示启用或重启。从左栏打开 **观测站**，看到工程目标输入框就可以开始。`@local/observatory` 是插件包名，不是 npm 安装地址。[兼容性与排错](./docs/COMPATIBILITY.md)
 
-## 快速上手
+## 从新普通对话跑出这张板
 
-**自己动手**：在观测站首页输入 `DeepSeek 全公开动向`，保留「默认面板」，点「创建并编辑」。[教程附八条资料和原件](./docs/QUICKSTART.md#3-保存八条公开资料)。只试几分钟？先存技术报告和接口文档，就能核对上面的问题。手动录入不调用模型。
+本次实际流程是 `/ob on` → `/ob new` → 三次 `/ob search` → `/ob organize` → 两次 `/ob layout`。开始前只新建了普通对话，确认选择 DeepSeek 账号下的 Flash；没有先导入一个手工工程再补截图。**开启只是一条对话权限，不是工程授权；应用 `/ob` 命令也必须单独发送。**
 
-**指定优先查哪里**：点工程标题旁的「信源」，启用 **DeepSeek 官方微信公众号**、研究动态和 API 文档，点「保存信源」。公众号 `DeepSeek` 请从[官网](https://www.deepseek.com/zh/)页脚「扫码关注公众号」的[二维码](https://www.deepseek.com/images/qr-wechat.png)核验。它不是文章列表；遇到验证页就标记「待微信核对」，[手动补入公开原文](./docs/QUICKSTART.md#核对-deepseek-官方微信公众号)。只有切换到「只收指定信源」才限定 AI 自动收录的原件网址，不限制网页访问。
-
-<p align="center"><img src="./docs/assets/watch-sources.png" width="485" alt="实机工程信源：优先参考，不限制 web_search 和 web_fetch。公众号仅供核验，已启用六项，可收录五项。"></p>
-
-**想让 AI 搜集**：在 DSH 普通对话里逐条发送以下消息，每次等上一步完成。第一条只开启当前对话、列出命令，不建工程。开启和执行任务会调用模型，可能产生费用。
+想要复现同样的主线，可从下面这种要求开始；年份、重点和条数限制都放在任务要求里：
 
 ```text
-/ob on
+/ob on 我想做一份 DeepSeek 全公开动向的长期观察档案，覆盖 2023 年至今的模型、研究、产品与开源工程，优先官方文档、官方仓库和作者论文。
 ```
 
-**已经手动建好工程？** 关联它，就能沿用刚选好的信源。重名时请用工程编号。
+等开启说明送达后，再单独发送 `/ob new DeepSeek 全公开动向` 和你这一轮的搜集范围；新工程出现后，后续增量用 `/ob search`。本次四轮分别是 2023–2024 奠基、2025 模型与产品、2026 年发展、开源基础设施，每轮先实际查原件再分批收录。完整步骤、可复制的示例和实测统计在[《从零跑出 DeepSeek 全公开动向》](./docs/QUICKSTART.md)。
 
-```text
-/ob use DeepSeek 全公开动向
-```
-
-再单独发送：
-
-```text
-/ob search 核对 DeepSeek 的研究、产品与开源动态。优先找公众号和官网原文，保留日期和链接。微信正文不可读时标注待微信核对。
-```
-
-还没建工程，可以改用 `/ob new` 加上工程目标，一次新建并初搜。它不会复用同名工程。只想看现有资料的差异，用 `/ob compare`。
-
-### 只引用技术报告的摘记和出处
-
-在「百万上下文指的是什么？」的资料详情里分别勾选 **正文** 和 **原件链接**。回画板核对「2 个引用 · 1 条资料」，再决定要不要带入对话。带入只写草稿，普通引用不需要 `/ob on`。
-
-<p align="center"><img src="./docs/assets/watch-detail.png" width="405" alt="实机技术报告详情：已加星，选中正文和原件链接两个字段"></p>
-
-回到资料库，切到网格，还可以查清「App 首次上线」和「向开发者开放」是不是同一件事，以及开放模型权重、桌面软件开源和 API 计费分别指什么。[逐条核对](./docs/QUICKSTART.md#再核对三个容易混淆的说法)
-
-![八条公开摘记在同一资料库中，按标题、来源和标签查找原件](./docs/assets/watch-materials.png)
+> `/ob on` 的回复、任务菜单预览或工作区打开都不会替代新工程创建和后续任务。执行 `/ob` 与发送引用可能调用模型并产生费用，按实际账号与服务商计费；测试时请使用独立的演示工程。
 
 ## /ob 命令速查
 
@@ -131,7 +135,7 @@ github:jiebro0721/Observatory#main
 
 ## 致谢
 
-首页的实机演示和分层文档导航参考了 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI)。演示工程使用 [DeepSeek API 官方公开资料](./docs/REFERENCES.md#演示工程与文档)，用量为教学假设。
+首页的实机演示和分层文档导航参考了 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI)。首页工程来自模型实际搜集的 GitHub、DeepSeek API 文档、arXiv 和 HuggingFace 公开原件，资料说明与布局为模型生成；来源与引用边界见[演示工程说明](./docs/REFERENCES.md#演示工程与文档)。
 
 感谢以下项目的作者和贡献者。[ClueArk](https://github.com/lqomg/ClueArk) 和 [dsh-follow](https://github.com/zaki-zeyi/dsh-follow) 启发了目标跟进、历史回看和增量更新。[Hypothesis](https://github.com/hypothesis/client) 和 [BiliNote](https://github.com/JefferyHcool/BiliNote) 启发了从引文回到原文、从时间码回到原片的设计。观测站未复制下列参考项目的代码。详见[设计参考与本项目实现](./docs/REFERENCES.md#设计参考与本项目实现)。
 
@@ -141,6 +145,7 @@ github:jiebro0721/Observatory#main
 ### 依赖与演示来源
 
 - 感谢 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/tree/5cbf6b8d614020bb10f4c1343b0f26c61a40767f) 维护者以 [MIT 许可](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/LICENSE) 公开实现。目标工程的设计参考了 [自动化任务模块](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/client/ui-schedule/src/client/index.ts#L198-L265) 的双入口、对话预填和工作区选择方式。相关资料见 [DSH 宿主能力](./docs/REFERENCES.md#dsh-宿主能力)。早期桌面版方案也参考过模型适配、会话存储和 Agent 循环。
+- 首页实测把以下 DeepSeek 官方公开项目作为原件入口，仅链接和引用其公开说明，不复制仓库代码进插件：[DeepSeek-Coder](https://github.com/deepseek-ai/DeepSeek-Coder)、[DeepSeek-LLM](https://github.com/deepseek-ai/DeepSeek-LLM)、[DeepSeek-V2](https://github.com/deepseek-ai/DeepSeek-V2)、[Janus](https://github.com/deepseek-ai/Janus)、[DeepEP](https://github.com/deepseek-ai/DeepEP)、[FlashMLA](https://github.com/deepseek-ai/FlashMLA)。其作品与代码权利属于原发布者；这里是实机工程的数据出处，不是插件运行依赖。
 - 感谢 [astral-sh/uv](https://github.com/astral-sh/uv) 维护者公开版本记录和变更日志，便于核对增量更新、重复链接和按提交定位的原文。
 - [esbuild](https://github.com/evanw/esbuild) 0.28.2（MIT）构建工作台界面。[React](https://github.com/facebook/react)（MIT）由 DSH 提供，插件不打包 React。工程、资料和个人库通过 [Node.js](https://github.com/nodejs/node) 内置的 [`node:sqlite`](https://nodejs.org/docs/latest-v24.x/api/sqlite.html) 保存在本机。
 - Ian Devlin 的 [MDN 字幕演示](https://iandevlin.github.io/mdn/video-player-with-captions/)可用于对照字幕时间和原片位置，源码见 [iandevlin/iandevlin.github.io](https://github.com/iandevlin/iandevlin.github.io)。演示中的《Sintel》片段由 Blender Foundation 制作。插件不附带演示视频、字幕或播放器代码。

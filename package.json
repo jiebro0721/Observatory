@@ -21,8 +21,8 @@
     "index.js", "server", "skills", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg",
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE",
     "docs/README.md", "docs/COMPATIBILITY.md", "docs/REFERENCES.md", "docs/GUIDE.md", "docs/QUICKSTART.md", "docs/TESTING.md",
-    "docs/assets/watch-board.png", "docs/assets/watch-new.png", "docs/assets/watch-materials.png",
-    "docs/assets/watch-sources.png", "docs/assets/watch-custom.png", "docs/assets/watch-add.png", "docs/assets/watch-detail.png"
+    "docs/assets/watch-before.png", "docs/assets/watch-after.png", "docs/assets/watch-after-detail.png",
+    "docs/assets/watch-after-bottom.png", "docs/assets/watch-sources.png", "docs/assets/watch-runs.png"
   ],
   "dsh": {
     "bundle": {"patch": "./cordis.patch.yml"},
