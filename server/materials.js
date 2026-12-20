@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { cleanUrl } from './links.js'
 import { imageRef } from './attachment-ref.js'
+import { validateData } from './material-data.js'
 import { channelName, identity, publicationDate, readItem, snapshot } from './records.js'
 
 const types = ['text', 'link', 'image', 'document', 'table', 'data']
@@ -127,20 +128,8 @@ function readTable(rows) {
   return table
 }
 
-function readData(input) {
-  check(Array.isArray(input) || plain(input), '请填写 JSON 对象或数组')
-  function validate(value, depth) {
-    check(depth <= 32, 'JSON 嵌套层数过多')
-    if (Array.isArray(value)) value.forEach(item => validate(item, depth + 1))
-    else if (plain(value)) {
-      for (const [key, item] of Object.entries(value)) {
-        check(!['__proto__', 'constructor', 'prototype'].includes(key), 'JSON 键名无效')
-        validate(item, depth + 1)
-      }
-    } else check(value === null || Number.isFinite(value) || ['string', 'boolean'].includes(typeof value), 'JSON 值无效')
-  }
-  validate(input, 0)
-  return structuredClone(input)
+function readData(input, stored) {
+  return structuredClone(validateData(input, stored))
 }
 
 const inferredType = r => r.file ? 'document' : r.table ? 'table' : r.data ? 'data' : r.url ? 'link' : r.image ? 'image' : 'text'
@@ -164,8 +153,9 @@ function save(p, item, now, replacing = false) {
   }
   // Only an untouched field or a version fetched from this record's own
   // history may reuse a stored reference. New input must provide the bytes.
-  const storedFile = type === 'document' && (replacing || !Object.hasOwn(item,'file')) && raw.file?.blob
-  const content = storedFile ? raw.file : extra && readers[type](raw[extra])
+  const stored = replacing || !Object.hasOwn(item,extra)
+  const storedFile = type === 'document' && stored && raw.file?.blob
+  const content = storedFile ? raw.file : extra && readers[type](raw[extra], stored)
   const storedImage = (replacing || !Object.hasOwn(item,'image')) && imageRef(raw.image)
   const inline = storedImage ? raw.image : typeof raw.image === 'string' && raw.image.startsWith('data:') && readImage(raw.image)
   const fallback = { document: content?.name?.slice(0,240), table: '表格', data: '结构化数据', image: '图片' }[type]

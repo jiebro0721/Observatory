@@ -57,6 +57,8 @@ export const materialsEnglish = {
   '选中整条':'Select record', '引用整条':'Quote entire record', '图片加载失败，重试':'Retry loading image', '显示图片':'Show image',
   '表格超过容量限制':'A table supports up to 10,000 rows, 256 columns and 50,000 cells.',
   '请检查表格中的引号':'Check the quotation marks in the table.', '请填写表格内容':'Enter table contents.',
+  'JSON 数值超出可表示范围，请用双引号将其写为字符串':'A JSON number is out of range. Put it in double quotes to store it as a string.',
+  'JSON 整数超出安全范围，请用双引号将其写为字符串':'A JSON integer is outside the safe range. Put it in double quotes to store it as a string.',
   '请填写 JSON 对象或数组':'Enter a valid JSON object or array.', '文件不能为空或超过 1.5 MB':'Select a non-empty file up to 1.5 MB.',
   '正文过长，可作为本地文档导入':'The text is too long. Import it as a local document.', '不支持的文件格式':'Unsupported file type.',
   '内容超过单次 2 MB 上限，请缩减后再保存':'The request exceeds 2 MB. Reduce the content before saving.',

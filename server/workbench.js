@@ -4,7 +4,7 @@ import { Catalog } from './catalog.js'
 import { RunLifecycle } from './run-lifecycle.js'
 import { projectedPosition, sharedLayout, starterLayout } from './board-layout.js'
 import { applyRecords, normalizeLimits } from './records.js'
-import { effectiveSourcePolicy, normalizeSourcePolicy, normalizeSources, sealSources, sourceDigest } from './sources.js'
+import { effectiveSourcePolicy, normalizeSourcePolicy, normalizeSources, sealSources, sourcesChanged } from './sources.js'
 import { budgetView, extendSearchBudget, newBudget, normalizeBudget, spendBudget } from './budget.js'
 import { uid, builtins, text, check, firstLayout, asTemplate, arrange, reviseLayout, definition, applyTemplate, restoreLayout, designTemplate } from './layout.js'
 import { applyMaterials } from './materials.js'
@@ -20,6 +20,7 @@ function preview(p) {
   return {...identity(p),revision:p.revision,updated:p.updated,created:p.created,pinned:p.pinned,archived:p.archived,
     group:p.group,goal:p.goal.slice(0,220),origin:p.origin,count:p.records.length,unread:p.records.filter(x=>x.unread).length,
     ...(p.runs[0]?.interrupted && {interrupted:true}),
+    ...(p.runs[0]?.systemSummary && {systemSummary:true}),
     latest:newest?.title,channel:newest?.channel,summary:p.runs[0]?.summary?.slice(0,200),status:running?.status??p.runs[0]?.status,task:(running??p.runs[0])?.task,
     columns:layout.columns,widgetTitles:layout.widgets.slice(0,3).map(w=>w.title),
     widgets:layout.widgets.slice(0,6).map(x=>x.component?.kind||x.type),scheduled:p.routine?.active,scheduledAt:p.routine?.scheduledAt}
@@ -170,9 +171,19 @@ export class Workbench {
     check(run?.status==='running'&&run.routine===routine&&run.budget,'本轮没有可用的搜索预算')
     return {p,run}
   }
+  checkQueuedSources(p,run){
+    const library=this.catalog.library()
+    effectiveSourcePolicy(library,p,run)
+    return library.revision
+  }
   activateBudget(id,sid,runId){
     const {p,run}=this.budgetRun(id,sid,runId), now=this.now()
-    if(run.budget.activeAt==null){run.budget.activeAt=now;this.save(p)}
+    if(run.budget.activeAt==null){
+      // Recheck at commit, guarding both revisions. Later edits belong to the next run.
+      const revision=this.checkQueuedSources(p,run)
+      run.budget.activeAt=now
+      this.save(p,undefined,revision)
+    }
     return budgetView(run,now)
   }
   chargeBudget(id,sid,runId,name,args){
@@ -204,8 +215,7 @@ export class Workbench {
     check(!runs.some(r=>r.status==='running'),'本对话仍有任务未结束，不能另开续搜轮次')
     const prior=runs.find(r=>r.budget)
     check(prior?.status==='completed'&&!prior.routine&&prior.ended!=null&&prior.budget.activeAt!=null,'本对话没有已完成且可继续的搜索')
-    const library=this.catalog.library(),policy=effectiveSourcePolicy(library,p)
-    check(prior.sourcePolicy?.digest===sourceDigest(policy),'信源已变化，请重新提交搜集任务。')
+    const library=this.catalog.library(),policy=effectiveSourcePolicy(library,p,prior)
     const now=this.now(),run=addRun(p,sid,now,prior.prompt,prior.limits)
     if(policy)run.sourcePolicy=policy
     // Continue collecting only; a finished new/update must not regrant its
@@ -217,6 +227,7 @@ export class Workbench {
     const p=this.get(project), r=p.runs.find(x=>x.id===runId)
     if(r?.status==='running') {
       Object.assign(r,{status:'failed',ended:this.now(),summary:String(message).slice(0,500)})
+      if(message===sourcesChanged)r.systemSummary=true
       this.save(p)
     }
   }

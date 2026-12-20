@@ -1,5 +1,6 @@
 import { dateOf, hasExplanation } from './record-view.js'
 import { imageRef } from '../server/attachment-ref.js'
+import { validateData } from '../server/material-data.js'
 import { recordIds } from './references.js'
 
 export const materialNames = { text:'文本', link:'链接', image:'图片', document:'本地文档', table:'表格', data:'结构化数据' }
@@ -172,11 +173,29 @@ export function boxHits(elements, area) {
   return ids
 }
 
+// Pasted tables and TXT can have a single-cell heading or a multiline header.
+// Look for the first logical row with separators, ignoring quoted content.
+function tableDelimiter(text) {
+  if (!text.includes('\t')) return ','
+  let quoted = false, comma = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '"' && text[i+1] === '"') i++
+      else if (c === '"') quoted = false
+    } else if (c === '"' && (!i || /[,\r\n]/.test(text[i-1]))) quoted = true
+    else if (c === '\t') return '\t'
+    else if (c === ',') comma = true
+    else if (comma && (c === '\n' || c === '\r')) break
+  }
+  return ','
+}
+
 // Keep table cells as text. Never evaluate formulas, coerce IDs to numbers or
 // flatten quoted line breaks from a spreadsheet paste.
-export function parseTable(value) {
+export function parseTable(value, delimiter) {
   const text = value.replace(/^\uFEFF/, '')
-  const delimiter = text.split(/\r?\n/, 1)[0].replace(/"(?:[^"]|"")*"/g,'').includes('\t') ? '\t' : ','
+  delimiter ??= tableDelimiter(text)
   const rows = []
   let row = [], cell = '', quoted = false, closed = false, count = 0
   function push() {
@@ -215,8 +234,7 @@ export function tableText(table) {
 export function parseData(value) {
   let data
   try { data = JSON.parse(value) } catch { /* Report one readable validation message below. */ }
-  if (data == null || typeof data !== 'object') throw new Error('请填写 JSON 对象或数组')
-  return data
+  return validateData(data)
 }
 
 const imageTypes = { png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', gif:'image/gif', webp:'image/webp', avif:'image/avif' }
@@ -232,9 +250,14 @@ export async function prepareMaterialFile(file, type) {
   if (['table','data','text'].includes(type)) {
     const value = await file.text()
     if (type === 'table') {
-      const table = parseTable(value)
+      const detected = tableDelimiter(value.replace(/^\uFEFF/, ''))
+      const delimiter = /\.tsv$/i.test(file.name) ? '\t' : /\.csv$/i.test(file.name) ? ',' : detected
+      const table = parseTable(value,delimiter)
       source.rows = table.length
       source.columns = table.reduce((n,row) => Math.max(n,row.length),0)
+      // An edited draft no longer has a file type. Quote ambiguous cells now
+      // so even a title-only edit cannot split a one-column TSV amount.
+      if (delimiter !== detected) return { value:tableText(table), source }
     }
     if (type === 'data') parseData(value)
     if (type === 'text' && value.length > 256000) throw new Error('正文过长，可作为本地文档导入')

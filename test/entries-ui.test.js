@@ -7,6 +7,8 @@ import { recordMime } from '../ui/material-model.js'
 import { sampleExplanation } from '../ui/design-model.js'
 import { designEnglish } from '../ui/design-english.js'
 import { checkSelection, referenceProblem, selectReferences } from '../ui/references.js'
+import { arrange, restoreLayout, reviseLayout } from '../server/layout.js'
+import { projectPath, widgetRecords } from '../server/projection.js'
 
 const src = file => new URL(`../ui/${file}`, import.meta.url)
 const uri = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
@@ -322,6 +324,31 @@ test('移出组件不是删除：锁定不显示移出，删除需通过草稿�
   remove()
   row().child('MaterialPrompt').props.confirm()
   assert.deepEqual(writes,[{action:'materials.batch',operation:'delete',ids:['a']}])
+})
+
+test('显示全部资料保留路径图的节点顺序，不受临时搜索影响，且可以撤销', context => {
+  const records=['a','b','c'].map(id=>({id,title:id}))
+  const graph={nodes:[{id:'one',x:0,y:0,recordIds:['a'],label:'手写'}],edges:[]}
+  for(const entry of [{type:'path'},{type:'path',path:graph},{type:'timeline'},{type:'cards'}]){
+    const widget={...entry,id:'w',title:'测试',recordIds:['b','a'],excluded:['b']}
+    const project={records,layout:{columns:1,widgets:[widget]}}
+    const {entries,body,inspect,writes}=setup(context,entry.type,{project,widget,rows:records.slice(0,1)})
+    const controls=inspect((entries||body).child('Controls'))()
+    const settings=inspect(controls.child('Settings'))
+    settings().tool('组件设置').onClick()
+    settings().element('button',b=>b.children.includes('显示全部资料')).onClick()
+    reviseLayout(project,arrange(project,writes[0].layout,{}),'显示全部资料','user',1)
+    const [next]=project.layout.widgets,visible=widgetRecords(next,records)
+    assert.equal(visible.length,3)
+    if(entry.type==='path'&&!entry.path){
+      assert.deepEqual(projectPath(next,visible).nodes.map(n=>n.recordIds[0]),['b','a','c'])
+    }else{
+      assert.equal(next.recordIds,undefined)
+      if(entry.path)assert.deepEqual(next.path,graph)
+    }
+    restoreLayout(project)
+    assert.deepEqual(project.layout.widgets,[widget])
+  }
 })
 
 test('组件设置和资料更多操作使用独立浮层，显式关闭后焦点回到原按钮', context => {

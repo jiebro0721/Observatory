@@ -41,13 +41,22 @@ export function normalizeSourcePolicy(input,library){
   return policy
 }
 
-export function effectiveSourcePolicy(library,project){
+export const sourcesChanged='信源已变化，请重新提交搜集任务。'
+
+export function effectiveSourcePolicy(library,project,priorRun){
   const mode=project.sourcePolicy?.mode??'prefer'
   const entries=sourceRows(library,project).filter(row=>row.enabled)
     .map(({url,name,description,referenceOnly})=>({url,name,description,...(referenceOnly&&{referenceOnly})}))
     .sort((a,b)=>Number(!!b.referenceOnly)-Number(!!a.referenceOnly))
-  if(mode==='only'&&!entries.some(row=>!row.referenceOnly))throw new Error('只收指定信源时，请至少启用一个可收录网址；公众号二维码仅供核验。')
-  if(entries.length)return {mode,entries}
+  const invalid=mode==='only'&&!entries.some(row=>!row.referenceOnly)
+  const policy=entries.length?{mode,entries}:undefined
+  if(priorRun){
+    // Queued runs still have their full snapshot; finished runs retain only its digest.
+    const saved=priorRun.sourcePolicy
+    if(invalid||(saved?.digest??sourceDigest(saved))!==sourceDigest(policy))throw new Error(sourcesChanged)
+  }
+  if(invalid)throw new Error('只收指定信源时，请至少启用一个可收录网址；公众号二维码仅供核验。')
+  return policy
 }
 
 // Match cleaned original URLs, not a platform alias, display name or redirect.

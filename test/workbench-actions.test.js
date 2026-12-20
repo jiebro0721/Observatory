@@ -488,6 +488,28 @@ test('先单独开启对话，正式任务与开关使用不同请求，回执�
   assert.equal(props().sessions[0],'b')
 })
 
+test('严格模式没有可收录信源时，菜单只拦截实际需要搜集的任务',async()=>{
+  const sent=[]
+  const args={t,project:{id:'p',sourcePolicy:{mode:'only'}},sessionId:'a',
+    library:{sources:[{url:'https://example.org/',enabled:false}]},
+    host:{access:async()=>({project:'p',on:true})},async submitTask({task,body}){sent.push({task,body})}}
+  for(const [task,body] of [['update','不需要联网，只整理已有资料'],['new','只建空白工程'],['search','不要联网，只看已有资料']]){
+    const menu=renderer(TaskMenu),draw=()=>menu({...args,initial:{task,body:'搜集三条新闻'}})
+    const send=()=>find(draw(),'form').onSubmit({preventDefault(){}})
+    const disabled=()=>draw().find(n=>n.props.type==='submit').props.disabled
+    draw();await tick()
+    assert.equal(disabled(),true)
+    await send()
+    assert.equal(sent.length,0)
+    find(draw(),'textarea').onChange({target:{value:'不要联网，请联网搜索'}})
+    assert.equal(disabled(),true)
+    find(draw(),'textarea').onChange({target:{value:body}})
+    assert.equal(disabled(),false)
+    await send()
+    assert.deepEqual(sent.splice(0),[{task,body}])
+  }
+})
+
 test('开启排队过程中不能重复开启或提交，可单独关闭并保留要求',async()=>{
   const sent=[]
   const args={t,project:{id:'p'},sessionId:'a',initial:{task:'new',body:'原目标'},
@@ -761,6 +783,26 @@ function renderForm(mode,props){
   const render=renderer(view.type)
   return ()=>render(view.props)
 }
+
+test('移除计划只确认窗口内看到的版本，冲突后必须刷新',async()=>{
+  const project={id:'p'},requests=[]
+  const draw=renderForm('routine',{project,schedule:async payload=>{
+    requests.push(payload)
+    if(payload.operation==='view')return {id:'old',updatedAt:'v1',frequency:'daily',active:true}
+    throw new Error('DSH 任务已被修改，请刷新后重试')
+  }})
+  draw();await tick()
+  draw().find(n=>n.children.includes('移除计划')).props.onClick()
+  project.routine={id:'replacement',updatedAt:'v2'}
+  draw().find(n=>n.children.includes('确认移除')).props.onClick();await tick()
+  assert.deepEqual(requests,[{operation:'view'},{operation:'remove',expectedRoutineId:'old',expectedUpdatedAt:'v1'}])
+  assert.ok(!draw().some(n=>n.children.includes('确认移除')))
+  const status=draw().find(n=>n.type?.name==='ScheduleStatus').props
+  assert.equal(status.sync,'failed')
+  assert.equal(status.busy,false)
+  status.refresh();await tick()
+  assert.ok(draw().some(n=>n.children.includes('移除计划')))
+})
 
 test('手动创建直接列出默认面板、空白和个人模板',()=>{
   const templates=[{id:'one',title:'笔记',layout:{widgets:[]}}]

@@ -122,14 +122,21 @@ function RecordRow({t,table,columns,widget:w,record:r,project,readOnly,reading,a
   </article>
 }
 
-function Settings({t,widget:w,patch,act,library}){
+function Settings({t,widget:w,patch,act,library,project}){
   const {button,panel,onKeyDown}=useToolPanel(t,t('组件设置'))
   const versions=w.component?[...library.components,...library.versions??[]].filter(c=>c.id===w.type):[]
+  const showAll=()=>{
+    // An unbound path starts empty, unlike a timeline. Append the full library
+    // in the existing path order, even while a board search hides some rows.
+    const recordIds=kindOf(w)==='path'&&!w.path
+      ? [...new Set([...(w.recordIds||[]),...project.records.map(r=>r.id)])] : null
+    return patch({recordIds,excluded:[]},'显示全部资料').catch(()=>{})
+  }
   return <div className="ow-settings" onKeyDown={onKeyDown}>
     <Tool icon="settings" {...button}/>
     {panel(()=><div className="ob-stack ow-options">
       <label><input type="checkbox" checked={w.showRead!==false} onChange={()=>patch({showRead:w.showRead===false},'一键已读').catch(()=>{})}/> {t('显示一键已读')}</label>
-      {(w.recordIds||w.excluded?.length>0)&&<button type="button" className="ob-btn" onClick={()=>patch({recordIds:null,excluded:[]},'显示全部资料').catch(()=>{})}>{t('显示全部资料')}</button>}
+      {(w.recordIds||w.excluded?.length>0)&&<button type="button" className="ob-btn" onClick={showAll}>{t('显示全部资料')}</button>}
       {w.component?.design&&<label><input type="checkbox" checked={!!w.disabled} onChange={()=>patch({disabled:!w.disabled},'停用交互').catch(()=>{})}/> {t('停用交互')}</label>}
       {versions.length>0&&<label>{t('组件版本')} <select className="ob-field" value={w.component.version} onChange={e=>act({action:'instance.version',widget:w.id,version:Number(e.target.value)}).catch(()=>{})}>
         {!versions.some(c=>c.version===w.component.version)&&<option value={w.component.version}>v{w.component.version}</option>}
@@ -138,11 +145,11 @@ function Settings({t,widget:w,patch,act,library}){
   </div>
 }
 
-function Controls({t,widget:w,records,readOnly,patch,act,library,children,mayLeaveField,paginated}){
+function Controls({t,widget:w,records,readOnly,patch,act,library,project,children,mayLeaveField,paginated}){
   return <div className="ob-flex ow-widget-actions">
     <span className="ob-meta ow-count">{records.length} {t('条资料')}</span>{children}
     {!readOnly&&<>{w.showRead!==false&&!!records.length&&<button type="button" className="ob-btn ob-quiet ow-mark-read" title={`${t(paginated?'包括其他页的匹配资料':'一键已读')} · ${records.length}`} disabled={!records.some(r=>r.unread)} onClick={()=>mayLeaveField()&&action(act,'read',records)}><Icon name="check" size={14}/>{t('一键已读')}<span>· {records.length}</span></button>}
-      {!w.locked&&<Settings {...{t,widget:w,patch,act,library}}/>}
+      {!w.locked&&<Settings {...{t,widget:w,patch,act,library,project}}/>}
     </>}
   </div>
 }

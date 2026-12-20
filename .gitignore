@@ -5,6 +5,13 @@ node_modules/
 *.log
 *.tgz
 *.zip
+*.7z
+*.bak
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
 
 # Local DSH profiles, credentials, project data and backups
 .dsh/
@@ -15,6 +22,16 @@ node_modules/
 /backups/
 
 # Local planning notes and unreviewed captures
+/hcs/
+*.pdf
+*.docx
+*.mp4
+*.mov
+*.webm
+*.srt
+/*.png
+/*.jpg
+/*.jpeg
 /docs/REVIEW.md
 /docs/TASKS.md
 /screenshots/

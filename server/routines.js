@@ -70,8 +70,10 @@ function timingFor({ frequency, date, time, day, timeZone }) {
   return { kind: 'weekly', weekly: { ...local, weekdays: [day] } }
 }
 
+const conflict = 'DSH 任务已被修改，请刷新后重试'
+
 function checkResponse(result) {
-  if (result.code === 'schedule_conflict') throw new Error('DSH 任务已被修改，请刷新后重试')
+  if (result.code === 'schedule_conflict') throw new Error(conflict)
   if (result.code === 'schedule_execution_pending') throw new Error('任务正在执行或刚刚投递，请稍后再试')
   if (result.code === 'schedule_not_found') throw new Error('DSH 任务已删除，请刷新工程')
   if (result.code) throw new Error('DSH 未能完成自动化任务操作')
@@ -200,38 +202,47 @@ export function createRoutines(ctx, desk) {
     const { operation, project: id } = p
     if (!['view', 'create', 'pause', 'resume', 'remove', 'run'].includes(operation)) throw new Error('未知自动化操作')
     const project = readProject(id)
+    const mapping = project.routine
+    // The form may outlive a native edit or another window replacing the
+    // schedule. A fresh view is not confirmation of that newer schedule.
+    if (operation !== 'view' && p.expectedRoutineId !== (mapping?.id ?? null)) throw new Error(conflict)
+    const checkMapping = () => {
+      if (!isDeepStrictEqual(readProject(id).routine, mapping)) throw new Error(conflict)
+    }
     const arms = ['create', 'resume', 'run'].includes(operation)
     if (arms && project.archived) throw new Error('请先恢复已归档的工程')
-    if (!project.routine && (operation === 'view' || operation === 'remove')) return null
+    if (!mapping && (operation === 'view' || operation === 'remove')) return null
     const schedule = scheduleService()
     const timing = operation === 'create' ? timingFor(p) : undefined
-    const mapping = project.routine
     if (!mapping && !timing) throw new Error('工程尚未设置自动化任务')
     const { path } = desk.workspace()
     if (!path) throw new Error('观测站工作区路径不可用')
     if (mapping && (!mapping.id || !mapping.sessionId)) throw new Error('自动化任务关联不完整，请先核对 DSH 任务')
     let task = mapping && await schedule.view({ id: mapping.id })
+    if (mapping) checkMapping()
     if (mapping && !task) throw new Error('无法确认 DSH 任务状态，请稍后重试')
     if (task?.code === 'schedule_not_found') {
       desk.setRoutine(id, null)
       if (operation === 'view' || operation === 'remove') return null
-      if (!timing || oneShot(mapping.frequency)) checkResponse(task)
-      task = null
+      checkResponse(task)
     }
     if (task) {
       verify(task, mapping, id, path)
       checkOperation(task, operation)
+      if (operation !== 'view' && p.expectedUpdatedAt !== (task.updatedAt ?? null)) throw new Error(conflict)
     }
     if (arms) {
       if (task && archived(mapping.sessionId)) throw new Error('请先恢复已归档的自动化会话')
       await registerWorkspace(path)
+      checkMapping()
     }
     if (!task) return create(schedule, project, timing, path)
 
-    const request = { id: task.id, expectedUpdatedAt: task.updatedAt ?? null }
+    const request = { id: task.id, expectedUpdatedAt: p.expectedUpdatedAt }
     if (operation === 'remove') {
       const result = await schedule.edit({ ...request, action: 'delete' })
       if (result.code !== 'schedule_not_found' && !checkResponse(result).deleted) throw new Error('DSH 未确认删除任务')
+      checkMapping()
       desk.setRoutine(id, null)
       return null
     }
@@ -241,6 +252,8 @@ export function createRoutines(ctx, desk) {
       const latest = await schedule.view({ id: task.id })
       verify(latest, mapping, id, path)
       checkOperation(latest, operation)
+      checkMapping()
+      if (p.expectedUpdatedAt !== (latest.updatedAt ?? null)) throw new Error(conflict)
       task = await schedule.run({ id: task.id })
     } else if (operation !== 'view') {
       const patch = timing ? { timing } : { active: operation === 'resume' }
@@ -250,7 +263,7 @@ export function createRoutines(ctx, desk) {
     const zone = timing?.at?.time_zone ?? (oneShot(mapping.frequency) ? mapping.timeZone : undefined)
     const saved = snapshot(task, archived(mapping.sessionId), zone)
     if (!isDeepStrictEqual(mapping, saved)) {
-      try { desk.setRoutine(id, saved) } catch (error) {
+      try { checkMapping(); desk.setRoutine(id, saved) } catch (error) {
         if (operation === 'view') throw error
         const outcome = operation === 'run' ? '任务已投递，请勿重复运行' : 'DSH 已更新任务'
         throw new Error(`${outcome}。工程状态保存失败，请刷新核对`, { cause: error })

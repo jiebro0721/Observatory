@@ -20,6 +20,9 @@ export function projectList(projects,{query='',filter='all',group=''}={}){
     unreadCount:active.filter(p=>p.unread).length,pinnedCount:active.filter(p=>p.pinned).length}
 }
 
+// Only known Host notices are locale keys, never a user's prompt or a model's summary.
+export const runSummary=(run,t)=>run.interrupted||run.systemSummary?t(run.summary):run.summary
+
 export function briefStatus(item){
   if(item.archived)return '已归档'
   if(item.status==='running')return item.task&&item.task!=='search'?'任务进行中':'收集中'

@@ -49,7 +49,7 @@ test('资料说明参与资料库搜索，详情版本可区分说明新增、�
   for (const key of ['资料说明','Agent 整理','待更新','新增资料说明','更新资料说明','移除资料说明','资料说明待更新']) assert.ok(materialsEnglish[key],key)
 })
 
-test('详情与资料库独立呈现说明，保留原字段和安全链接，切换历史不会泄漏当前说明或显示编辑入口', async context => {
+async function materialUI(context) {
   const src = file => new URL(`../ui/${file}`, import.meta.url)
   const jsx = (await readFile(src('materials.jsx'),'utf8')).replace(/from '([^']+)'/g, (_,path) =>
     `from '${path === './icons.jsx' ? 'data:text/javascript,export function Icon(){}' : src(path).href}'`)
@@ -57,7 +57,7 @@ test('详情与资料库独立呈现说明，保留原字段和安全链接，�
   const { MaterialDetail, MaterialEditor, Materials } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
   const previous = globalThis.React
   context.after(() => { if (previous) globalThis.React = previous; else delete globalThis.React })
-  let cursor, slots
+  let cursor, slots = []
   globalThis.React = {
     Fragment:'fragment', useEffect() {}, useLayoutEffect() {}, useId:() => 'hint', useMemo:fn => fn(),
     useRef:current => ({current}), isValidElement:() => false,
@@ -68,11 +68,6 @@ test('详情与资料库独立呈现说明，保留原字段和安全链接，�
       return [slots[index], next => { slots[index] = typeof next === 'function' ? next(slots[index]) : next }]
     },
   }
-  const original = {id:'r', version:1, title:'原题', text:'原文', manual:true, url:'https://example.com/#原件',
-    values:{ reference:'http://example.org/a?b=1', broken:'https://u:pw@example.com/', text:'https://example.net/' }}
-  const old = { ...original, version:2, explanation:'旧说明' }
-  const record = { ...original, version:3, text:'最新摘录', explanation:'新说明', explanationStale:true, history:[original, old] }
-  const project = { id:'p', records:[record], fields:['reference','broken','text'].map(id => ({id,name:id,type:id === 'text' ? 'text' : 'url'})) }
   function render(component, props = {}) {
     cursor = 0
     const nodes = [], text = []
@@ -83,10 +78,20 @@ test('详情与资料库独立呈现说明，保留原字段和安全链接，�
       nodes.push(el.props)
       el.props.children.forEach(visit)
     }
-    visit(component({ t:key => key, project, record, ...props }))
+    visit(component({ t:key => key, ...props }))
     return { nodes, text, button:label => nodes.find(p => p['aria-label'] === label && p.onClick) }
   }
-  slots = []
+  return { MaterialDetail, MaterialEditor, Materials, render, reset:() => { slots = [] } }
+}
+
+test('详情与资料库独立呈现说明，保留原字段和安全链接，切换历史不会泄漏当前说明或显示编辑入口', async context => {
+  const { MaterialDetail, MaterialEditor, Materials, render:draw, reset } = await materialUI(context)
+  const original = {id:'r', version:1, title:'原题', text:'原文', manual:true, url:'https://example.com/#原件',
+    values:{ reference:'http://example.org/a?b=1', broken:'https://u:pw@example.com/', text:'https://example.net/' }}
+  const old = { ...original, version:2, explanation:'旧说明' }
+  const record = { ...original, version:3, text:'最新摘录', explanation:'新说明', explanationStale:true, history:[original, old] }
+  const project = { id:'p', records:[record], fields:['reference','broken','text'].map(id => ({id,name:id,type:id === 'text' ? 'text' : 'url'})) }
+  const render = (component, props) => draw(component, { project, record, ...props })
   const current = render(MaterialDetail)
   for (const value of ['原题','最新摘录','新说明','待更新','Agent 整理','新增资料说明','更新资料说明',original.values.broken,original.values.text]) {
     assert.ok(current.text.includes(value),value)
@@ -102,10 +107,10 @@ test('详情与资料库独立呈现说明，保留原字段和安全链接，�
   assert.equal(history.text.includes('新说明') || history.text.includes('待更新'),false)
   history.nodes.find(p => p.onClick && p.key === 0).onClick()
   assert.equal(render(MaterialDetail).nodes.some(p => p.className === 'om-explanation'),false)
-  slots = []
+  reset()
   assert.equal(render(MaterialEditor).nodes.some(p => p.name === 'explanation' || p.name === 'explanationStale'),false)
   for (const view of ['list','grid','table']) {
-    slots = []
+    reset()
     const library = render(Materials,{view:{library:{view, filter:{query:'新说明'}}}})
     assert.ok(library.text.includes('新说明') && library.text.includes('待更新') && library.text.includes('最新摘录'))
     assert.equal(library.nodes.find(p => p.className === 'om-excerpt').onDoubleClick,undefined)
@@ -261,6 +266,76 @@ test('CSV、制表符粘贴和 JSON 保留引号、换行、空单元格和数�
   assert.throws(() => parseTable('x,'.repeat(256)),/容量/)
   assert.deepEqual(parseData('[{"value":false},0]'), [{value:false},0])
   for (const value of ['null','"a"','[','123']) assert.throws(() => parseData(value),/JSON/)
+})
+
+test('粘贴和文件导入的 TSV 跳过单列标题，识别引号内换行后的分隔符，不拆分金额', async () => {
+  const rows = [
+    ['年度汇总\r\n编号\t金额\r\n001\t1,200\r\n', [['年度汇总'], ['编号','金额'], ['001','1,200']]],
+    ['"年度\n""汇总"""\t金额\n002\t2,500', [['年度\n"汇总"','金额'], ['002','2,500']]],
+  ]
+  for (const [input, expected] of rows) {
+    assert.deepEqual(parseTable(input),expected)
+    const {value,source} = await prepareMaterialFile(new File([input],'报表.TSV'),'table')
+    assert.equal(source.rows,expected.length)
+    assert.equal(source.columns,2)
+    assert.deepEqual(parseTable(value),expected)
+    assert.deepEqual(parseTable(tableText(expected)),expected)
+  }
+  const oneColumn = await prepareMaterialFile(new File(['金额\n1,200\n2,500'],'金额.tsv'),'table')
+  assert.equal(oneColumn.source.columns,1)
+  assert.deepEqual(parseTable(oneColumn.value),[['金额'],['1,200'],['2,500']])
+  const csv = await prepareMaterialFile(new File(['编号,备注\t说明\n001,样例'],'报表.CSV'),'table')
+  assert.deepEqual(parseTable(csv.value),[['编号','备注\t说明'],['001','样例']])
+  assert.deepEqual(parseTable('"字段\t名\n第二行",值\n001,2'),[['字段\t名\n第二行','值'],['001','2']])
+})
+
+test('粘贴及文件导入在 JSON 传输前拒绝不安全整数和溢出，保留数字字符串、普通小数和边界值', async () => {
+  for (const [number,reason] of [['1744985738373283841',/整数/],['-9007199254740993',/整数/],['1e400',/数值/],['-1e400',/数值/]]) {
+    const text = `{"rows":[{"id":${number}}]}`
+    const specific = error => reason.test(error.message) && /字符串/.test(error.message) && !!materialsEnglish[error.message]
+    assert.throws(() => parseData(text),specific)
+    await assert.rejects(prepareMaterialFile(new File([text],'编号.json'),'data'),specific)
+  }
+  const valid = '[9007199254740991,-9007199254740991,1.25,1e-8,"1744985738373283841","1e400",null,false]'
+  const {value} = await prepareMaterialFile(new File([valid],'编号.json'),'data')
+  assert.deepEqual(parseData(value),[Number.MAX_SAFE_INTEGER,Number.MIN_SAFE_INTEGER,1.25,1e-8,'1744985738373283841','1e400',null,false])
+})
+
+test('资料编辑器保存使用原文件分隔符，重新粘贴后重新判断；有损 JSON 不会发起保存', async context => {
+  const {MaterialEditor, render, reset} = await materialUI(context)
+  const formData = globalThis.FormData
+  context.after(() => { globalThis.FormData = formData })
+  globalThis.FormData = class { get() { return '' } }
+  const sent = [], act = async payload => { sent.push(payload.item) }
+  const draw = record => render(MaterialEditor,{project:{fields:[]},act,record})
+  const change = (name,value) => draw().nodes.find(n => n.name === name).onChange({target:{value}})
+  const submit = async record => {
+    draw(record).nodes.find(n => n.onSubmit).onSubmit({preventDefault(){},currentTarget:{}})
+    await Promise.resolve()
+  }
+  change('type','table')
+  const upload = new File(['金额\n1,200'],'金额.tsv')
+  await draw().nodes.find(n => n.type === 'file').onChange({currentTarget:{files:[upload]}})
+  const contents = draw().nodes.find(n => n.name === 'table').value
+  change('table',contents.replace('金额','票价'))
+  await submit()
+  assert.deepEqual(sent[0].table,[['票价'],['1,200']])
+  change('table','编号,金额\n002,200')
+  await submit()
+  assert.deepEqual(sent[1].table,[['编号','金额'],['002','200']])
+  reset()
+  change('type','data')
+  change('data','{"id":9007199254740993}')
+  await submit()
+  assert.equal(sent.length,2)
+  assert.ok(draw().text.some(s => s.includes('整数超出安全范围')))
+  change('data','{"id":"9007199254740993"}')
+  await submit()
+  assert.deepEqual(sent[2].data,{id:'9007199254740993'})
+  reset()
+  await submit({id:'legacy',type:'data',data:{id:2 ** 53}})
+  assert.equal(sent[3].id,'legacy')
+  assert.ok(!Object.hasOwn(sent[3],'data'))
 })
 
 test('文件从用户选取的 File 对象读取，独立检查文件大小与整个 POST 的 UTF-8 字节数', async () => {

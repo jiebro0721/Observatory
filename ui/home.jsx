@@ -1,6 +1,6 @@
 import { Icon } from './icons.jsx'
 import { ExampleCover } from './example.jsx'
-import { projectList, briefStatus } from './view-state.js'
+import { projectList, briefStatus, runSummary } from './view-state.js'
 
 const samples=['搜集勾股定理的几种拼图证明','跟进最近的开源模型发布','对比三款适合旅行的相机']
 const kinds={cards:['card','资料卡'],path:['scope','路径图'],timeline:['clock','时间线'],table:['table','对照表'],notes:['note','笔记'],overview:['chart','资料概览']}
@@ -22,7 +22,7 @@ export function projectPreview(item,t){
   // Workbench.create derives the name from at most 42 code points of line one.
   const truncated=first.startsWith(item.title)&&Array.from(item.title).length===42
   const goal=clean(first)===title?rest.join(' '):truncated?'…'+item.goal.slice(item.title.length):item.goal
-  const snippet=[item.interrupted?t(item.summary):item.summary,goal].map(clean).find(text=>text&&text!==title&&text!==latest)
+  const snippet=[runSummary(item,t),goal].map(clean).find(text=>text&&text!==title&&text!==latest)
   const widgets=(item.widgets||[]).slice(0,3).map((type,i)=>{
     const [icon,label]=Object.hasOwn(kinds,type)?kinds[type]:['grid','组件']
     const name=item.widgetTitles?.[i]

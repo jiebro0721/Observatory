@@ -765,7 +765,7 @@ export function MaterialEditor({ t, project, library, record, act, close, readOn
         if (replacedFile) item.file = file
       }
       if (type === 'table') item.table = parseTable(table)
-      if (type === 'data') item.data = parseData(data)
+      if (type === 'data' && (!record?.data || data !== original.data)) item.data = parseData(data)
       if (type === 'image' && !image) throw new Error('请填写图片链接或选择本地图片')
       checkPayload(item)
       const proceed = () => run({action:'materials.save',item}, () => close?.(), editor.current)
@@ -795,7 +795,10 @@ export function MaterialEditor({ t, project, library, record, act, close, readOn
       </>}
       {type === 'table' && <>
         <label>{t('表格内容')}<textarea className="ob-field om-code" name="table" spellCheck={false} value={table} required
-          onChange={e => setTable(e.target.value)} rows={6} placeholder={t('从电子表格粘贴，或用逗号分列')}/></label>
+          onChange={e => {
+            setTable(e.target.value)
+            if (imports.table) setImports(prev => ({...prev,table:undefined}))
+          }} rows={6} placeholder={t('从电子表格粘贴，或用逗号分列')}/></label>
         {picker}
       </>}
       {type === 'data' && <>

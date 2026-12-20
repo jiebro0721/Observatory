@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { posix } from 'node:path'
 import { controls, guideTopics, tasks } from '../server/tasks.js'
 
@@ -25,12 +25,25 @@ const required = [
 ]
 assert.deepEqual([...files].sort(), required.sort(), 'Check package.json files and the package checklist')
 for (const file of bundle.files) assert.ok(file.size > 0, `Empty file: ${file.path}`)
+// Git installs and source archives include tracked files outside npm's files list.
+// Use only repository rules, not a contributor's global Git excludes. Unzipped
+// releases must also be checkable without Git or a surrounding repository.
+if (existsSync('.git')) {
+  const listed = (...args) => execFileSync('git', ['ls-files', '-z', ...args], { encoding:'utf8' }).split('\0').filter(Boolean)
+  assert.deepEqual(listed('-ci', '--exclude-per-directory=.gitignore'), [], 'Tracked files match repository ignore rules')
+  const tracked = new Set(listed())
+  assert.deepEqual(required.filter(file => !tracked.has(file)), [], 'Package files missing from Git; stage new files before checking')
+}
 const readme = read('README.md')
 // Branch builds may not have a release tag. Keep the two install routes usable
 // and check any advertised release against the manifest, not an assumed tag.
 assert.ok(readme.includes('github:jiebro0721/Observatory#main'), 'Missing main install spec')
 assert.ok(readme.includes('/archive/refs/heads/main.zip'), 'Missing main ZIP link')
 assert.ok(readme.includes(`**${manifest.version}**`), 'README package version is stale')
+if (readme.includes('github:jiebro0721/Observatory#v') || readme.includes('/archive/refs/tags/v')) {
+  assert.ok(readme.includes(`github:jiebro0721/Observatory#v${manifest.version}`), 'Missing release install spec')
+  assert.ok(readme.includes(`/archive/refs/tags/v${manifest.version}.zip`), 'Missing release ZIP link')
+}
 for (const [,version] of readme.matchAll(/(?:github:jiebro0721\/Observatory#v|\/archive\/refs\/tags\/v)(\d+\.\d+\.\d+)/g)) {
   assert.equal(version, manifest.version, 'README install tag is stale')
 }

@@ -323,7 +323,10 @@ export function createAccess(ctx, desk, routines, { skill = readSkill, consume =
         check(ticket.turn === turn && messages.some(m => sameInput(m,ticket.message)), denied)
         if (ticket.delivery) await routines.assertSession(ticket.project, agent.id, ticket.delivery, signal)
         signal.throwIfAborted()
-        if (!ticket.advice) current(agent, ticket)
+        if (!ticket.advice) {
+          const { p, run } = current(agent, ticket)
+          if (run?.budget) desk.checkQueuedSources(p, run)
+        }
         const abort = () => release(state, ticket, 'DSH 已取消本轮任务', true)
         signal.addEventListener('abort', abort, { once: true })
         ticket.stop = () => signal.removeEventListener('abort', abort)

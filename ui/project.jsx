@@ -4,7 +4,7 @@ import { checkSelection,referenceKey } from './references.js'
 import { FreeBoard } from './free-board.jsx'
 import { composing,recordIdsOf } from './board-math.js'
 import { capturePositions,restorePositions } from './reading-position.js'
-import { taskSession } from './view-state.js'
+import { taskSession,runSummary } from './view-state.js'
 import { RunBudget } from './budget.jsx'
 import { taskName,reportsCounts } from './tasks.jsx'
 import { runSources } from './source-model.js'
@@ -86,7 +86,7 @@ function RunSummary({project:p,open,t,recentSession,host,side,sessionId,sessions
         {(run.sourcePolicy||run.budget||run.outOfScope!=null)&&<div className="ob-meta">{runSources(run,t)}</div>}
         <RunBudget run={run} t={t}/>
         {active&&!!Object.keys(run.counts||{}).length&&<div>{Object.entries(run.counts).map(([k,n])=><span key={k}>{k} {n} / {run.limits?.[k]??'∞'}　</span>)}</div>}
-        <div className="ow-prose">{run.interrupted?t(run.summary):run.summary||run.prompt}</div>
+        <div className="ow-prose">{runSummary(run,t)||run.prompt}</div>
         <button type="button" className="ob-btn ob-quiet" onClick={()=>open('history')}>{t('查看记录')}<Icon name="arrow"/></button>
       </div></details>}
     {sid&&!side&&<button type="button" className="ob-btn ob-quiet ow-linked" title={t('打开关联对话')} aria-label={t('打开关联对话')} onClick={()=>{if(!mayLeaveField())return;try{host.openSession(sid,p.id)}catch{open('chat')}}}><Icon name="chat" size={14}/><span>{t('打开关联对话')}</span></button>}

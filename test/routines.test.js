@@ -72,7 +72,8 @@ function fixture() {
     workspaceRegistry: { archivedSessionIds: [], async create(dir) { calls.push(['registry', dir]) } },
   }
   const routines = createRoutines({ get: name => services[name] }, desk)
-  const act = (operation, options) => routines.handle({ action: 'routine', project: id, operation, ...options })
+  const act = (operation, options) => routines.handle({ action: 'routine', project: id, operation,
+    expectedRoutineId: project.routine?.id ?? null, expectedUpdatedAt: project.routine?.updatedAt ?? null, ...options })
   return { act, ...routines, calls, project, services, schedule, desk }
 }
 
@@ -222,8 +223,10 @@ test('认领早于持久化时等待实际消息回执，拒绝会话、时间�
 
 test('并发保存同一工程只建一份，修改时间不重置暂停状态，手动投递不移动计划', async () => {
   const { act, calls, schedule, assertSession, project } = fixture()
-  const [first, second] = await Promise.all([act('create', daily), act('create', weekly)])
+  const [first] = await Promise.all([act('create', daily), assert.rejects(act('create', weekly), /已被修改/)])
   assert.equal(calls.filter(([name]) => name === 'create').length, 1)
+  assert.equal(calls.filter(([name]) => name === 'edit').length, 0)
+  const second = await act('create', weekly)
   assert.equal(first.id, second.id)
   assert.equal(second.day, 7)
   assert.deepEqual(calls.at(-1)[1], { id: first.id, action: 'update', expectedUpdatedAt: 'v1',
@@ -242,6 +245,31 @@ test('并发保存同一工程只建一份，修改时间不重置暂停状态�
   assert.equal(project.routine.id, first.id)
   schedule.conflict = false
   assert.equal(await act('remove'), null)
+  assert.equal(project.routine, null)
+  assert.equal(schedule.task, null)
+})
+
+test('旧窗口不能改动、运行或删除替换后的计划，原生改时也须刷新确认', async () => {
+  const { act, calls, project, schedule, services } = fixture()
+  const original = await act('create', daily)
+  const seen = { expectedRoutineId: original.id, expectedUpdatedAt: original.updatedAt }
+  schedule.task.updatedAt = 'new-time'
+  for (const op of ['remove','pause','resume','create','run']) await assert.rejects(act(op, {...weekly, ...seen}), /已被修改/)
+  assert.equal(calls.length, 2)
+  await act('view')
+  await act('remove')
+  await assert.rejects(act('create', {...daily, ...seen}), /已被修改/)
+  await act('create', daily)
+  project.routine.id = schedule.task.id = 'replacement'
+  const before = calls.length
+  for (const op of ['remove','pause','resume','create','run']) await assert.rejects(act(op, {...weekly, ...seen}), /已被修改/)
+  assert.equal(calls.length, before)
+  assert.equal(schedule.task.id, 'replacement')
+  services.workspaceController.create = async () => { schedule.task.updatedAt = 'edited-while-registering' }
+  await assert.rejects(act('run'), /已被修改/)
+  assert.ok(!calls.some(([op]) => op === 'run'))
+  schedule.task = null
+  await assert.rejects(act('create', weekly), /已删除/)
   assert.equal(project.routine, null)
   assert.equal(schedule.task, null)
 })

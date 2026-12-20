@@ -155,6 +155,22 @@ test('本地文档和图片只从手动资料入口写入，表格和 JSON 原�
   assert.deepEqual(p, before)
 })
 
+test('新写入的 JSON 拒绝超出安全范围的整数及非有限数，不阻塞旧资料批注和历史恢复', () => {
+  const p = project()
+  save(p, { type:'data', data:{ id:'1744985738373283841', amount:1.25 } })
+  const r = p.records[0], before = structuredClone(p)
+  for (const [value,reason] of [[2 ** 53,/整数/],[-(2 ** 53),/整数/],[Infinity,/数值/],[NaN,/数值/]]) {
+    assert.throws(() => save(p, { id:r.id, data:[{ value }] }),reason)
+    assert.throws(() => save(p, { type:'data', data:{ value } }),reason)
+  }
+  assert.deepEqual(p,before)
+  r.data = { id:2 ** 53 }
+  save(p, { id:r.id, tags:['已核对'] })
+  save(p, { id:r.id, data:{ id:'原始编号' } })
+  applyMaterials(p,{action:'materials.revert', id:r.id, version:1})
+  assert.deepEqual(r.data,{ id:2 ** 53 })
+})
+
 test('异常批处理拒绝整个输入且不会污染项目状态', () => {
   const p = project()
   const { ids } = collect(p, [source(1), source(2)])

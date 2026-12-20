@@ -11,14 +11,14 @@ const labels={builtin:'内置',global:'全局',project:'本工程'}
 const preferHint='选定信源仅供参考，不限制 web_search 和 web_fetch，AI 仍可查找、访问和收录其他公开来源。'
 const counter=({enabled,eligible},t)=>`${t('已启用')} ${enabled.length}${enabled.length!==eligible?` · ${t('可收录')} ${eligible}`:''}`
 
-export function SourceStatus({t,project,library,sources=sourceOverview(library,project),onOpen,disabled}) {
+export function SourceStatus({t,project,library,sources=sourceOverview(library,project),onOpen,disabled,showProblem=true}) {
   return <div className="obs-status">
     <button type="button" className="ob-btn" onClick={onOpen} disabled={disabled} aria-haspopup="dialog">
       <Icon name="link"/><strong>{t('工程信源')}</strong>
       <span className="ob-grow">{t(modeName(sources.mode))} · {counter(sources,t)} · {t(sources.inherit?'继承全局':'不继承全局')}</span>
       <Icon name="chevron" size={14}/>
     </button>
-    {!!sources.problem&&<div className="ob-meta obs-warning">{t(sources.problem)}</div>}
+    {showProblem&&!!sources.problem&&<div className="ob-meta obs-warning">{t(sources.problem)}</div>}
   </div>
 }
 

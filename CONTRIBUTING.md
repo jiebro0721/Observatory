@@ -18,7 +18,7 @@ npm run check
 npm run check:package
 ```
 
-`npm run check` 先运行 `npm run lint`（用 esbuild 逐文件解析源码、测试、样式与语言包，警告也会报错），再从 `ui/` 重新生成压缩的 `client.js`，检查入口语法并运行 `test/` 下的自动化测试。`npm run check:package` 用 `npm pack --dry-run` 检查安装包和文档链接，不发布到 npm。仅修改界面时也可先用 `npm run build` 构建。CI 在 Windows 与 Ubuntu 上分别检查 Node.js 24 和 26。
+`npm run check` 先运行 `npm run lint`（用 esbuild 逐文件解析源码、测试、样式与语言包，警告也会报错），再从 `ui/` 重新生成压缩的 `client.js`，检查入口语法并运行 `test/` 下的自动化测试。`npm run check:package` 用 `npm pack --dry-run` 检查安装包和文档链接，不发布到 npm。在 Git 工作区内还会检查误跟踪的忽略文件和漏加的分发文件；新增分发文件请先暂存。仅修改界面时也可先用 `npm run build` 构建。CI 在 Windows 与 Ubuntu 上分别检查 Node.js 24 和 26。
 
 实机试用前先核对[宿主兼容性和备份](./docs/COMPATIBILITY.md)。**加载服务端时就会检查和升级旧工程库**。使用独立的 DSH 测试 profile，在「插件 → 添加插件」填入仓库根目录的绝对路径，安装后保留这个目录。用 `git rev-parse --short HEAD` 记录实际提交号，不能仅凭包版本判断安装来源。
 

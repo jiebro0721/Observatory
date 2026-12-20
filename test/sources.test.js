@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fixture, guardCall, reminder } from './observatory-host.js'
+import { fixture, guardCall, message, reminder } from './observatory-host.js'
 import { Workbench } from '../server/workbench.js'
 import { builtinSources, sourceAddress, sourceKey, sourceRows } from '../server/source-list.js'
 import { effectiveSourcePolicy, matchingSource, normalizeSources } from '../server/sources.js'
@@ -164,6 +164,93 @@ test('官方公众号二维码仅核验：不会放行微信平台或成为严�
   assert.equal(report.added,1)
   assert.equal(report.outOfScope,3)
   assert.equal(desk.get(id).records[0].channel,'微信公众号')
+})
+
+test('排队的搜集在启动前核对生效信源，拒绝更换、放宽、收紧或失去最后一个地址',async t=>{
+  const {desk,session}=fixture(t),chat=session('waiting'),{id}=desk.create({title:'校报'})
+  desk.bind(chat.id,id)
+  await chat.enable()
+  const checkStale=async change=>{
+    chat.command('search 查校报新闻\n/ob review 汇总')
+    const queued=desk.get(id).runs[0]
+    assert.equal(queued.budget.activeAt,null)
+    change()
+    assert.equal((await chat.next()).kind,'reject')
+    assert.equal(chat.tool(),undefined)
+    chat.end();await Promise.resolve()
+    assert.equal(chat.inbox.length,0)
+    const failed=desk.get(id).runs[0]
+    assert.equal(failed.id,queued.id)
+    assert.equal(failed.status,'failed')
+    assert.match(failed.summary,/信源已变化/)
+    assert.equal(failed.systemSummary,true)
+    assert.equal(desk.overview().projects[0].systemSummary,true)
+    assert.equal(failed.budget.activeAt,null)
+    assert.equal(failed.sourcePolicy?.entries,undefined)
+    assert.equal(desk.get(id).records.length,0)
+  }
+  await checkStale(()=>local(desk,id,{mode:'only',entries:[directory]}))
+  await checkStale(()=>local(desk,id,{mode:'prefer',entries:[directory]}))
+  globalSources(desk,[directory]);local(desk,id,{mode:'only'})
+  await checkStale(()=>globalSources(desk,[wiki]))
+  await checkStale(()=>globalSources(desk,[]))
+  assert.match(chat.invoke('search 再查').text,/可收录网址/)
+  const offline=await chat.queue('update 不需要联网，只整理已有资料')
+  const cur=await chat.call('current')
+  assert.equal(cur.sourcePolicy,undefined)
+  assert.equal(cur.budget,undefined)
+  assert.ok(!cur.actions.includes('collect'))
+  await chat.call('finish',{...offline,summary:'信源已变化，请重新提交搜集任务。'})
+  assert.equal(desk.get(id).runs[0].systemSummary,undefined)
+  assert.equal(desk.overview().projects[0].systemSummary,undefined)
+})
+
+test('续搜排队期间不能换源；未改变生效列表的编辑不阻断，激活后不再重验',async t=>{
+  const {desk,session}=fixture(t),chat=session('waiting-extend'),{id}=desk.create({title:'查资料'})
+  desk.bind(chat.id,id)
+  globalSources(desk,[directory])
+  const first=await chat.queue('search 查资料')
+  await chat.call('finish',first);chat.end()
+  chat.command('extend')
+  globalSources(desk,[directory,{...wiki,enabled:false}])
+  assert.equal((await chat.next()).kind,'enter')
+  const cur=await chat.call('current')
+  globalSources(desk,[wiki])
+  desk.activateBudget(id,chat.id,cur.runId)
+  assert.deepEqual((await chat.call('current')).sourcePolicy,cur.sourcePolicy)
+  await chat.call('finish',{project:id,runId:cur.runId});chat.end()
+  globalSources(desk,[directory])
+  chat.command('extend')
+  globalSources(desk,[wiki])
+  assert.equal((await chat.next()).kind,'reject')
+  const failed=desk.get(id).runs[0]
+  assert.equal(failed.continuedFrom,cur.runId)
+  assert.equal(failed.status,'failed')
+  assert.match(failed.summary,/信源已变化/)
+  assert.equal(failed.budget.activeAt,null)
+})
+
+test('预检与消息提交之间改源仍在激活时拒绝，同批普通输入不被丢弃',async t=>{
+  const {desk,session}=fixture(t),chat=session('waiting-commit'),{id}=desk.create({title:'查资料'})
+  desk.bind(chat.id,id)
+  await chat.enable()
+  chat.command('search 查资料')
+  const step=await chat.prepare([chat.claim()])
+  assert.equal(step.kind,'enter')
+  globalSources(desk,[wiki]);chat.commit(step.messages)
+  assert.equal(chat.tool(),undefined)
+  const failed=desk.get(id).runs[0]
+  assert.equal(failed.status,'failed')
+  assert.match(failed.summary,/信源已变化/)
+  assert.equal(failed.budget.activeAt,null)
+  chat.end()
+  chat.command('search 再查')
+  globalSources(desk,[directory])
+  const cmd=chat.claim(),ordinary=chat.claim(message('一个普通问题'),true)
+  const mixed=await chat.prepare([cmd,ordinary])
+  assert.equal(mixed.kind,'enter')
+  assert.deepEqual(mixed.messages,[ordinary])
+  assert.equal(chat.tool(),undefined)
 })
 
 test('任务快照锁定到结束；已完成的续搜只沿用同一生效配置，失去最后一个网址时不放宽',async t=>{

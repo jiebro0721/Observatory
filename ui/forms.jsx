@@ -70,8 +70,8 @@ function useRequest() {
     try {
       const result = await request()
       if (mounted.current) success?.(result)
-    } catch {
-      if (mounted.current) failure?.()
+    } catch (error) {
+      if (mounted.current) failure?.(error)
     } finally {
       pending.current = false
       if (mounted.current) setBusy(false)
@@ -400,15 +400,21 @@ function Routine({t, project, schedule}) {
   function request(operation, timing) {
     setNotice('')
     if (operation === 'view') setSync('loading')
-    run(() => schedule({operation, ...timing}), result => {
+    const expected = operation === 'view' ? {} : {
+      expectedRoutineId: routine?.id ?? null, expectedUpdatedAt: routine?.updatedAt ?? null,
+    }
+    run(() => schedule({operation, ...timing, ...expected}), result => {
       setRoutine(result)
       setSync('ready')
       setMode('')
       if (operation === 'run') setNotice(t('已投递给 Agent，结果请查看运行记录。'))
       if (operation === 'remove') setNotice(t('已移除计划'))
       if (operation === 'create') setNotice(t('已保存计划'))
-    }, () => {
-      if (operation === 'view') setSync('failed')
+    }, error => {
+      if (operation === 'view' || /^DSH 任务已(?:被修改|删除)/.test(error?.message)) {
+        setMode('')
+        setSync('failed')
+      }
     })
   }
   // The parent refreshes project in the background. Only sync on mount or explicit refresh.

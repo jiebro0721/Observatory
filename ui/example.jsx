@@ -10,7 +10,7 @@ const phases=[
   ['满月','圆月从东边升起。把今天的圆盘与第一晚的弧线放在一起，看看亮面发生了什么变化。','第十二晚','西侧阳台'],
 ]
 export const exampleEnglish={
-  '月相观察手记':'Moon journal','示例面板':'Sample panel','返回首页':'Back home','用此布局新建':'Use this layout',
+  '月相观察手记':'Moon journal','示例面板':'Sample panel','返回首页':'Back home',
   '月相图册':'Moon sketches','观察时间线':'Observation timeline','日期和月相为虚构示例，不会写入工程。':'These dates and moon phases are fictional and will not be saved.',
   '点图卡或时间线上的日期，跳到另一处查看同一晚的记录。':'Choose a date on a card or the timeline to see that night in the other view.',
   '观察位置':'Observation site','第一晚':'Night 1','第五晚':'Night 5','第九晚':'Night 9','第十二晚':'Night 12',
@@ -62,7 +62,7 @@ export function Example({t,back,open,selected,onSelect}){
   }),layout:{columns:2,widgets:[{id:'sketches',type:'cards',title:t('月相图册')},{id:'times',type:'timeline',title:t('观察时间线')}]}}),[t])
   return <div className="ob-page ob-project ob-example">
     <div className="ob-flex ob-crumb"><button className="ob-btn ob-quiet" onClick={back}><Icon name="back"/>{t('返回首页')}</button>
-      <span className="ob-grow"/><button className="ob-btn" onClick={()=>open('manual')}><Icon name="plus"/>{t('用此布局新建')}</button>
+      <span className="ob-grow"/><button className="ob-btn" onClick={()=>open('manual')}><Icon name="plus"/>{t('新建工程')}</button>
     </div>
     <div className="ob-flex ob-sample-label"><h1>{t('月相观察手记')}</h1><span className="ob-badge">{t('示例面板')}</span></div>
     <p className="ob-sample-intro">{t('点图卡或时间线上的日期，跳到另一处查看同一晚的记录。')} {t('日期和月相为虚构示例，不会写入工程。')}</p>

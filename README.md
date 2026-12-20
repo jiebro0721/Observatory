@@ -8,19 +8,20 @@
 
 ## 安装
 
-在 DSH 打开 **插件 → 添加插件**，把下面一行粘贴到「包名或地址」输入框。核对来源后安装并启用，按提示决定是否重启。已附构建好的客户端，无需自行编译。
+在 DSH 打开 **插件 → 添加插件**，把下面一行粘贴到「包名或地址」输入框，安装 **0.5.0** 正式版。核对来源后安装并启用，按提示决定是否重启。已附构建好的客户端，无需自行编译。
 
 ```text
-github:jiebro0721/Observatory#main
+github:jiebro0721/Observatory#v0.5.0
 ```
 
-当前版本 **0.5.0**。`main` 随提交更新。**从旧版升级前，请先[备份工程库](./docs/COMPATIBILITY.md#数据与备份)**：首次加载会把 v1 库升级为 v2，仅支持 v1 的旧版无法直接打开新库。
+**从旧版升级前，请先[备份工程库](./docs/COMPATIBILITY.md#数据与备份)**：首次加载会把 v1 库升级为 v2，仅支持 v1 的旧版无法直接打开新库。
 
 <details>
-<summary>从本地目录、固定提交或已发布的标签安装</summary>
+<summary>从本地目录、开发分支或固定提交安装</summary>
 
-- **本地目录**：[下载 ZIP](https://github.com/jiebro0721/Observatory/archive/refs/heads/main.zip) 并完整解压。在相同输入框填入包含 `package.json`、`cordis.patch.yml`、`index.js` 和 `client.js` 的文件夹绝对路径。安装后保留该目录。不要填 ZIP 路径或包名 `@local/observatory`。
-- **固定版本**：从[提交记录](https://github.com/jiebro0721/Observatory/commits/main/)复制完整提交号，或从[版本标签](https://github.com/jiebro0721/Observatory/tags)选择已有标签，替换上方 `#` 后面的 `main`。包版本号不代表同名标签已发布。
+- **本地目录**：[下载 v0.5.0 ZIP](https://github.com/jiebro0721/Observatory/archive/refs/tags/v0.5.0.zip) 并完整解压。在相同输入框填入包含 `package.json`、`cordis.patch.yml`、`index.js` 和 `client.js` 的文件夹绝对路径。安装后保留该目录。不要填 ZIP 路径或包名 `@local/observatory`。
+- **开发分支**：`github:jiebro0721/Observatory#main` 或 [main ZIP](https://github.com/jiebro0721/Observatory/archive/refs/heads/main.zip) 随提交变化，可能与正式版不同。
+- **其他版本**：从[提交记录](https://github.com/jiebro0721/Observatory/commits/main/)复制完整提交号，或从[版本标签](https://github.com/jiebro0721/Observatory/tags)选择已有标签，替换上方 `#` 后面的 `v0.5.0`。
 - **检查环境**：查看[兼容范围、升级与排错](./docs/COMPATIBILITY.md)。只想试用时，无需安装构建工具或单独启动数据库。
 
 </details>
@@ -79,7 +80,7 @@ github:jiebro0721/Observatory#main
 | `/ob preview` | `名称或编号` | 只读预览，不切换当前工程。 |
 | `/ob use` | `名称或编号` | 将当前对话关联到已有工程。重名时用六位编号。 |
 | `/ob panel` | — | 在对话右栏打开当前工程。 |
-| `/ob status` | — | 查看关联工程、对话开关和最近的任务状态。 |
+| `/ob status` | — | 在已开启的对话中核对关联工程和最近的任务状态。 |
 | `/ob detach` | — | 解除关联，保留工程和资料。 |
 | `/ob extend` | `[查询数 原文数 分钟数]` | 在原对话追加预算并续搜，省略参数追加原档一整份。 |
 | `/ob off` | — | 关闭当前对话的观测站，撤销执行中和排队中的任务权限。 |

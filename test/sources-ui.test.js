@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build, transform } from 'esbuild'
 import { sourceKey, builtinSources } from '../server/source-list.js'
-import { normalizeSourcePolicy, normalizeSources } from '../server/sources.js'
-import { canMerge, changesBetween } from '../ui/view-state.js'
+import { normalizeSourcePolicy, normalizeSources, sourcesChanged } from '../server/sources.js'
+import { canMerge, changesBetween, runSummary } from '../ui/view-state.js'
 import { sourceEnglish } from '../ui/source-english.js'
 import { sourceCatalogEnglish } from '../ui/source-catalog-english.js'
 import {
@@ -159,6 +159,13 @@ test('手动来源只建议有效名称，保留用户文案；运行中和已�
   assert.match(runSources({...run,sourcePolicy:{mode:'prefer',count:0}},key=>key),/优先参考.*0.*拦截 3/)
   assert.match(runSources({budget:{}},key=>key),/优先参考.*0.*拦截 0/)
   assert.equal(runSources({},key=>key),'')
+})
+
+test('排队信源变更的系统提示可翻译，同文普通摘要保持原样',()=>{
+  const t=key=>sourceCatalogEnglish[key]
+  const run={status:'failed',summary:sourcesChanged}
+  assert.match(runSummary({...run,systemSummary:true},t),/Sources changed/)
+  assert.equal(runSummary(run,t),sourcesChanged)
 })
 
 test('信源视图支持窄栏与中英文，复用现有主题、模态框和保存保护',async()=>{

@@ -7,6 +7,7 @@ import { Transfer } from './transfer.jsx'
 import { TaskMenu,taskName,reportsCounts } from './tasks.jsx'
 import { Sources } from './sources.jsx'
 import { runSources } from './source-model.js'
+import { runSummary } from './view-state.js'
 import { referenceInfo } from './references.js'
 import { MaterialEditor,MaterialDetail } from './materials.jsx'
 import { isInline } from './material-model.js'
@@ -35,7 +36,7 @@ function History({project:p,t,act,readOnly,dirty,sessionId,host}){
     </>:<>{p.runs.length?p.runs.map(r=><div key={r.id} className="ob-log"><div className="ob-flex"><b className="ob-grow">{r.task&&`${t(taskName(r.task))} · `}{t(r.status==='running'?'任务进行中':statuses[r.status])} · {stamp(r.started)}</b>
       {r.status==='running'&&!readOnly&&<button type="button" className="ob-btn" title={t('只停止向本轮写入，Agent 可在对话中另行停止')} onClick={()=>act({action:'run.stop',runId:r.id}).catch(()=>{})}>{t('停止收录')}</button>}</div>
       {r.sessionId&&<div className="ob-meta">{runOwner(r,sessionId,host,t)}</div>}
-      <p>{r.interrupted?t(r.summary):r.summary||r.prompt}</p>{r.summary&&r.prompt&&r.prompt!==r.summary&&<details><summary>{t('本次任务要求')}</summary>{r.prompt}</details>}
+      <p>{runSummary(r,t)||r.prompt}</p>{r.summary&&r.prompt&&r.prompt!==r.summary&&<details><summary>{t('本次任务要求')}</summary>{r.prompt}</details>}
       <RunBudget run={r} t={t}/>
       {(r.sourcePolicy||r.budget||r.outOfScope!=null)&&<div className="ob-meta">{runSources(r,t)}</div>}
       {r.explained!=null&&<div className="ob-meta">{t('已更新资料说明')} · {r.explained} {t('条资料')}</div>}
