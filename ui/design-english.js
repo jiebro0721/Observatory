@@ -27,6 +27,8 @@ export const designEnglish={
   '包含':'Contains','大于':'Greater than','大于等于':'At least','小于':'Less than','小于等于':'At most','为空':'Is empty','有值':'Has a value',
   '标为已读':'Mark as read','切换星标':'Toggle star','切换显示':'Toggle visibility','显示':'Show','隐藏':'Hide',
   '只操作当前资料。开关和状态用 true 或 false，大小比较只接受数字。':'Actions apply to this record only. Use true or false for switches and status fields. Ordering compares numbers only.',
+  '资料说明只读，可用 /ob organize 更新。':'Record explanations are read-only here. Use /ob organize to update them.',
+  '重新摆放四个三角形，留白面积不变，得到 a² + b² = c²。':'Rearranging the four triangles preserves the uncovered area, proving a² + b² = c².',
   '显示当前资料的图片，远程图片由读者点击加载。':'Shows the record image. Click to load remote images.',
   '内嵌图片':'Embedded image','留空':'Empty','是':'Yes','否':'No','保存':'Save',
   '字段已更新，请重新打开编辑。':'This field changed. Reopen it to edit the latest value.',

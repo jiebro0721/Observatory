@@ -50,7 +50,7 @@ function FieldChoice({t,fields,condition,value,change,focus}) {
         else if (validDesignField('values.'+key)) change('values.'+key)
       }}>
         {options.map(k=><option key={k} value={k}>{t(fieldLabels[k])}</option>)}
-        {fields.map(f=><option key={f.id} value={'values.'+f.id}>{f.name}</option>)}
+        {fields.map(f=><option key={'values.'+f.id} value={'values.'+f.id}>{f.name}</option>)}
         <option value="custom">{t('填写字段编号')}</option>
       </select>
     </label>
@@ -156,6 +156,7 @@ export function Inspector({t,fields,design,node,patch,focus}) {
       <textarea ref={focus} rows={target.type==='text'?2:1} className="ob-field" value={target.text}
         maxLength={500} onChange={e=>patch({text:e.target.value})}/></label>}
     {target.type==='field' && <FieldChoice {...{t,fields,focus}} value={target.field} change={field=>patch({field})}/>}
+    {target.field==='explanation' && <p className="ob-meta">{t('资料说明只读，可用 /ob organize 更新。')}</p>}
     {target.type==='image' && <p className="ob-meta">{t('显示当前资料的图片，远程图片由读者点击加载。')}</p>}
     <div className="od-geometry">
       {node ? <>{number('x','X',0,1600,!free)}{number('y','Y',0,1600,!free)}{number('w','宽',2,1600)}{number('h','高',2,1600)}</>

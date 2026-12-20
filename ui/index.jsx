@@ -1,4 +1,5 @@
 import { clientInject, mount, hostMessages } from './host.jsx'
+import { commandEnglish, mountCommandCandidates } from './command-candidates.js'
 import { call } from './transport.js'
 import { Home } from './home.jsx'
 import { Project } from './project.jsx'
@@ -10,7 +11,7 @@ import { formEnglish } from './forms.jsx'
 import { translateError,workbenchEnglish } from './messages.js'
 import { Example,exampleEnglish } from './example.jsx'
 import { transferEnglish } from './transfer.jsx'
-import { canMerge,changesBetween,draftKey,loadDrafts,storeDrafts,taskAttempt,taskBlock,taskSessions,ordinarySession } from './view-state.js'
+import { canMerge,changesBetween,draftKey,loadDrafts,storeDrafts,taskAttempt,taskBlock,taskSessions,ordinarySession,organizeDefault } from './view-state.js'
 import { noteDirty } from './note-state.js'
 import { selectReferences, referenceProblem } from './references.js'
 import { rememberBoard, recallBoard } from './view-state.js'
@@ -224,13 +225,14 @@ function App({host,sessionId,side,request,t}){
     await host.introduce(project,sid,items)
     if(side)close()
   })
-  const submitTask=({task,sid,body='',onSession})=>once(async()=>{
+  const submitTask=({task,sid,body='',selection,onSession})=>once(async()=>{
     if(readOnly||!project)return
     const switching=task==='on'||task==='off'
     if(!sid&&task!=='on')throw new Error(t('请先在所选对话发送 /ob on，再单独提交任务。'))
     if(sid&&!ordinarySession(project,sid))throw new Error(t('这是专用定时对话，请在普通对话中提交任务。'))
-    const block=taskBlock(task,body,project.allowAgentComponents)
+    const block=taskBlock(task,body,project.allowAgentComponents,selection)
     if(block)throw new Error(t(block))
+    if(task==='organize'&&selection?.length&&!body.trim())body=t(organizeDefault)
     host.taskService()
     const generation=scope.current
     const target=await host.prepareSession(project,sid)
@@ -243,11 +245,12 @@ function App({host,sessionId,side,request,t}){
       if(generation!==scope.current)return
       if(typeof state?.on!=='boolean')throw new Error(t('暂时无法核对对话状态'))
       if(state.project!==project.id)throw new Error(t('对话关联已变更，请重新选择'))
+      if(state.opening)throw new Error(t('开启说明正在排队，请等待送达后再单独提交任务。'))
       if(!state.on)throw new Error(t('当前对话尚未开启观测站。请先发送 /ob on，本次未执行任务。'))
     }
-    const pending=taskAttempt(attempts.current,project.id,task,target,body)
+    const pending=taskAttempt(attempts.current,project.id,task,target,body,selection)
     try{
-      await host.runTask(target,project.id,task,pending.requestId,body)
+      await host.runTask(target,project.id,task,pending.requestId,body,selection)
     }catch(error){
       if(error.rejected)pending.clear()
       // Reloading a detached sidebar would close the form and discard its
@@ -404,11 +407,12 @@ function App({host,sessionId,side,request,t}){
 }
 
 export function apply(ctx){
-  const en={...hostMessages,...studioEnglish,...canvasEnglish,...formEnglish,...workbenchEnglish,...exampleEnglish,...transferEnglish,
+  const en={...hostMessages,...commandEnglish,...studioEnglish,...canvasEnglish,...formEnglish,...workbenchEnglish,...exampleEnglish,...transferEnglish,
     ...boardEnglish,...pathEnglish,...materialsEnglish,...designEnglish,...noteEnglish}
   const zh=Object.fromEntries(Object.keys(en).map(key=>[key,key]))
   for(const [lang,dict] of Object.entries({zh,en}))ctx.effect(()=>ctx.locale.register('observatory',lang,dict))
   const translate=ctx.locale.bind('observatory')
   const t=(key,options)=>Object.hasOwn(en,key)?translate(key):options?.error?translateError(key,translate):key
+  mountCommandCandidates(ctx,t)
   mount(ctx,{App:props=><App {...props} t={t}/>,Icon,call,t})
 }

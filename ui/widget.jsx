@@ -1,19 +1,19 @@
 import { Icon } from './icons.jsx'
-import { kindOf, sortedRecords, builtInLimits } from './record-view.js'
-import { widgetRecords,recordIds,rowReferences } from './references.js'
+import { kindOf, sortedRecords, builtInLimits, entryFields, hasExplanation, recordLink } from './record-view.js'
+import { widgetRecords,recordIds,selectedRows } from './references.js'
 import { PathDiagram } from './path.jsx'
 import { StickyNote } from './note.jsx'
-import { DesignedCard, EditValue } from './design-card.jsx'
+import { DesignedCard, EditValue, Explanation } from './design-card.jsx'
+import { canEditField } from './design-interaction.js'
 import { Overview } from './overview.jsx'
 import { MaterialPrompt, RecordActions, Tool, useMarquee, useToolPanel } from './materials.jsx'
 import { fieldValue, patchField, recordMime, isInline } from './material-model.js'
 import { imageRef } from '../server/attachment-ref.js'
+import { isGraph } from '../server/projection.js'
 import { Attachment } from './attachments.js'
 
-const labels={title:'标题',text:'摘要',image:'图片',author:'作者',url:'原件',date:'日期',channel:'渠道'}
-const fields={cards:['image','title','text','channel','author','date','url'],table:['title','channel','author','date','text','url']}
-const safeLink=url=>/^https?:\/\//i.test(url||'')
-const picture=(field,value)=>field==='image'&&(safeLink(value)||isInline(value))
+const labels={title:'标题',explanation:'资料说明',text:'摘要',image:'图片',author:'作者',url:'原件',date:'日期',channel:'渠道'}
+const picture=(field,value)=>field==='image'&&(!!recordLink(value)||isInline(value))
 const idRef=(w,r)=>({widgetId:w.id,recordId:r.id,version:r.version||1})
 const action=(act,operation,items)=>act({action:'materials.batch',operation,ids:items.map(r=>r.id)}).catch(()=>{})
 
@@ -24,7 +24,7 @@ function Value({t,field,label,record:r,project,custom,begin,readOnly,reading,quo
   const value=typeof initial==='boolean'?t(initial?'是':'否'):String(initial??'')
   const image=picture(field,value)
   const visible=image&&(show===value||isInline(value))
-  const link=safeLink(value)&&(field==='url'||custom?.type==='url')
+  const link=(field==='url'||custom?.type==='url')&&recordLink(initial)
   const selectPart=event=>{
     if(readOnly||!value||event.detail>1||event.button!==0||!['text','title'].includes(field))return
     const selection=window.getSelection()
@@ -39,7 +39,7 @@ function Value({t,field,label,record:r,project,custom,begin,readOnly,reading,quo
     {custom&&!table&&<span className="ob-meta">{label}</span>}
     {image&&imageRef(value)?<Attachment t={t} project={project.id} image={value} reading={reading} alt={r.title}/>:
       visible?<img src={value} referrerPolicy="no-referrer" alt={r.title}/>:
-      !reading&&link?<a href={value} target="_blank" rel="noopener noreferrer">{t('查看原件')} <Icon name="external" size={12}/></a>:
+      link?<a href={link} target="_blank" rel="noopener noreferrer">{reading?value:<>{t('查看原件')} <Icon name="external" size={12}/></>}</a>:
       !reading&&image?<button type="button" className="ob-btn ob-quiet" onClick={()=>setShow(value)}><Icon name="image"/>{t('显示图片')}</button>:
       <span className="ow-value" onMouseUp={readOnly?undefined:selectPart}>{value||'—'}</span>}
   </div>
@@ -48,11 +48,13 @@ function Value({t,field,label,record:r,project,custom,begin,readOnly,reading,quo
 // Pick a field in the row menu or double-click it directly; both open the same editor.
 function FieldActions({t,columns,record,quotes,quote,begin,run}){
   const [choice,setChoice]=React.useState(quotes[0].field||'title')
-  const {field,label}=columns.find(c=>c.field===choice)||columns[0]
+  const options=columns.filter(c=>canEditField(c.field))
+  if(!options.length)return null
+  const {field,label}=options.find(c=>c.field===choice)||options[0]
   const value=fieldValue(record,field)
   return <div className="ob-flex ow-field-actions" role="group" aria-label={t('字段操作')}>
     <select className="ob-field" aria-label={t('字段')} value={field} onChange={e=>setChoice(e.target.value)}>
-      {columns.map(c=><option key={c.field} value={c.field}>{c.label}</option>)}
+      {options.map(c=><option key={c.field} value={c.field}>{c.label}</option>)}
     </select>
     <Tool icon="check" label={`${t('选中字段')} · ${label}`} disabled={value==null||value===''}
       aria-pressed={quotes.some(x=>x.field===field&&x.start==null)} onClick={()=>quote({field})}>{t('选中字段')}</Tool>
@@ -60,15 +62,15 @@ function FieldActions({t,columns,record,quotes,quote,begin,run}){
   </div>
 }
 
-function RecordRow({t,table,columns,widget:w,record:r,project,readOnly,reading,act,open,selected,toggle,choose,patch,bring,place,mayLeaveField,hits}){
+function RecordRow({t,table,columns,widget:w,record:r,project,readOnly,reading,act,open,selected,rowIndex,toggle,choose,patch,bring,place,mayLeaveField,hits}){
   const [confirm,setConfirm]=React.useState(false)
   const [editing,setEditing]=React.useState(''),trigger=React.useRef(null)
-  const ref=idRef(w,r),picked=selected.some(x=>x.recordId===r.id&&x.widgetId===w.id&&!x.field)
-  const quotes=rowReferences(selected,ref)
+  const ref=idRef(w,r),picked=rowIndex.picked.has(r.id)
+  const quotes=rowIndex.quotes(ref)
   const title=r.title||t('未命名资料'),selectLabel=t(picked?'取消选中':'选中')
   const chatLabel=t(quotes[0].field?'仅带入选中的字段或片段':'带入对话')
   const begin=(field,cell)=>{
-    if(readOnly||!mayLeaveField())return
+    if(readOnly||!canEditField(field)||!mayLeaveField())return
     trigger.current=cell
     setEditing(field)
   }
@@ -99,19 +101,23 @@ function RecordRow({t,table,columns,widget:w,record:r,project,readOnly,reading,a
     {confirm&&!readOnly&&<MaterialPrompt t={t} prompt={{kind:'delete',label:title}} cancel={()=>setConfirm(false)}
       confirm={()=>{setConfirm(false);if(mayLeaveField())action(act,'delete',[r])}}/>}
   </div>
-  const attrs={'data-record-id':r.id,'data-material-id':r.id,'data-picked':picked||!!hits?.includes(r.id),'data-unread':!reading&&!!r.unread,className:'ow-record',onClick:reading?undefined:e=>{
+  const attrs={'data-record-id':r.id,'data-material-id':r.id,'data-picked':picked||!!hits?.has(r.id),'data-unread':!reading&&!!r.unread,className:'ow-record',onClick:reading?undefined:e=>{
     if(!e.target.closest('button,a,input,select,textarea,form,.ow-row-actions')&&(e.ctrlKey||e.metaKey||e.shiftKey))choose(r,e)
   }}
+  const fallback=w.component&&!w.component.design&&hasExplanation(r)&&!columns.some(c=>c.field==='explanation')&&
+    <Explanation t={t} record={r} collapsed/>
   const values=columns.map(({field,custom,label})=>{
-    const content=<Value {...{t,field,label,record:r,project,custom,begin,readOnly,reading,quote,quotes,table}}/>
+    const content=field==='explanation'?<Explanation t={t} record={r} table={table}/>:
+      <Value {...{t,field,label,record:r,project,custom,begin,readOnly,reading,quote,quotes,table}}/>
     return table?<td key={field} role="cell" data-field={field}>
-      <span className="ow-column-label ob-meta" aria-hidden="true">{label}</span>{content}
+      <span className="ow-column-label ob-meta" aria-hidden="true">{label}</span>{content}{field==='title'&&fallback}
     </td>:<React.Fragment key={field}>{content}</React.Fragment>
   })
   if(table)return <tr {...attrs} role="row">{values}{tools&&<td role="cell" className="ow-tools-cell">{tools}</td>}</tr>
   return <article {...attrs}>
     {w.component?.design?<DesignedCard {...{t,record:r,projectId:project.id,fields:project.fields||[],readOnly,reading,disabled:w.disabled,design:w.component.design,onEdit:edit,quote,mayLeaveField}}
-        open={(mode,item)=>open(mode,item,ref)} onAction={type=>act({action:type,record:r.id})}/>:<div className="ow-fields">{values}</div>}
+        open={(mode,item)=>open(mode,item,ref)} onAction={type=>act({action:type,record:r.id})}/>:<>
+          <div className="ow-fields" data-builtin={!w.component}>{values}</div>{fallback}</>}
     {tools}
   </article>
 }
@@ -132,10 +138,10 @@ function Settings({t,widget:w,patch,act,library}){
   </div>
 }
 
-function Controls({t,widget:w,records,readOnly,patch,act,library,children,mayLeaveField}){
+function Controls({t,widget:w,records,readOnly,patch,act,library,children,mayLeaveField,paginated}){
   return <div className="ob-flex ow-widget-actions">
     <span className="ob-meta ow-count">{records.length} {t('条资料')}</span>{children}
-    {!readOnly&&<>{w.showRead!==false&&!!records.length&&<button type="button" className="ob-btn ob-quiet ow-mark-read" title={`${t('包括其他页的匹配资料')} · ${records.length}`} disabled={!records.some(r=>r.unread)} onClick={()=>mayLeaveField()&&action(act,'read',records)}><Icon name="check" size={14}/>{t('一键已读')}<span>· {records.length}</span></button>}
+    {!readOnly&&<>{w.showRead!==false&&!!records.length&&<button type="button" className="ob-btn ob-quiet ow-mark-read" title={`${t(paginated?'包括其他页的匹配资料':'一键已读')} · ${records.length}`} disabled={!records.some(r=>r.unread)} onClick={()=>mayLeaveField()&&action(act,'read',records)}><Icon name="check" size={14}/>{t('一键已读')}<span>· {records.length}</span></button>}
       {!w.locked&&<Settings {...{t,widget:w,patch,act,library}}/>}
     </>}
   </div>
@@ -163,27 +169,31 @@ function Entries(props){
   const {t,widget:w,project,records,readOnly,reading,open,toggle,selectMany,mayLeaveField}=props
   const [page,setPage]=React.useState(0),[order,setOrder]=React.useState('created'),anchor=React.useRef(null)
   const table=kindOf(w)==='table'&&!w.component?.design
-  const limit=w.component?.limit||builtInLimits[kindOf(w)]||8
-  const columns=(w.component?.fields||fields[kindOf(w)]||fields.cards).map(field=>({field,label:t(labels[field])}))
+  const limit=table&&!reading ? w.component?.limit||builtInLimits.table : 0
+  const fields=w.component?.design?[]:w.component?.fields||(table?entryFields.table:entryFields.cards)
+  const columns=fields.filter(field=>field!=='explanation'||records.some(hasExplanation)).map(field=>({field,label:t(labels[field])}))
   if(!w.component)for(const custom of project.fields||[])columns.push({field:'values.'+custom.id,label:custom.name,custom})
   const rows=React.useMemo(()=>sortedRecords(records,{by:order,desc:order!=='title'}),[records,order])
+  const rowIndex=React.useMemo(()=>selectedRows(props.selected,w.id),[props.selected,w.id])
+  const quotesFor=record=>rowIndex.quotes(idRef(w,record))
   const filtered=!rows.length&&(props.filter||props.facet!=='all')&&widgetRecords(w,project.records).length>0
   const first=!readOnly&&!reading&&w.type==='cards'&&!project.records.length&&w.recordIds==null
-  const pages=Math.ceil(rows.length/limit),num=Math.min(page,Math.max(0,pages-1))
+  const pages=limit?Math.ceil(rows.length/limit):1,num=Math.min(page,Math.max(0,pages-1))
   const choose=(r,e)=>{
     const start=rows.findIndex(x=>x.id===anchor.current),end=rows.indexOf(r)
-    if(e.shiftKey&&start!==-1)selectMany(rows.slice(Math.min(start,end),Math.max(start,end)+1).flatMap(x=>rowReferences(props.selected,idRef(w,x))),true)
+    if(e.shiftKey&&start!==-1)selectMany(rows.slice(Math.min(start,end),Math.max(start,end)+1).flatMap(quotesFor),true)
     else {anchor.current=r.id;toggle(idRef(w,r),e)}
   }
   const {box,events,scope,button,hint,boxMode}=useMarquee(t,(ids,append)=>{
     const hits=new Set(ids)
-    selectMany(rows.filter(r=>hits.has(r.id)).flatMap(r=>rowReferences(props.selected,idRef(w,r))),append)
+    selectMany(rows.filter(r=>hits.has(r.id)).flatMap(quotesFor),append)
     anchor.current=ids.at(-1)
   },{available:!reading&&!!rows.length,mayStart:mayLeaveField})
-  const visible=reading?rows:rows.slice(num*limit,(num+1)*limit)
-  const content=visible.map(record=><RecordRow key={record.id} {...props} {...{record,choose,table,columns}} hits={boxMode?box?.hits:null}/>)
+  const visible=limit?rows.slice(num*limit,(num+1)*limit):rows
+  const hits=boxMode&&box?new Set(box.hits):null
+  const content=visible.map(record=><RecordRow key={record.id} {...props} {...{record,choose,table,columns,rowIndex,hits}}/>)
   return <div className={`ow-entries ${w.component?.density==='compact'?'ow-compact':''}${w.component?.accent?' ow-accent':''}`} data-reading={reading} {...(!reading&&scope)}>
-    {!reading&&<Controls {...props}>{!!rows.length&&button}
+    {!reading&&<Controls {...props} paginated={pages>1}>{!!rows.length&&button}
       {records.length>1&&<select className="ow-sort" aria-label={t('排序')} value={order} onChange={e=>{if(!mayLeaveField())return;setPage(0);setOrder(e.target.value)}}>
       {[['created','收录时间'],['date','发布日期'],['updated','更新时间'],['title','标题']].map(([k,v])=><option key={k} value={k}>{t(v)}</option>)}</select>}</Controls>}
     {hint}
@@ -198,7 +208,7 @@ function Entries(props){
         {table?<table role="table"><thead role="rowgroup"><tr role="row">{columns.map(c=><th key={c.field} scope="col" role="columnheader">{c.label}</th>)}{!reading&&<th scope="col" role="columnheader">{t('操作')}</th>}</tr></thead><tbody role="rowgroup">{content}</tbody></table>:content}
         {boxMode&&box&&<div aria-hidden="true" className="om-marquee" style={box.style}/>}
       </div>}
-    {!reading&&pages>1&&<div className="ob-flex ow-pages"><button className="ob-btn ob-quiet" disabled={!num} onClick={()=>mayLeaveField()&&setPage(num-1)}>{t('上一页')}</button>
+    {pages>1&&<div className="ob-flex ow-pages"><button className="ob-btn ob-quiet" disabled={!num} onClick={()=>mayLeaveField()&&setPage(num-1)}>{t('上一页')}</button>
       {num+1} / {pages}<button className="ob-btn ob-quiet" disabled={num+1===pages} onClick={()=>mayLeaveField()&&setPage(num+1)}>{t('下一页')}</button></div>}
   </div>
 }
@@ -207,7 +217,7 @@ export function WidgetBody(props){
   const {t,project,widget:w,rows,act,refs,open,reading=false,scale=1}=props
   const source=w.type==='overview'?project.records:rows
   const records=React.useMemo(()=>widgetRecords(w,source),[w,source])
-  const path=['timeline','path'].includes(kindOf(w))&&!w.component?.design
+  const path=isGraph(w)
   const graphRecords=React.useMemo(()=>path?widgetRecords(w,project.records):null,[path,w,project.records])
   const patch=(change,reason,editor)=>act({action:'layout',layout:{...project.layout,widgets:project.layout.widgets.map(x=>x.id===w.id?{...x,...change}:x)},reason:t(reason)},editor)
   const shared={...props,reading,readOnly:reading||props.readOnly,selected:reading?[]:refs,records,patch}

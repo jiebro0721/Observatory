@@ -1,8 +1,9 @@
 import { cleanDesign, designLimits, nodeSizes } from '../server/design.js'
 import { Icon } from './icons.jsx'
-import { DesignSurface, DesignedCard } from './design-card.jsx'
+import { DesignSurface, DesignedCard, Explanation } from './design-card.jsx'
 import { Inspector } from './design-inspector.jsx'
-import { designHistory, findNode, historyShortcut, nodeName, parentOptions, placeNode, removeNode, reorder, sampleDesign, transformNode, typeLabels } from './design-model.js'
+import { canEditField } from './design-interaction.js'
+import { designHistory, findNode, historyShortcut, nodeName, parentOptions, placeNode, removeNode, reorder, sampleDesign, sampleExplanation, transformNode, typeLabels } from './design-model.js'
 
 export { DesignedCard }
 export { designEnglish } from './design-english.js'
@@ -20,15 +21,23 @@ function Tool({title,icon,children,...props}) {
 // Sample edits and interaction state never enter a project or the design JSON.
 function TryDesign({design,t,fields}) {
   const [record,setRecord]=React.useState(()=>({title:t('正方形里的勾股定理'),channel:t('数学手记'),author:t('林溪'),
-    date:'2026-04-12',text:t('用四个全等的直角三角形拼出正方形，比较剩余部分的面积。'),unread:true,star:false,values:{}}))
+    date:'2026-04-12',text:t('用四个全等的直角三角形拼出正方形，比较剩余部分的面积。'),
+    explanation:sampleExplanation(t),unread:true,star:false,values:{}}))
   const [detail,setDetail]=React.useState(false)
+  function edit(field,value) {
+    if (!canEditField(field)) return false
+    setRecord(r=>{
+      if (field.startsWith('values.')) return {...r,values:{...r.values,[field.slice(7)]:value}}
+      return r[field]===value ? r : {...r,[field]:value,explanationStale:true}
+    })
+  }
   return <div className="od-trial">
-    <DesignedCard {...{design,t,record,fields}} sample open={()=>setDetail(true)}
-      onEdit={(field,value)=>setRecord(r=>field.startsWith('values.') ? {...r,values:{...r.values,[field.slice(7)]:value}} : {...r,[field]:value})}
+    <DesignedCard {...{design,t,record,fields}} sample open={()=>setDetail(true)} onEdit={edit}
       onAction={action=>setRecord(r=>action==='read'?{...r,unread:false}:{...r,star:!r.star})}/>
     <div className="ob-meta" role="status">{t('示例资料')} · {t(record.unread?'未读':'已读')} · {t(record.star?'已加星标':'未加星标')}</div>
     {detail && <div className="od-row"><strong>{t('资料详情')}</strong>
-      <Tool title={t('关闭')} icon="close" onClick={()=>setDetail(false)}/><p>{record.title} · {record.text}</p></div>}
+      <Tool title={t('关闭')} icon="close" onClick={()=>setDetail(false)}/><p>{record.title} · {record.text}</p>
+      <Explanation t={t} record={record}/></div>}
   </div>
 }
 

@@ -40,7 +40,13 @@ function locate(p, ref) {
       value=r[ref.field]
       caption+=' · '+ref.field
     }
-  }else value=Object.fromEntries([...fields,'values','type'].filter(k=>Object.hasOwn(r,k)).map(k=>[k,r[k]]))
+  }else{
+    value=Object.fromEntries([...fields,'values','type'].filter(k=>Object.hasOwn(r,k)).map(k=>[k,r[k]]))
+    if(typeof r.explanation==='string'&&r.explanation){
+      value.explanation=r.explanation
+      value.explanationStale=r.explanationStale===true
+    }
+  }
   if(ref.start!=null||ref.end!=null){
     valid(['text','title'].includes(ref.field)&&typeof value==='string'&&Number.isInteger(ref.start)&&Number.isInteger(ref.end)
       &&ref.start>=0&&ref.start<ref.end&&ref.end<=value.length)

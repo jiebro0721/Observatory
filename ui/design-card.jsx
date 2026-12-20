@@ -4,8 +4,9 @@ import { useInspector } from './inspector.js'
 import { inputLimit, isInline } from './material-model.js'
 import { imageRef } from '../server/attachment-ref.js'
 import { Attachment } from './attachments.js'
-import { canInteract, chooseActions, editValue, fieldValue, performActions } from './design-interaction.js'
+import { canEditField, canInteract, chooseActions, editValue, fieldValue, performActions } from './design-interaction.js'
 import { actionLabels, fieldLabels, nodeName } from './design-model.js'
+import { hasExplanation, recordLink } from './record-view.js'
 
 const stop=event=>event.stopPropagation()
 const paint=name=>name==='none' ? 'transparent' : `var(--ob-${name==='base'?'bg':name})`
@@ -16,13 +17,7 @@ const fieldName=(t,fields,key)=>fields?.find(f=>`values.${f.id}`===key)?.name ||
 function Picture({t,src,fit,sample,reading,projectId}) {
   const [state,setState]=React.useState('closed')
   const embedded=isInline(src)
-  let url
-  if (!embedded && src && src.length<=8192) {
-    try {
-      const parsed=new URL(src)
-      if (['https:','http:'].includes(parsed.protocol) && !parsed.username && !parsed.password) url=parsed
-    } catch { /* Keep the placeholder for malformed record URLs. */ }
-  }
+  const url=!embedded && recordLink(src) ? new URL(src) : null
   if (sample==='preview') return <svg viewBox="0 0 100 100" aria-label={t('示例资料')} role="img"
     preserveAspectRatio={fit==='contain'?'xMidYMid meet':'xMidYMid slice'} className="od-sketch">
     <path d="M0 10H100M0 30H100M0 50H100M0 70H100M0 90H100M10 0V100M30 0V100M50 0V100M70 0V100M90 0V100"
@@ -56,16 +51,32 @@ function FieldTools({t,name,field,quote,edit}) {
   </span>
 }
 
+export function Explanation({t,record,table,collapsed,slot}) {
+  if (!hasExplanation(record)) return table ? <span className="ob-meta">—</span> : null
+  const label=<span className="ow-explanation-label">{!table && `${t('资料说明')} · `}{t('Agent 整理')}
+    {record.explanationStale===true && <strong> · {t('待更新')}</strong>}</span>
+  if (slot) return <div className="od-slot" data-field="explanation">
+    <span className="od-copy">{label} {record.explanation}</span>
+  </div>
+  const content=<span className="ow-value">{record.explanation}</span>
+  if (collapsed) return <details className="ow-explanation">
+    <summary onPointerDown={stop} onClick={stop} onKeyDown={e=>{if(e.key===' ')stop(e)}}>{label}</summary>{content}
+  </details>
+  return <div className="ow-cell ow-explanation">{label}{content}</div>
+}
+
 function Slot({t,node,live,fields}) {
   const name=fieldName(t,fields,node.field)
   if (!live) return <span className="od-copy od-bound"><Icon name="link" size={13}/>{name}</span>
+  if (node.field==='explanation') return <Explanation t={t} record={live.record} slot/>
   const value=fieldValue(live.record,node.field)
-  const boolean=fields?.some(f=>f.type==='boolean' && `values.${f.id}`===node.field)
+  const type=fields?.find(f=>`values.${f.id}`===node.field)?.type
+  const link=live.reading && (node.field==='url'||type==='url') && recordLink(value)
   // Keep the editable preview a prefix so selection offsets match the source.
   // In reading mode the slot scrolls in place and must contain the whole field.
   const local=node.field==='image' && isInline(value)
   const display=local ? t('内嵌图片')
-    : boolean && value ? t(value==='true'?'是':'否') : live.reading ? value : value.slice(0,4096).replace(/[\uD800-\uDBFF]$/,'')
+    : type==='boolean' && value ? t(value==='true'?'是':'否') : live.reading ? value : value.slice(0,4096).replace(/[\uD800-\uDBFF]$/,'')
   const edit=event=>{ stop(event); if (!event.target.closest('button')) live.edit(node.field,event.currentTarget) }
   function selectText(e) {
     if (!live.quote || node.field!=='text' || !value || e.detail>1) return
@@ -78,7 +89,8 @@ function Slot({t,node,live,fields}) {
   }
   return <div className="od-slot" title={live.reading?undefined:display.slice(0,500)} data-field={node.field}
     onDoubleClick={live.edit&&!local?edit:undefined}>
-    <span className="od-copy" data-empty={!display} onMouseUp={live.quote?selectText:undefined}>{display||name}</span>
+    {link ? <a className="od-copy" href={link} target="_blank" rel="noopener noreferrer">{value}</a> :
+      <span className="od-copy" data-empty={!display} onMouseUp={live.quote?selectText:undefined}>{display||name}</span>}
     <FieldTools {...{t,name}} field={node.field} edit={!local&&live.edit} quote={value&&live.quote}/>
   </div>
 }
@@ -265,13 +277,14 @@ function Card({t,design,record,projectId,fields,readOnly,reading,disabled,onEdit
     }
   }
   const edit=!locked && onEdit ? (field,button)=>{
-    if (mayLeaveField && !mayLeaveField()) return
+    if (!canEditField(field) || mayLeaveField && !mayLeaveField()) return
     trigger.current=button
     setEditing(field)
   } : null
   const live={record,projectId,hidden,checked,locked,busy,run,edit,sample,reading,quote:!reading && !readOnly && quote}
   return <div className="od-card" aria-busy={busy}>
     <DesignSurface {...{design,t,fields,live}}/>
+    {hasExplanation(record) && !design.nodes.some(n=>n.field==='explanation') && <Explanation {...{t,record}} collapsed/>}
     {edit && editing && <EditValue key={editing} {...{t,record,fields,onEdit,sample,trigger}} field={editing} close={()=>setEditing('')}/>}
     {!reading && error && <span className="od-warning" role="alert">{error}</span>}
   </div>

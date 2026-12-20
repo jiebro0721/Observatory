@@ -62,10 +62,40 @@ const network = alternatives(
 const onlyLayout = alternatives(
   /(?:只|仅仅?)(?:需(?:要)?|要|做|进行|想|允许|对(?:已有|现有)组件)?(?:排版|重排|重新排(?:列|版)|布局调整|移动|对齐|重新布局)/,
   /(?:只|仅仅?)(?:需(?:要)?|要|做|进行|想|允许)?调整(?:已有|现有|原有|当前)?(?:组件|卡片|画板)?的?(?:布局|排版|位置|大小|尺寸|坐标|层级|分组)/,
+  /(?:只|仅仅?)(?:需(?:要)?|要|想|允许)?(?:调(?:整)?|修改|改动|改)(?:已有|现有|原有|当前)的?(?:组件|卡片|展示)(?!的?(?:(?:资料|记录)?绑定|内容|标题))/,
   /(?:只|仅)(?:使用|用)(?:已有|现有|当前)的?组件/,
   /\b(?:layout[ -]only|(?:only|just) (?:(?:do|adjust|change) (?:the )?(?:layout|positions?)|layout|rearrange|reorder|move|resize|reposition|align))\b/,
+  /\b(?:only|just) (?:adjust|modify|change|use) (?:the )?(?:existing|current) (?:widgets?|components?|cards?)\b/,
 )
-const addition = /新增|添加|增加|新建|创建|增删|加上|新加|加入|追加|\b(?:add(?:ing|itions?)?|creat(?:e|ing)|new (?:widgets?|components?|cards?))\b/g
+// Creating a library definition is distinct from placing a permitted instance.
+const addition = /新增|添加|增加|新建|创建|增删|加上|新加|加入|追加|设计|定制|\b(?:add(?:ing|itions?)?|creat(?:e|ing)|design(?:ing)?|new(?= (?:personal|custom|widgets?|components?|cards?)\b))\b/g
+const personal = /^(?:[一两几\d]+[个张种]?)?(?:额外的?|任何|新的?){0,2}(?:个人(?:(?:组件)?库[中里]?)?|自定义|定制|私有)的?(?:新的?)?(?:组件|卡片)|^(?:(?:an?|any|new|more|\d+) ){0,3}(?:personal|custom) (?:widgets?|components?|cards?)\b/
+const display = /^(?:[\d几一二两三四五六七八九十]+[个张份]?)?(?:任何|额外的?)?(?:新的?|现成的?|已有的?|现有的?)?(?:组件|展示|表格|对照表|卡片|资料卡|面板|时间线|路径图|笔记|便签|(?:an? |any |new |\d+ )*(?:widgets?|components?|cards?|tables?|timelines?)\b)/
+const reuse = /(?:只|仅仅?)(?:需|要)?(?:复用|使用|用)(?:已有|现有|现成)的?(?:个人|自定义)组件|\b(?:only|just) (?:reuse|use) (?:the )?existing (?:personal|custom) (?:components?|widgets?)\b/g
+const binding = alternatives(
+  /(?:变更|更改|修改|改动?|调整|替换|重组|重置|改变|动|换)(?:(?:任何|所有|已有|现有|原有|当前|原来|原|组件|资料|记录)的?){0,4}绑定|(?:改|重(?:新)?)绑(?:定)?/,
+  /\b(?:re-?bind(?:ing)?|(?:chang(?:e|ing)|edit(?:ing)?|modify(?:ing)?|touch(?:ing)?|reset(?:ting)?) (?:(?:any|all|the|original|existing|current|widgets?|components?|records?) ){0,4}bindings?)\b/,
+)
+const keepBindings = alternatives(
+  /(?:保留|保持|维持|沿用)(?:(?:已有|现有|原有|当前|原来|原|组件|资料|记录)的?){0,4}绑定|绑定(?:关系)?(?:保持|维持)?(?:不变|不动|别动|不要动|不要改|保持原样)/,
+  /\b(?:keep|preserve|retain|leave) (?:(?:the|original|existing|current|widget|component|record) ){0,4}bindings?\b/,
+)
+const board = alternatives(
+  /(?:更改|修改|改动?|调整|更新|改变|变动|动|碰|重做|重建)(?:整个|当前|现有|原有)?(?:画板|画布|面板)(?!的?(?:组件|布局|位置|尺寸|坐标|排版|分组|层级))/,
+  /\b(?:change|modify|touch|update|edit) (?:the |my )?(?:entire |existing |current )?(?:board|canvas)\b/,
+)
+const keepBoard = alternatives(
+  /(?:画板|画布|面板)(?:保持|维持)?(?:不变|不动|原样|别动|不要动|不要改)/,
+  /(?:保持|保留|维持)(?:当前|现有|原有)?(?:画板|画布|面板)(?:不变|不动|原样)/,
+  /\b(?:keep|leave) (?:the |my )?(?:current |existing )?(?:board|canvas) (?:as is|unchanged|untouched)\b/,
+)
+const explain = alternatives(
+  /(?:(?:为|给)(?:每条|所有)?资料)?(?:写入?|生成|撰写|添加|新增|补充|更新|修改|改写|做|创建)(?:新的?|任何)?(?:资料|记录)?说明|整理(?:已有|现有|新增)?资料/,
+  /(?:写入?|生成|撰写|添加|新增|创建)(?:新的?|任何)?(?:资料|记录)?摘要/,
+  /\b(?:(?:write|writing|generate|generating|add|adding|update|updating) )?(?:(?:new|record|material|source) ){0,2}(?:descriptions?|summar(?:y|ies))\b/,
+)
+const collectOnly = /(?:只|仅仅?)(?:需(?:要)?|要|做|进行|想|允许)?(?:搜集|收集|收录|采集|初搜)|\b(?:(?:only|just) collect|collect(?:ion)?(?: (?:records|sources|materials))? only)\b/g
+const organizeOnly = /(?:只|仅仅?)(?:需(?:要)?|要|做|进行|想)?(?:整理(?:已有|现有|当前)?资料|(?:生成|撰写|写入?)(?:资料|记录)说明)/g
 const position = alternatives(
   /(?:保留|保持|维持|沿用|固定|锁定)(?:我(?:的)?)?(?:(?:已有|现有|当前|原来|原有|原先|原|手动(?:摆放|设置|调整|放置|排好)?|组件|卡片|画板|所有)的?){0,4}(?:位置|坐标|布局|排版|原位)/,
   /(?:位置|坐标|布局|排版)(?:保持|维持)?(?:不变|不动|别动|不要动|不要变|保持原样)/,
@@ -73,16 +103,20 @@ const position = alternatives(
 )
 const movement = alternatives(
   /移动|挪动|重排|重新排(?:版|列)|重新布局|排版|把(?:现有|已有)?(?:组件|卡片|表格)移到/,
-  /(?:更改|改[动变]?|动|调整|变更|影响)(?:我(?:的)?)?(?:(?:当前|原来|原有|原|已有|现有|手动(?:摆放|设置|调整)?|组件|卡片|画板)的?){0,4}(?:位置|坐标|布局)/,
+  /(?:更改|修改|改[动变]?|动|调整|变更|影响)(?:我(?:的)?)?(?:(?:任何|所有|当前|原来|原有|原|已有|现有|手动(?:摆放|设置|调整)?|组件|卡片|画板)的?){0,4}(?:位置|坐标|布局)/,
   /\b(?:mov(?:e|ing)|rearrang(?:e|ing)|reposition(?:ing)?|(?:change|adjust|modify|touch) (?:the )?(?:manual |current |existing |original )?(?:positions?|layout|coordinates?))\b/,
 )
-const conjunct = /(?:新增|添加|增加|新建|创建|移动|重排|排版|联网|上网|搜索|检索|\b(?:add|create|move|rearrange|web_search|web_fetch|browse|search|fetch))\s*(?:或|和|、|以及|或者|\bor|\band)$/
+const conjunct = /(?:新增|添加|增加|新建|创建|设计|移动|重排|排版|联网|上网|搜索|检索|\b(?:add|create|design|move|rearrange|web_search|web_fetch|browse|search|fetch))\s*(?:或|和|、|以及|或者|\bor|\band)$/
+const request = /(?:请|要|允许|可以|必须|再|另|同时|并|且|帮我|务必|直接|全部|然后|先|需要|希望|\b(?:please|also|and|then|must|do|can|allow|should))$/
+const layoutObject = /^(?:(?:(?:现有|已有|当前|原有|所有)的?)?(?:画板|画布|组件|卡片|表格|时间线|路径图)?(?:就好|即可|就行|吧)?|(?:(?:the|existing|current|all|my) )*(?:widgets?|components?|cards?|board|canvas)(?: please)?)$/
 
 export function restrictions(task, prompt, fallback = false) {
   const creating = task === 'new' || (fallback && (task === 'search' || task === 'update'))
-  const organizing = task === 'organize'
+  const layout = ['new','update','layout'].includes(task)
+  const explaining = ['new','update','organize'].includes(task)
   const searchable = creating || task === 'search' || task === 'update'
   const facts = new Set()
+  let solelyLayout = false
   for (const clause of clauses(prompt)) {
     function scan(pattern, yes, no, accept) {
       for (const {0:term,index} of clause.matchAll(pattern)) {
@@ -116,27 +150,67 @@ export function restrictions(task, prompt, fallback = false) {
         return !before || /(?:请|去|再|先|要|允许|必须|可以|务必|需要|帮我|然后|要求|立刻|同时|直接|继续|并|且|调用|使用|用|\b(?:please|then|must|also|do|allow|enable|can|should|need to|go|use|use the|call|invoke|and))$/.test(before)
       })
     }
-    if (organizing || creating) {
+    if (explaining) {
+      scan(explain,'explain','noExplain',(term,before,after,negative) => negative || !before || request.test(before))
+      scan(/(?:资料|记录)?说明$/g,'explain','noExplain',(_term,_before,_after,negative) => negative)
+      scan(/(?:资料|记录)说明(?:不要|不用|不必|别)(?:生成|写|更新)/g,'noExplain','explain')
+      // “只收集三条” and “只收集论文” limit quantity or source type.
+      scan(collectOnly,'collectOnly','notCollectOnly',(_term,_before,after) =>
+        /^(?:资料|记录|原件|原文|材料|信息|来源|数据|sources?|records?|materials?|data)?(?:即可|就好|就行|吧)?$/.test(after))
+      scan(organizeOnly,'organizeOnly','notOrganizeOnly')
+    }
+    if (layout || task === 'component' || creating) {
+      scan(reuse,'noDesign','notReuse')
       scan(addition,'add','noAdd',(term,before,after,negative) => {
-        if (creating && !/^(?:[\d几一二两三四五六七八九十]+[个张份]?)?(?:新的?)?(?:组件|展示|表格|卡片|面板|时间线|路径图|便签|(?:an? |new |\d+ )*(?:widgets?|components?|cards?)\b)/.test(after)) return false
-        if (/^(?:新的?)?(?:资料(?!卡)|内容|记录|信息|来源|数据|字段|标签|链接|工程|项目|(?:new )?(?:sources?|data|records?|materials?|projects?)\b)/.test(after)) return false
-        if (negative) return true
-        if (term.startsWith('new ')) return !before || /(?:want|need|with|allow)(?: a)?$/.test(before)
-        return !before || /(?:请|要|允许|可以|必须|再|另|同时|并|且|帮我|务必|\b(?:please|also|and|then|must|do|can|allow))$/.test(before)
+        if (!negative && before && !(term==='new' ? /(?:want|need|with|allow)(?: a)?$/ : request).test(before)) return false
+        const designing = /^(?:设计|定制|design)/.test(term)
+        if (personal.test(after) || (designing || task==='component') && display.test(after)) {
+          facts.add(negative ? 'noDesign' : 'design')
+          return false
+        }
+        if (designing || task==='component') return false
+        if (display.test(after)) return true
+        if (task!=='layout' && after) return false
+        return !/^(?:任何|新的?|new |any )?(?:资料(?!卡)|说明|摘要|内容|记录|信息|来源|数据|字段|标签|链接|工程|项目|分组|(?:sources?|data|records?|materials?|projects?|descriptions?|summaries)\b)/.test(after)
       })
     }
-    if (organizing) {
-      scan(onlyLayout,'noAdd','notOnly')
-      scan(position,'keep','move')
-      scan(movement,'move','keep',(term,before,after,negative) => negative ||
-        term !== '排版' && (!before || /(?:请|要|允许|重新|全部|必须|可以|务必|直接|再|并|\b(?:please|then|must|also|do|allow|can|and))$/.test(before)))
+    if (layout) {
+      scan(onlyLayout,'noAdd','notOnly',(term,before,after,negative) => {
+        // A request confined to layout also rules out other writes. A later
+        // layout step in a combined request only limits that step.
+        if (!negative && /^(?:这次|本次|请|帮我|please\b)*$/.test(before) && layoutObject.test(after)) solelyLayout = true
+        return true
+      })
+      scan(binding,'bind','noBind',(_term,before,_after,negative) => negative || !before || request.test(before) || /(?:只|仅|按(?:主题|来源|日期|时间|类别))$/.test(before))
+      scan(keepBindings,'noBind','bind',(_term,_before,after,negative)=>{
+        if (/^(?:(?:和|及|、)(?:手动|现有|原有)?(?:位置|坐标|布局)|and (?:the )?(?:manual )?(?:positions?|layout)\b)/.test(after)) facts.add(negative?'move':'keep')
+        return true
+      })
+      scan(board,'board','noBoard',(term,before,after,negative) => negative || !before || request.test(before))
+      scan(keepBoard,'noBoard','board')
+      scan(position,'keep','move',(_term,_before,after,negative)=>{
+        if (/^(?:(?:和|及|、)(?:原有|已有|现有)?(?:资料)?绑定|and (?:the )?(?:existing )?bindings?\b)/.test(after)) facts.add(negative?'bind':'noBind')
+        return true
+      })
+      scan(movement,'move','keep',(term,before,after,negative) => {
+        if (before.endsWith('只是')) return false
+        if (term==='排版' && negative) facts.add('noBoard')
+        return negative || term !== '排版' && (!before || /(?:请|要|允许|重新|全部|必须|可以|务必|直接|再|并|\b(?:please|then|must|also|do|allow|can|and))$/.test(before))
+      })
     }
   }
-  const isBlank = facts.has('blank'), isOffline = isBlank || facts.has('offline')
-  const noAdd = facts.has('noAdd'), keepPositions = facts.has('keep')
-  if (isBlank && (facts.has('nonBlank') || facts.has('add')) || isOffline && facts.has('online') ||
-      organizing && (noAdd && facts.has('add') || keepPositions && facts.has('move'))) {
+  const justLayout = solelyLayout && !facts.has('online') && !facts.has('explain') && !facts.has('collectOnly') && !facts.has('organizeOnly')
+  const isBlank = facts.has('blank'), isOffline = isBlank || facts.has('offline') || searchable && (justLayout || facts.has('organizeOnly') && !facts.has('online'))
+  const noAdd = facts.has('noAdd'), keepPositions = facts.has('keep'), noDesign = facts.has('noDesign')
+  const noBoard = facts.has('noBoard') || facts.has('collectOnly') || facts.has('organizeOnly'), noBind = facts.has('noBind')
+  const noExplain = facts.has('noExplain') || facts.has('collectOnly') || justLayout
+  if (isBlank && (facts.has('nonBlank') || facts.has('explain')) || isOffline && facts.has('online') ||
+      (isBlank || noBoard || noAdd) && (facts.has('add') || facts.has('design') || facts.has('bind')) ||
+      (noBoard || keepPositions) && facts.has('move') || noBoard && facts.has('board') ||
+      noDesign && facts.has('design') || noBind && facts.has('bind') || noExplain && facts.has('explain')) {
     throw new Error('本次任务的范围要求相互矛盾，请改写后重新提交。本次均未执行。')
   }
-  return { blank:isBlank, offline:isOffline, ...(organizing && {noAdd,keepPositions}) }
+  return { blank:isBlank, offline:isOffline, ...(layout && {noAdd,keepPositions,noBind,noBoard}),
+    ...(layout && keepPositions && facts.has('bind') && {bindInPlace:true}),
+    ...((layout || task==='component') && {noDesign}), ...(explaining && {noExplain}) }
 }

@@ -1,3 +1,5 @@
+import { referenceIndex } from './references.js'
+
 // Keep view filters local. Only the choice of grid/list is a saved preference.
 export function projectList(projects,{query='',filter='all',group=''}={}){
   const active=projects.filter(p=>!p.archived)
@@ -96,10 +98,34 @@ export function taskAccess(sid,status){
   return {mode,enabled:mode==='on',ready:mode==='on'||mode==='off'}
 }
 
+// A field, excerpt or node still identifies one whole record for this task.
+// Validate each occurrence before collapsing it. The chat limit counts quotes,
+// while the organize limit counts distinct records, including across widgets.
+export function organizeSelection(project,refs=[]){
+  if(!refs.length)return {items:[],skipped:0}
+  const {records,issue}=referenceIndex(project)
+  const selected=new Map()
+  let skipped=0
+  for(const ref of refs){
+    const record=records.get(ref?.recordId)
+    if(!record||record.deletedAt!=null||!id(record.id)||!Number.isSafeInteger(ref.version)||ref.version<1||
+        !ref.widgetId||issue(ref)){
+      skipped++
+      continue
+    }
+    selected.set(record.id,ref.version)
+  }
+  // A different traversal of the same widgets must produce the same request.
+  const items=[...selected.keys()].sort().map(id=>({id,version:selected.get(id)}))
+  return {items,skipped}
+}
+
+export const organizeDefault='请为每条已选资料撰写简短说明，概括主旨和关键事实。'
+
 // An RPC can fail after the command was queued. Keep the id for that exact
 // submission until a receipt arrives, even when the user reopens the menu.
-export function taskAttempt(attempts, project, task, sid, body, id=()=>crypto.randomUUID()){
-  const key=JSON.stringify([project,sid,task,body.trim().replace(/\r\n?/g,'\n')])
+export function taskAttempt(attempts, project, task, sid, body, selection=[], id=()=>crypto.randomUUID()){
+  const key=JSON.stringify([project,sid,task,body.trim().replace(/\r\n?/g,'\n'),selection])
   // Access switches are independently reconciled from the current binding.
   // Replaying a cached switch could return success for a superseded state.
   const track=task!=='on'&&task!=='off'
@@ -123,11 +149,12 @@ export function taskSessions(sessions=[],runs=[],created){
   return [...new Set([...pending,...recent,...sessions])]
 }
 
-export function taskBlock(task,body,allowed){
+export function taskBlock(task,body,allowed,selection){
   if(!task)return '先选择一项任务'
+  if(selection?.length&&(task!=='organize'||selection.length>100))return '请选择有效的资料范围'
   if(task==='off')return ''
   if(task==='component'&&!allowed)return '请先在工程设置中允许创建组件'
-  if(task!=='on'&&!body.trim())return '请填写本次任务要求'
+  if(task!=='on'&&!body.trim()&&!selection?.length)return '请填写本次任务要求'
   if(body.includes('[ob-ref:'))return '引用只能随普通消息发送，本次没有提交工程任务。'
   return ''
 }

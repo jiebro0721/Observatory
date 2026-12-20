@@ -1,5 +1,7 @@
 import { conditionFields, validDesignField } from '../server/design.js'
 
+export const canEditField=key=>validDesignField(key) && key!=='explanation'
+
 export function fieldValue(record, key) {
   if (!validDesignField(key) && !conditionFields.includes(key)) return ''
   const custom=key.startsWith('values.')
@@ -7,6 +9,7 @@ export function fieldValue(record, key) {
   const data=custom ? record?.values : record, name=custom ? key.slice(7) : key
   if (!data || !Object.hasOwn(data,name)) return ''
   const value=data[name]
+  if (key==='explanation') return typeof value==='string' && value.trim() ? value : ''
   return ['string','boolean','number'].includes(typeof value) ? String(value) : ''
 }
 

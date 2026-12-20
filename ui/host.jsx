@@ -1,6 +1,9 @@
 // DSH 0.3.0-rc.2. The module loader supplies React. The optional services below
 // are looked up on demand so the main workbench can run without a conversation.
-export const clientInject = ['slots', 'locale']
+// The native slash source lives in the input-trigger service and is scoped to
+// ordinary Sessions. Declare both services at the plugin root so the runtime
+// can execute the source registration before a composer starts tracking text.
+export const clientInject = ['slots', 'locale', 'inputTriggers', 'sessions']
 export const clientModules = [
   '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-api-workspace-controller',
@@ -8,6 +11,7 @@ export const clientModules = [
   '@deepseek-ai/dsh-client-locale',
   '@deepseek-ai/dsh-client-ui-commands',
   '@deepseek-ai/dsh-client-ui-conversation',
+  '@deepseek-ai/dsh-client-ui-input-trigger',
   '@deepseek-ai/dsh-client-ui-layout',
   '@deepseek-ai/dsh-client-ui-sidebar',
   '@deepseek-ai/dsh-client-ui-sidebar-right',
@@ -261,10 +265,18 @@ export function mount(ctx, { App, Icon, call, t }) {
 
   // The host owns command admission and logging. Do not touch the draft, its
   // attachments or the current workspace while a workbench task is running.
-  async function runTask(sessionId,project,task,requestId,body=''){
+  async function runTask(sessionId,project,task,requestId,body='',selection=[]){
     if(!isId(project))throw new Error(t('工程编号无效'))
-    if(!['new','search','review','organize','compare','component','update','on','off'].includes(task))throw new Error(t('未能提交命令，请检查对话和任务'))
-    const line=`/ob ${task} --project ${project} --request ${requestId}\n${body.trim()}`
+    if(!['new','search','review','organize','layout','compare','component','update','on','off'].includes(task))throw new Error(t('未能提交命令，请检查对话和任务'))
+    if(!Array.isArray(selection)||selection.length>100||(selection.length&&task!=='organize'))throw new Error(t('请选择有效的资料范围'))
+    const ids=new Set()
+    for(const item of selection){
+      if(typeof item?.id!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(item.id)||ids.has(item.id)||
+          !Number.isSafeInteger(item.version)||item.version<1)throw new Error(t('请选择有效的资料范围'))
+      ids.add(item.id)
+    }
+    const range=selection.length?' --selection '+selection.map(({id,version})=>`${id}:${version}`).join(','):''
+    const line=`/ob ${task} --project ${project} --request ${requestId}${range}\n${body.trim()}`
     return retain(sessionId,async()=>{
       const execute=taskService()
       let reply

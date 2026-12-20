@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import test from 'node:test'
 import { Worker } from 'node:worker_threads'
 import { cleanDesign } from '../server/design.js'
-import { canInteract, chooseActions, conditionWorkerSource, decide, editValue, fieldValue, operands, performActions } from '../ui/design-interaction.js'
+import { canEditField, canInteract, chooseActions, conditionWorkerSource, decide, editValue, fieldValue, operands, performActions } from '../ui/design-interaction.js'
 
 const field={id:'price',type:'field',field:'values.cost',parent:'group'}
 const group={id:'group',type:'container',layout:'column'}
@@ -80,6 +80,29 @@ test('只投影当前条件涉及的标量，缺失值不读取其他对象，�
   assert.deepEqual(operands({match:'any',when:[{field:'text',op:'filled'}]},long),['any',[['filled','1','']]])
   assert.throws(()=>operands({match:'all',when:[{field:'text',op:'eq',value:'X'}]},long))
   assert.equal(decide(operands({match:'all',when:[{field:'checked',op:'eq',value:'false'}]},record,false)),true)
+})
+
+test('资料说明可绑定和判断，待更新状态不参与设计，说明不能通过字段或动作写入',()=>{
+  const slot={id:'info',type:'field',field:'explanation'}
+  const interaction={when:[{field:'explanation',op:'filled'}],then:['detail']}
+  const design=cleanDesign({nodes:[slot,{...button,interaction}]})
+  const condition=design.nodes[1].interaction
+  const item={text:'原文',explanation:'说明',explanationStale:true,values:{explanation:'手填'}}
+  assert.equal(fieldValue(item,design.nodes[0].field),'说明')
+  assert.equal(fieldValue(item,'explanationStale'),'')
+  assert.equal(fieldValue(item,'values.explanation'),'手填')
+  assert.equal(decide(operands(condition,item)),true)
+  for (const old of [{text:'原文'},Object.create(item),{explanation:false},{explanation:0},{explanation:'  '}]) {
+    assert.equal(fieldValue(old,'explanation'),'')
+    assert.equal(decide(operands(condition,old)),false)
+  }
+  for (const key of ['explanation','explanationStale','unread','values.__proto__']) assert.equal(canEditField(key),false)
+  for (const key of ['text','title','values.explanation']) assert.equal(canEditField(key),true)
+  for (const node of [{...slot,field:'explanationStale'},{...slot,explanation:'写入'},
+    {...button,interaction:{...interaction,then:['edit:explanation']}},
+    {...button,interaction:{...interaction,when:[{field:'explanationStale',op:'filled'}]}}]) {
+    assert.throws(()=>cleanDesign({nodes:[node]}))
+  }
 })
 
 test('固定 Worker 源在独立线程判断条件，只返回布尔分支',{timeout:5000},async t=>{

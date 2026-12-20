@@ -143,6 +143,12 @@ export class Workbench {
     const run=addRun(p,sid,this.now(),prompt,limits)
     if(p.routine?.sessionId===sid)run.routine=p.routine.id
     if(meta.task)run.task=text(meta.task,32,true)
+    if(meta.selection){
+      const versions=new Map(p.records.map(r=>[r.id,r.version??1]))
+      check(run.task==='organize' && meta.selection.every(({id,version})=>versions.get(id)===version),
+        '所选资料已变化，请重新选择资料')
+      run.selection=meta.selection
+    }
     if(meta.requestId)run.requestId=text(meta.requestId,128,true)
     if(meta.deliveryId&&run.routine)run.deliveryId=text(meta.deliveryId,256,true)
     if(meta.search!==false&&['new','search','update'].includes(run.task))run.budget=newBudget(p.budget,meta.active?run.started:null)

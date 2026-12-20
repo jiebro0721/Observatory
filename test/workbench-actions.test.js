@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { build } from 'esbuild'
+import { build,transform } from 'esbuild'
 import { fixture } from './observatory-host.js'
+import { workbenchEnglish } from '../ui/messages.js'
+import { organizeDefault } from '../ui/view-state.js'
 
 // Exercise the actual action handlers against an isolated Workbench. Keep the
 // injected hooks, timers and transport local to this module, even in the host's
@@ -11,7 +13,7 @@ import { fixture } from './observatory-host.js'
 const ui = new URL('../ui/',import.meta.url)
 const source = await readFile(new URL('index.jsx',ui),'utf8')
 const result = await build({
-  stdin:{contents:source+'\nexport { App, Home, Project, Dialog, Alert }\nexport {TaskMenu} from "./tasks.jsx"'+
+  stdin:{contents:source+'\nexport { App, Home, Project, Dialog, Alert, hostMessages, formEnglish, boardEnglish }\nexport {TaskMenu} from "./tasks.jsx"'+
     '\nexport {Forms} from "./forms.jsx"\nexport {RunBudget} from "./budget.jsx"'+
     '\nexport {Overview,overviewData} from "./overview.jsx"\nexport {Studio} from "./studio.jsx"'+
     '\nexport {Attachment} from "./attachments.js"',
@@ -28,12 +30,14 @@ const result = await build({
       Fragment:Symbol('fragment'),
       createElement:(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)}),
       useState:initial=>env.state(initial), useRef:initial=>env.state(()=>({current:initial}))[0],
+      useId:()=>env.state(()=>crypto.randomUUID())[0],
       useMemo:fn=>fn(), useCallback:(fn,deps)=>env.callback(fn,deps), useLayoutEffect:()=>{},
       useEffect:(fn,deps)=>env.effect(fn,deps)
     }
   `},
 })
-const { App, Home, Project, Dialog, Alert, TaskMenu, Forms, RunBudget, Overview, overviewData, Studio, injectTest, Attachment } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`)
+const { App, Home, Project, Dialog, Alert, TaskMenu, Forms, RunBudget, Overview, overviewData, Studio, injectTest, Attachment,
+  hostMessages,formEnglish,boardEnglish } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`)
 const tick = () => new Promise(resolve=>setImmediate(resolve))
 const t = key=>key
 const elements = node => node?.type ? [node,...node.children.flatMap(elements)] : []
@@ -245,10 +249,65 @@ test('原位阅读尊重未保存编辑，保留缩放、选区、筛选、位�
   }
 })
 
-test('任务菜单只列七个任务，整理与排版是同一个按钮',()=>{
-  const nodes=renderer(TaskMenu)({t,project:{id:'p',code:'OB',title:'测试'},host:{}})
-  assert.deepEqual(nodes.filter(n=>n.type==='code').map(n=>n.children[0]).slice(1),['new','search','review','organize','compare','component','update'])
-  assert.equal(nodes.filter(n=>n.children.includes('整理与排版')).length,1)
+const chatSwitch=nodes=>nodes.find(n=>n.props.role==='switch').props
+const scopeControl=nodes=>nodes.find(n=>n.props.type==='checkbox').props
+const pickTask=(nodes,id)=>nodes.find(n=>n.type==='button'&&n.children.some(c=>c?.type==='code'&&c.children.includes(id))).props.onClick()
+
+test('任务菜单顶部有带状态的对话开关，整理与排版分开，底部仅保留提交任务',()=>{
+  const nodes=renderer(TaskMenu)({t,project:{id:'p',code:'OB',title:'测试',goal:'目标'},host:{},initial:{task:'organize'}})
+  assert.deepEqual(nodes.filter(n=>n.type==='code').map(n=>n.children[0]).slice(1),['new','search','review','organize','layout','compare','component','update'])
+  for(const title of ['整理资料','排版画板','已关闭'])assert.ok(nodes.some(n=>n.children.includes(title)))
+  for(const title of ['填入工程目标','取消'])assert.ok(!nodes.some(n=>n.children.includes(title)))
+  const control=chatSwitch(nodes)
+  assert.equal(control['aria-checked'],false)
+  assert.equal(control.type,'button')
+  assert.equal(control['aria-label'],'新建对话并开启')
+  assert.ok(nodes.findIndex(n=>n.props===control)<nodes.findIndex(n=>n.props.className==='ob-task-list'))
+  assert.ok(nodes.some(n=>n.props.id===control['aria-describedby']&&n.props.role==='status'))
+  assert.equal(scopeControl(nodes).disabled,true)
+  assert.equal(find(nodes,'textarea').required,true)
+  const footer=nodes.find(n=>n.props.className?.includes('ob-task-bottom'))
+  assert.deepEqual(elements(footer).filter(n=>n.type==='button').map(n=>n.props.type),['submit'])
+})
+
+test('任务菜单的开关、选择说明和错误均有英译，窄屏菜单样式可解析',async()=>{
+  const source=await readFile(new URL('tasks.jsx',ui),'utf8')
+  const labels=[...source.matchAll(/'([^'\n]*\p{Script=Han}[^'\n]*)'/gu)].map(match=>match[1])
+  const en={...hostMessages,...formEnglish,...workbenchEnglish,...boardEnglish}
+  for(const label of [...labels,organizeDefault,'请选择有效的资料范围','所选资料已变化，请重新选择资料','请指定要整理的资料，或明确填写全部资料。']){
+    assert.match(en[label],/[a-z]/i,label)
+  }
+  const css=await readFile(new URL('workbench.css',ui),'utf8')
+  const {warnings}=await transform(css,{loader:'css',target:'es2022'})
+  assert.deepEqual(warnings,[])
+  assert.match(css,/@container task-menu/)
+})
+
+test('任务窗口仍能正常关闭，右上角和 Esc 都会保护文字或勾选范围草稿',()=>{
+  for(const kind of ['empty','body','selection']){
+    let closed=0
+    const props={t,project:{id:'p',records:[{id:'r'}]},refs:[{recordId:'r',widgetId:'library',version:1}],
+      modal:{mode:'menu',value:{task:'organize',body:kind==='body'?'草稿':''}},close(){closed++}}
+    const dialog=renderer(Dialog),draw=()=>dialog(props)
+    const menu=renderer(TaskMenu),render=()=>menu(find(draw(),TaskMenu))
+    if(kind==='selection')scopeControl(render()).onChange({target:{checked:true}})
+    const form=find(render(),'form')
+    const window=find(draw(),'dialog')
+    window.ref.current={querySelector:selector=>selector==='[data-modified=true]'&&form['data-modified']}
+    const close=()=>draw().find(n=>n.props.label==='关闭').props.onClick()
+    const escape=()=>find(draw(),'dialog').onCancel({preventDefault(){}})
+    close()
+    if(kind!=='empty'){
+      assert.equal(closed,0)
+      assert.ok(draw().some(n=>n.children.includes('继续编辑')))
+      escape()
+      assert.ok(!draw().some(n=>n.children.includes('放弃草稿')))
+      escape()
+      assert.equal(closed,0)
+      draw().find(n=>n.children.includes('放弃草稿')).props.onClick()
+    }
+    assert.equal(closed,1)
+  }
 })
 
 test('同一工程的搜索摘要说明任务归属，优先本对话活跃轮次，另标出自动跟进',async ctx=>{
@@ -437,7 +496,9 @@ test('开启排队过程中不能重复开启或提交，可单独关闭并保�
   draw();await tick()
   assert.ok(draw().some(n=>n.children.some(s=>typeof s==='string'&&s.includes('开启说明正在排队'))))
   assert.ok(draw().find(n=>n.props.type==='submit').props.disabled)
-  assert.ok(!draw().some(n=>n.children.includes('/ob on')))
+  assert.ok(draw().some(n=>n.children.includes('开启中')))
+  assert.equal(chatSwitch(draw()).disabled,true)
+  assert.equal(chatSwitch(draw())['aria-checked'],false)
   await draw().find(n=>n.children.includes('取消开启')).props.onClick()
   assert.deepEqual(sent,['off'])
   assert.equal(find(draw(),'textarea').value,'原目标')
@@ -453,11 +514,12 @@ test('定时侧栏只允许选择普通对话，开启回执丢失后重新核�
   assert.equal(find(draw(),'select').value,'ordinary')
   await tick()
   assert.equal(submit().disabled,true)
-  await draw().find(n=>n.children.includes('/ob on')).props.onClick()
+  assert.equal(chatSwitch(draw())['aria-label'],'所选对话的观测站')
+  await chatSwitch(draw()).onClick()
   assert.equal(submit().disabled,true)
   await tick()
   assert.equal(reads,2)
-  assert.ok(draw().some(n=>n.children.includes('/ob off')))
+  assert.equal(chatSwitch(draw())['aria-checked'],true)
   assert.equal(submit().disabled,false)
 })
 
@@ -472,7 +534,12 @@ function taskForm({draw,props,desk},initial){
   return {
     render,disabled:()=>render().find(n=>n.props.type==='submit').props.disabled,
     submit:()=>find(render(),'form').onSubmit({preventDefault(){}}),
-    toggle:command=>render().find(n=>n.children.includes(`/ob ${command}`)).props.onClick(),
+    toggle:command=>{
+      const control=chatSwitch(render())
+      assert.equal(control['aria-checked'],command==='off')
+      assert.ok(!control.disabled)
+      return control.onClick()
+    },
   }
 }
 
@@ -513,6 +580,137 @@ test('新对话仅在用户点击开启后创建，开关保留多行要求，�
   assert.ok(draw().some(n=>n.children.includes('任务已排队')))
 })
 
+test('显式勾选才限定整理范围，开启只发手填要求，单独提交生成默认要求并复用原请求重试',async ctx=>{
+  const sent=[]
+  let enabled=false
+  const host={taskService(){},prepareSession:async(p,sid)=>sid,access:async()=>({project:id,on:enabled}),
+    async runTask(sid,project,task,request,body,selection){
+      sent.push({sid,project,task,request,body,selection})
+      if(task==='on')enabled=true
+      else if(sent.length===2)throw new Error('未收到回执')
+    },introduce(){assert.fail('整理任务不带入聊天引用')}}
+  const app=await mount(ctx,{side:true,host}),{props,project,id,draw}=app
+  const [a,b]=project.records
+  props().selectMany([{recordId:a.id},{recordId:a.id,field:'title',start:0,end:1},{recordId:b.id}])
+  const form=taskForm(app,{task:'organize',body:'仅概括正文'})
+  assert.equal(chatSwitch(form.render())['aria-label'],'当前对话的观测站')
+  await tick()
+  assert.equal(scopeControl(form.render()).checked,false)
+  assert.equal(find(form.render(),'textarea').required,true)
+  scopeControl(form.render()).onChange({target:{checked:true}})
+  await form.toggle('on')
+  assert.equal(form.disabled(),true)
+  await tick()
+  assert.equal(sent.length,1)
+  assert.partialDeepStrictEqual(sent[0],{sid:'a',project:id,task:'on',body:'仅概括正文',selection:undefined})
+  assert.equal(scopeControl(form.render()).checked,true)
+  const input=find(form.render(),'textarea')
+  assert.equal(input.value,'仅概括正文')
+  assert.equal(input.required,false)
+  input.onChange({target:{value:'[ob-ref:quoted]'}})
+  assert.equal(form.disabled(),true)
+  find(form.render(),'textarea').onChange({target:{value:'  '}})
+  assert.equal(find(form.render(),'form')['data-modified'],true)
+  assert.equal(form.disabled(),false)
+  await form.submit()
+  const expected=[a.id,b.id].sort().map(id=>({id,version:1}))
+  assert.partialDeepStrictEqual(sent[1],{sid:'a',project:id,task:'organize',body:organizeDefault,selection:expected})
+  assert.equal(find(draw(),Dialog).error,'未收到回执')
+  assert.equal(form.disabled(),true)
+  await tick()
+  assert.equal(form.disabled(),false)
+  await form.submit()
+  assert.equal(sent.length,3)
+  assert.deepEqual(sent[2],sent[1])
+  assert.equal(find(draw(),Dialog),undefined)
+  assert.equal(props().refs.length,3)
+})
+
+test('整理可只填文字，未勾选、取消勾选或改成排版均不携带范围，空白要求禁止提交',async()=>{
+  const sent=[],project={id:'p',records:[{id:'a'}]},refs=[{project:'p',recordId:'a',widgetId:'library',version:1}]
+  const args={t,project,refs,sessionId:'a',host:{access:async()=>({project:'p',on:true})},initial:{task:'organize'},
+    async submitTask(input){sent.push(input);return 'a'}}
+  const menu=renderer(TaskMenu),draw=()=>menu(args),submit=()=>find(draw(),'form').onSubmit({preventDefault(){}})
+  const type=value=>find(draw(),'textarea').onChange({target:{value}})
+  const check=checked=>scopeControl(draw()).onChange({target:{checked}})
+  draw();await tick()
+  await submit()
+  type('整理上周资料');await submit()
+  check(true);check(false);await submit()
+  check(true);await submit()
+  pickTask(draw(),'layout')
+  assert.ok(!draw().some(n=>n.props.type==='checkbox'))
+  assert.equal(find(draw(),'textarea').required,true)
+  type(' ');await submit()
+  type('整理组件分组');await submit()
+  assert.deepEqual(sent.map(({task,body,selection})=>[task,body,selection]),[
+    ['organize','整理上周资料',undefined],['organize','整理上周资料',undefined],
+    ['organize','整理上周资料',[{id:'a',version:1}]],['layout','整理组件分组',undefined],
+  ])
+})
+
+test('设置返回时恢复任务和选区，刷新发现所选版本变化后阻止提交，保留草稿',async ctx=>{
+  const host={access:async()=>({project:id,on:true})}
+  const app=await mount(ctx,{host}),{project,id,props,draw,edit}=app
+  const [a,b]=project.records
+  props().selectMany([{recordId:a.id},{recordId:b.id}])
+  const form=taskForm(app,{task:'organize',sid:'b',body:'保留要求'})
+  scopeControl(form.render()).onChange({target:{checked:true}})
+  form.render().find(n=>n.children.includes('在工程设置中允许 Agent 创建新组件')).props.onClick()
+  const settings=find(draw(),Dialog)
+  assert.equal(settings.modal.fromMenu,true)
+  const settingsDialog=renderer(Dialog)(settings)
+  find(settingsDialog,Forms).close()
+  const menu=renderer(TaskMenu)
+  const render=()=>{
+    const dialog=find(draw(),Dialog)
+    assert.equal(dialog.modal.mode,'menu')
+    return menu({...dialog,initial:dialog.modal.value})
+  }
+  assert.equal(scopeControl(render()).checked,true)
+  assert.equal(find(render(),'select').value,'b')
+  await tick()
+  assert.equal(render().find(n=>n.props.type==='submit').props.disabled,false)
+  edit(id,'materials.save',{item:{id:a.id,title:'版本已变更',text:'新版'}})
+  find(draw(),Dialog).refresh();await tick()
+  assert.equal(chatSwitch(render()).disabled,true)
+  await tick()
+  assert.equal(chatSwitch(render())['aria-checked'],true)
+  assert.equal(find(render(),'textarea').value,'保留要求')
+  assert.equal(scopeControl(render()).checked,true)
+  assert.ok(render().some(n=>n.children.includes('所选资料已变化，请重新选择资料')))
+  assert.equal(render().find(n=>n.props.type==='submit').props.disabled,true)
+  scopeControl(render()).onChange({target:{checked:false}})
+  assert.equal(render().find(n=>n.props.type==='submit').props.disabled,false)
+})
+
+test('不可用时开关和提交均禁用，刷新后显示真实状态，超出选择上限仍可指定文字范围',async()=>{
+  const records=Array.from({length:101},(_,i)=>({id:`r_${i}`}))
+  const refs=records.map(({id})=>({recordId:id,widgetId:'library',version:1}))
+  const answers=[null,{project:'other',on:true},{project:'p',on:true}]
+  const args={t,sessionId:'a',project:{id:'p',records},refs,initial:{task:'organize',body:'整理上月资料'},
+    host:{async access(){const answer=answers.shift();if(!answer)throw new Error('offline');return answer}}}
+  const menu=renderer(TaskMenu),draw=()=>menu(args)
+  assert.equal(chatSwitch(draw()).disabled,true)
+  for(const hint of ['暂时无法核对对话状态','对话关联已变更，请重新选择']){
+    await tick()
+    assert.ok(draw().some(n=>n.children.includes('不可用')))
+    assert.ok(draw().some(n=>n.children.includes(hint)))
+    assert.equal(chatSwitch(draw()).disabled,true)
+    assert.equal(draw().find(n=>n.props.type==='submit').props.disabled,true)
+    draw().find(n=>n.children.includes('重新读取')).props.onClick()
+    assert.equal(chatSwitch(draw()).disabled,true)
+  }
+  await tick()
+  assert.ok(draw().some(n=>n.children.includes('已开启')))
+  assert.equal(scopeControl(draw()).disabled,true)
+  assert.ok(draw().some(n=>n.children.includes('一次最多整理 100 条已选资料，请缩小选择范围。')))
+  assert.equal(draw().find(n=>n.props.type==='submit').props.disabled,false)
+  args.readOnly=true
+  assert.equal(chatSwitch(draw()).disabled,true)
+  assert.equal(draw().find(n=>n.props.type==='submit').props.disabled,true)
+})
+
 test('提交前已关闭、已换绑或发出后被拒绝，保留任务输入，不显示排队成功',async ctx=>{
   for(const reason of ['off','rebind','rejected']){
     let active=true,attempts=0
@@ -525,7 +723,7 @@ test('提交前已关闭、已换绑或发出后被拒绝，保留任务输入�
       },
     }
     const app=await mount(ctx,{side:true,host}),{draw,desk}=app
-    const body='只排版，不改内容',form=taskForm(app,{task:'organize',body})
+    const body='只排版，不改内容',form=taskForm(app,{task:'layout',body})
     form.render();await tick()
     assert.equal(form.disabled(),false)
     if(reason==='off')active=false
@@ -552,7 +750,7 @@ test('切换目标后忽略迟到的启用状态；开关回执成功也不替�
   draw();await tick()
   pending.resolve({project:'p',on:true});await tick()
   assert.ok(draw().find(n=>n.props.type==='submit').props.disabled)
-  await draw().find(n=>n.children.includes('/ob on')).props.onClick()
+  await chatSwitch(draw()).onClick()
   draw();await tick()
   assert.ok(draw().find(n=>n.props.type==='submit').props.disabled)
   assert.deepEqual(sent,[['new','on']])

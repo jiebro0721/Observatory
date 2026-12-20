@@ -1,4 +1,7 @@
 export const materialsEnglish = {
+  '资料说明':'Record explanation', 'Agent 整理':'Prepared by Agent', '待更新':'Needs update',
+  '新增资料说明':'Explanation added', '更新资料说明':'Explanation updated',
+  '移除资料说明':'Explanation removed', '资料说明待更新':'Explanation needs an update',
   '附件加载失败，重试':'Could not load attachment. Retry',
   '无法显示本地图片':'Local image unavailable',
   '本地附件缺失或损坏，请先恢复备份':'A local attachment is missing or damaged. Restore a backup first.',

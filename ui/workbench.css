@@ -62,18 +62,49 @@
 .obv .ob-home.ob-first .ob-compose{padding:14px;border-color:var(--ob-border)}
 .obv .ob-home.ob-first .ob-goal-entry{flex-basis:100%}
 .obv .ob-home.ob-first .ob-compose textarea{min-height:84px;font-size:16px}
-.obv .ob-task-list{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.obv .ob-task-menu{gap:10px;container:task-menu / inline-size}
+.obv .ob-task-access{gap:6px;border-radius:12px;padding:10px 13px;border:1px solid var(--ob-border);background:var(--ob-subtle)}
+.obv .ob-task-access[data-mode=on]{border-color:color-mix(in srgb,var(--ob-accent) 48%,var(--ob-line));background:var(--ob-tint)}
+.obv .ob-task-access .ob-field{flex:1 1 160px;text-overflow:ellipsis}
+.obv .ob-task-switch{display:flex;align-items:center;gap:9px;text-align:start;padding:3px 0;min-height:38px;background:none;border:0;border-radius:6px;font-size:14px}
+.obv .ob-task-switch strong{font-size:15px}
+.obv .ob-task-switch:disabled{opacity:1}
+.obv .ob-task-switch[aria-checked=true],.obv .ob-task-switch:enabled:hover{color:var(--ob-accent)}
+.obv .ob-switch-track{display:flex;align-items:center;flex:none;width:46px;height:26px;border-radius:20px;background:var(--ob-muted);padding:3px}
+.obv .ob-switch-track::before{content:'';width:20px;height:20px;border-radius:50%;background:var(--ob-bg)}
+.obv .ob-task-switch[aria-checked=true] .ob-switch-track{justify-content:flex-end;background:var(--ob-accent)}
+.obv .ob-task-access:is([data-mode=opening],[data-mode=closing]) .ob-switch-track{justify-content:center;background:var(--ob-accent)}
+.obv .ob-task-access:is([data-mode=loading],[data-mode=failed],[data-mode=unbound],[data-mode=unavailable]) .ob-switch-track{background:none;border:1px dashed var(--ob-muted)}
+.obv .ob-task-access:is([data-mode=loading],[data-mode=failed],[data-mode=unbound],[data-mode=unavailable]) .ob-switch-track::before{display:none}
+@media(forced-colors:active){.obv .ob-switch-track{outline:1px solid currentColor}.obv .ob-switch-track::before{border:4px solid currentColor}}
+.obv .ob-task-list{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,236px),1fr))}
 .obv .ob-task-list .ob-btn{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 8px;padding:8px 11px;text-align:start;white-space:normal;justify-items:start}
+.obv .ob-task-list .ob-btn[aria-pressed=true]{border-color:var(--ob-accent)}
 .obv .ob-task-list small{grid-column:2/-1;color:var(--ob-muted);font-size:12px;line-height:1.4}
-.obv .ob-task-menu{gap:10px}
-.obv .ob-task-input{gap:4px}
-.obv .ob-task-bottom{position:sticky;bottom:-1px;padding-block:10px 4px;border-top:1px solid var(--ob-line);background:var(--ob-card);z-index:1}
-.obv .ob-task-menu textarea{min-height:4.6em;scroll-margin-block:22px 98px}
-.obv .ob-modal.ob-modal-menu{width:min(660px,94vw)}
-.obv .ob-modal-menu .ob-modal-scroll{padding-block:14px 12px;scroll-padding-bottom:60px}
-@media(max-width:500px){.obv .ob-task-list{grid-template-columns:1fr}.obv .ob-task-list small{grid-column:1/-1}.obv .ob-task-list .ob-btn{padding:6px 9px}}
 .obv .ob-task-list code{margin-inline-start:auto;font-size:12px;color:var(--ob-muted)}
-.obv .ob-task-menu label.ob-stack{gap:6px}
+.obv .ob-task-input{gap:8px;scroll-margin-block:10px 22px}
+.obv .ob-task-input label.ob-stack{gap:5px}
+.obv .ob-task-scope{border:1px solid var(--ob-line);border-radius:9px;padding:6px 10px 9px}
+.obv .ob-task-scope:has(:checked){background:var(--ob-tint)}
+.obv .ob-task-scope label{min-height:32px;font-size:13px;cursor:pointer}
+.obv .ob-task-scope input{accent-color:var(--ob-accent);width:16px;height:16px}
+.obv .ob-task-scope label:has(:disabled){color:var(--ob-muted);cursor:default}
+.obv .ob-task-bottom{position:sticky;bottom:-1px;padding-block:10px 4px;border-top:1px solid var(--ob-line);background:var(--ob-card);z-index:1}
+.obv .ob-task-menu textarea{min-height:4.6em}
+.obv .ob-modal.ob-modal-menu{width:min(660px,94vw)}
+.obv .ob-modal-menu .ob-modal-scroll{padding-block:14px 12px;scroll-padding-bottom:76px}
+@container task-menu (max-width:430px){
+  .obv .ob-task-access{padding:8px 10px}
+  .obv .ob-task-switch{gap:6px}
+  .obv .ob-task-switch>svg{display:none}
+  .obv .ob-task-switch strong{font-size:14px}
+  .obv .ob-task-list small{grid-column:1/-1}
+  .obv .ob-task-list .ob-btn{padding:6px 9px}
+  .obv .ob-task-bottom .ob-grow,.obv .ob-task-access .ob-flex>.ob-grow.ob-meta{flex-basis:145px}
+  .obv .ob-task-bottom .ob-btn{margin-inline-start:auto}
+}
+@container task-menu (max-width:280px){.obv .ob-task-bottom{position:static}.obv .ob-task-bottom .ob-btn{width:100%}}
+@media(max-height:480px){.obv .ob-task-bottom{position:static}.obv .ob-modal-menu .ob-modal-scroll{scroll-padding-bottom:12px}}
 .obv .ob-home .ob-examples{margin-top:8px;gap:3px}
 .obv .ob-home .ob-examples .ob-btn{font-size:12px;text-align:start;font-weight:400}
 .obv .ob-home .ob-onboard{max-width:780px;margin-inline:auto}

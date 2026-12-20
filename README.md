@@ -1,78 +1,121 @@
-# 观测站 Observatory
+<h1 align="center"><img src="./icon.svg" width="38" alt=""> 观测站 · Observatory</h1>
 
-**在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 里，把值得跟进的资料留在一张画板上。**
+<p align="center">
+  <a href="#安装">安装</a> · <a href="./docs/QUICKSTART.md">快速上手</a> · <a href="#ob-命令速查">/ob 命令</a> · <a href="./docs/README.md">文档索引</a> · <a href="./CHANGELOG.md">更新记录</a>
+</p>
 
-[下载开发版 ZIP](https://github.com/jiebro0721/Observatory/archive/refs/heads/main.zip) · [安装与试用](#第一次试用开发版) · [五分钟试用清单](./docs/TESTING.md) · [安装发布版 v0.3.0](#安装) · [反馈问题](https://github.com/jiebro0721/Observatory/issues/new/choose)
+**观测站是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的本地资料画板插件。** 围绕一个问题建工程，把原文、摘录和笔记留在一起。在对话右栏核对出处，展开到主区排版；下次有新消息，回到同一个工程继续跟进。
 
-> **受邀审阅？请选择未发布的 `main` 开发版，不要下载 `v0.3.0`。** 两者在 DSH 中都显示 `0.3.0`。请只在独立的测试 profile 安装，加载插件就可能升级旧工程库，升级后不能直接降级。[备份与回退](./docs/COMPATIBILITY.md#数据与备份)
+![DSH 原生界面实机截图：DeepSeek API 的四条公开资料，左侧是价目表和版本公告，右侧是来源分布与时间线](./docs/assets/api-board.png)
 
-今天摘一段原文，明天补一组数据，下周换个对话继续比较。观测站把原件、字段、便签和排版保存在同一个本地工程里。你可以在主区铺开资料，也可以在对话右栏接着看。
+**Flash 升级了，单价也变了吗？** 上图是「DeepSeek API 价格与模型变更」工程。对照[更新日志](https://api-docs.deepseek.com/zh-cn/updates/)和[价目表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，可以确认 2026 年 12 月 14 日这次更新只换了模型版本，调用名和价格都没变。[跟着做这张画板 →](./docs/QUICKSTART.md)
 
-![「月相观察手记」示例：左侧是月相图册，右侧是同一组记录的观察时间线](./docs/assets/moon-journal.png)
+## 能做什么
 
-图中是内置的「月相观察手记」，不是新工程的默认布局。点图册里的日期，时间线会定位到同一晚。四条记录都是虚构示例，不会写入你的资料库，也不调用模型。
-
-## 第一次试用开发版
-
-开发版包含共享画板、阅读模式、任务范围修正、中断恢复和附件去重。[查看更新记录](./CHANGELOG.md)
-
-**请使用虚构资料。** 新建对话或工程不能隔离旧库。插件加载时就会打开当前 profile 的工程库，遇到 v1 会先保存独立快照，再升级到 v2。旧插件不能直接打开 v2，也不保证迁移旧版多画板或右栏独立排版。
-
-### 下载与安装
-
-1. **下载。** 有人发给你固定版本的 ZIP 链接时，请用那个链接；否则[下载最新 `main` ZIP](https://github.com/jiebro0721/Observatory/archive/refs/heads/main.zip)。压缩包已包含构建好的客户端，不需要 Git，也不用运行 npm 命令。
-2. **解压。** 完整解压到固定位置，找到同时含有 `package.json`、`client.js` 和 `cordis.patch.yml` 的文件夹，复制它的绝对路径。不要选 ZIP 文件或外层目录。
-3. **安装。** 在 DSH 的 **插件 → 添加插件 → 包名或地址** 中粘贴文件夹路径，核对来源后安装并按提示启用。DSH 会链接这个目录，安装后不要移动或删除它。如果提示版本不兼容，请先[核对宿主版本](./docs/COMPATIBILITY.md)，不要跳过检查。
-
-### 五分钟试用
-
-从 DSH 左栏打开「观测站」。下面三步不需要发送消息、调用模型或开启自动跟进。
-
-1. **建工程。** 输入「观察校园里的树」，保留「默认面板」，按回车。左边是资料卡，右上是资料概览，右下是时间线。
-2. **放资料。** 在空资料卡点「添加资料」，记下「校门口的树，夏天树荫最浓」。收藏这条资料，点概览里的「已收藏」筛选画板，再点一次取消。
-3. **换个视野。** 拖画板空白处平移，按住 `Shift` 拖动可框选组件。点「阅读模式」原位只读浏览，按 `Esc` 恢复视野。
-
-想再试一步？用一份虚构文档加标签、替换原件，再从历史版本下载旧文件。也可以按[试用清单](./docs/TESTING.md)检查片段引用、撤销删除和窄栏排版。**反馈时请告诉我们：哪一步让你停下来想了想，原本以为会发生什么？** [反馈体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)
-
-[开发版手册](./docs/GUIDE.md) · [从源码构建与测试](./CONTRIBUTING.md#从源码开发) · [常见问题](./docs/COMPATIBILITY.md#常见问题)
+| 功能 | 用法 |
+| --- | --- |
+| [资料库](./docs/GUIDE.md#整理和恢复资料) | 保存文本、链接、图片、文档、表格和 JSON。按来源、日期或标签筛选，按自定义字段排序，回看历史版本、恢复误删资料。 |
+| [自由画板](./docs/GUIDE.md#在画板和右栏工作) | 把同一条资料放进卡片、表格或时间线。用路径图串起事件，在便签里引用节点。主区和对话右栏共用一张画板。 |
+| [对话引用](./docs/GUIDE.md#发送只读的精确引用) | 选一句话、几个字段或整条资料带入草稿。发送前核对范围，无需让模型读取整个工程。 |
+| [工程任务](./docs/GUIDE.md#八种工程任务) | 用 `/ob` 搜集原件、回答问题、比较差异、写资料说明或排版。可以只整理选区，也可以要求保留手动布局。 |
+| [持续跟进](./docs/GUIDE.md#自动跟进) | 手动更新，或按单次、每天、每周跟进。设置搜索预算和各渠道收录上限，从运行记录查看变化。 |
+| [个人库](./docs/GUIDE.md#复用组件和面板预设) | 设计自己的资料卡、对照表和交互组件，把常用布局存成模板，给下一个工程复用。 |
 
 ## 安装
 
-**以下仅适用于发布版 `v0.3.0`。** 这是第三方插件。该版本实测宿主为 Windows 桌面版 DSH `0.3.0-rc.2`，声明范围 `^0.3.0-rc.2`。版本不匹配时请先核对完整版本号，不要跳过兼容性检查。[发布版兼容性记录](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/COMPATIBILITY.md)
+> **升级到 0.4.0 前先[备份工程库](./docs/COMPATIBILITY.md#数据与备份)。** 加载插件时会为 v1 库保留快照并升级到 v2。旧版不能直接打开新库，旧工程的多画板和右栏独立布局不保证完整保留。
 
-打开 DSH 左栏 **插件 → 添加插件**，将下面这行粘贴到「包名或地址」。
+打开 [DeepSeek Harness](https://www.deepseek.com/zh/harness/)，进入 **插件 → 添加插件 → 包名或地址**。选一种方式即可，不用编译。
+
+- **本地安装**：完整解压 ZIP，填入同时包含 `package.json`、`client.js` 和 `cordis.patch.yml` 的文件夹路径。安装后保留该目录。
+- **GitHub 安装**：先在[版本列表](https://github.com/jiebro0721/Observatory/tags)确认 `v0.4.0` 标签已发布，再填入下面的地址。标签发布后也可[下载对应 ZIP](https://github.com/jiebro0721/Observatory/archive/refs/tags/v0.4.0.zip)。
 
 ```text
-github:jiebro0721/Observatory#v0.3.0
+github:jiebro0721/Observatory#v0.4.0
 ```
 
-1. 确认来源是本仓库，点「安装」。客户端已随版本提供，不需要手动构建。
-2. 按提示启用或重启 DSH。在已安装列表中核对 **观测站 `0.3.0`**，包名为 `@local/observatory`。不要把这个包名单独填成 npm 安装地址。
-3. 从左栏打开「观测站」，点「查看示例」或「示例面板」。看到 **月相观察手记** 就可以开始了。
+核对第三方插件来源后点「安装」，按提示启用或重启。从左栏打开 **观测站**，看到工程目标输入框就可以开始。`@local/observatory` 是插件包名，不是 npm 安装地址。[兼容性与排错](./docs/COMPATIBILITY.md)
 
-**没有 Git 或仓库拉取失败？** [下载 v0.3.0 ZIP](https://github.com/jiebro0721/Observatory/archive/refs/tags/v0.3.0.zip)，完整解压到固定位置。把同时包含 `package.json`、`client.js` 和 `cordis.patch.yml` 的**文件夹绝对路径**填入「添加插件」。不要填 ZIP 文件名。DSH 会链接这个目录，安装后别移动或删除它。两种方式选一种即可。
+## 快速上手
 
-[发布版手册](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/GUIDE.md) · [发布版试用清单](https://github.com/jiebro0721/Observatory/blob/v0.3.0/docs/TESTING.md)
+**想自己整理**：在观测站首页输入 `DeepSeek API 价格与模型变更`，保留「默认面板」，点「创建并编辑」。从「添加资料」保存[四条公开记录](./docs/QUICKSTART.md#2-存下公告和价目表)，卡片、概览和时间线会一起更新。手动操作不调用模型。
 
-## 开发版的数据、权限与费用
+**想让 AI 搜集**：在 DSH 普通对话里分两条消息发送。第一条只开启当前对话、列出命令，不建工程。开启和执行任务会调用模型，可能产生费用。
 
-- **本地使用**　查看示例、手动创建工程、录入和排版不调用模型。工程库按 DSH profile 保存，含明文资料和附件。首页「数据与备份」可查看目录、创建本地备份。打开外链或加载远程图片会访问外站。
-- **发送引用**　「带入对话」只插入草稿，不自动发送。发送普通消息后，本轮只提供选中范围的只读快照。快照会随对话留存，删除原资料不能撤回它。
-- **工程任务**　在普通对话发送 `/ob on 追踪星舰` 只会开启、说明命令并给出建议。核对后另发 `/ob new 追踪星舰` 才会新建工程并提交任务。[七种任务](./docs/GUIDE.md#七种工程任务)按次授权，关联工程和普通追问都不授权。`/ob off` 关闭并撤销本对话的任务权限。
-- **费用**　命令说明、任务、发送引用和自动跟进可能调用模型并产生费用。[搜索预算](./docs/GUIDE.md#搜索预算与续搜)限制查询、原文访问和时长，不限制模型账单。需要续搜时，在原对话单独发 `/ob extend`。
-- **自动跟进**　可选[单次执行、每天或每周](./docs/GUIDE.md#自动跟进)。首次投递会用当时的 DSH 默认模型新建专用对话。停用插件不会删除本机数据，计划请在 DSH「自动化」中单独管理。
+```text
+/ob on
+```
 
-## 反馈与开发
+等命令说明送达，再发下面这条。**已经手动建好工程？** 跳过 `/ob new`，改用 `/ob use DeepSeek API 价格与模型变更` 关联它，再用 `/ob compare` 比较已有资料。
 
-遇到故障可以[报告问题](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml)，操作不顺手也欢迎[反馈体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml)。请附上 **DSH 完整版本、操作系统、下载链接或提交号、复现步骤、预期和实际结果**。若下载的是滚动更新的 `main`，请注明下载时间。Issues 公开可见，请只用虚构资料复现，截图记得遮掉个人路径和真实对话。
+```text
+/ob new 跟踪 DeepSeek API 价格与模型变更。只看官方中文价目表和更新日志，记录调用名、版本、人民币单价、公告日和生效日，保留原件链接。
+```
 
-[参与开发](./CONTRIBUTING.md) · [阶段变化与发布记录](./CHANGELOG.md) · [历史文档](./CONTRIBUTING.md#历史文档) · [设计参考与第三方声明](./docs/REFERENCES.md)
+<h3 align="center">只引用价目表的正文和链接</h3>
+
+在「资料详情」勾选两个字段，点画板底部的引用数量，就能核对「2 个引用」来自同一条资料。点「带入对话」只写入草稿，自己补上问题再发送。**引用不需要 `/ob on`。**
+
+<p align="center"><img src="./docs/assets/api-quotes.png" alt="实机引用清单：同一张 Flash 与 Pro 价目表的摘要和原件，共两个引用、一条资料"></p>
+
+<h3 align="center">同一批摘要任务，改在晚上跑能省多少钱？</h3>
+
+打开工程里的 **/ob 任务菜单 → 比较资料**，填入固定用量。按 2026 年 12 月 20 日核对的价格，示例中 Flash 的模型费用从 **12.32 元**降到 **6.16 元**。这是按公开单价算出的示例，不是实际账单。[用量、算式和 Pro 对照](./docs/QUICKSTART.md#4-复算同一批任务的费用)
+
+<p align="center"><img src="./docs/assets/api-tasks.png" alt="实机任务菜单：八种任务中选中比较资料，下方填入缓存命中、未命中和输出用量，尚未提交"></p>
+
+## /ob 命令速查
+
+在**普通对话行首**输入 `/ob`，先别按空格。选择候选只补全草稿，也可以手动输入完整命令。`[ ]` 表示可省略，输入时不用写括号。开关、工程管理和续搜命令请单独发送。
+
+| 命令 | 参数 | 作用 |
+| --- | --- | --- |
+| `/ob on` | `[需求]` | 开启当前对话，列出命令。有需求时推荐命令，不执行任务。 |
+| `/ob off` | — | 关闭当前对话的观测站，撤销执行中和排队中的任务权限。 |
+| `/ob new` | `目标` | **另建工程并切换关联**，按目标初搜、写说明、安排画板。 |
+| `/ob list` | `[关键词]` | 列出或查找工程。 |
+| `/ob preview` | `名称或编号` | 只读预览，不改变当前关联。 |
+| `/ob use` | `名称或编号` | 将当前对话关联到已有工程。重名时用六位编号。 |
+| `/ob panel` | — | 在对话右栏打开当前工程。 |
+| `/ob status` | — | 查看关联工程、对话开关和最近一轮任务状态。 |
+| `/ob detach` | — | 解除关联，保留工程和资料。 |
+| `/ob search` | `[要求]` | 搜集、去重、收录原件，不写资料说明，不改排版。 |
+| `/ob review` | `[问题]` | 只读已有资料，回答问题或做摘要。 |
+| `/ob compare` | `[比较要求]` | 只读比较已有资料，指出差异、证据和缺项。 |
+| `/ob organize` | `范围` | 给指定资料写说明，保留原文和排版。也可在菜单里选定资料。 |
+| `/ob layout` | `[排版要求]` | 调整获准且未锁定的组件。写明「只排版」可保留现有组件和绑定。 |
+| `/ob component` | `[设计要求]` | 设计组件。试用并保存到个人库需要工程许可，默认关闭。 |
+| `/ob update` | `[跟进要求]` | 核对变化，增量更新资料、说明和画板。 |
+| `/ob extend` | `[查询数 原文数 分钟数]` | 在原对话追加搜索预算并续搜。省略数字追加原档一整份。 |
+
+对话关联工程后，仍要**单独提交任务**才会授权。菜单里的「启动工程」在当前工程内初搜，不会像 `/ob new` 一样另建工程。[分步执行与授权](./docs/GUIDE.md#分步提交与授权) · [续搜条件](./docs/GUIDE.md#搜索预算与续搜)
+
+## 文档导航
+
+| 我想了解 | 从这里开始 |
+| --- | --- |
+| 第一次使用 | [快速上手：跟踪 DeepSeek API 价格与模型变更](./docs/QUICKSTART.md) · [兼容性与排错](./docs/COMPATIBILITY.md) |
+| 查某项操作 | [完整文档索引](./docs/README.md) · [使用手册](./docs/GUIDE.md) · [快捷键](./docs/GUIDE.md#快捷键速查) |
+| 让 AI 协助 | [八种工程任务](./docs/GUIDE.md#八种工程任务) · [只整理指定资料](./docs/GUIDE.md#只整理指定资料) · [自动跟进](./docs/GUIDE.md#自动跟进) |
+| 升级和参与开发 | [备份与回退](./docs/COMPATIBILITY.md#数据与备份) · [更新记录](./CHANGELOG.md) · [验收清单](./docs/TESTING.md) · [参与开发](./CONTRIBUTING.md) |
+
+## 数据、隐私与费用
+
+- **本地保存**：工程、附件和备份按 DSH 配置分开存放，未加密。打开外链或加载远程图片会访问外站。
+- **发给模型前**：确认引用范围和服务商。发出的只读副本随对话保留，删除原资料不能撤回。获授权的工程任务可以读取相关资料，包括本地文档。
+- **定时任务单独管理**：搜索预算不限制模型账单。`/ob off` 不会取消自动跟进，停用插件前请到 DSH「自动化」核对计划。
+
+## 反馈
+
+[报告故障](https://github.com/jiebro0721/Observatory/issues/new?template=bug.yml) · [反馈体验](https://github.com/jiebro0721/Observatory/issues/new?template=feedback.yml) · [实测范围](./docs/TESTING.md#实机验收记录)。`main` 是开发分支，反馈请注明版本或提交号。公开截图请遮住工程编号、对话、账号和本机路径。
 
 ## 许可
 
 观测站采用 [MIT 许可](./LICENSE)。第三方项目和素材的来源及许可见[参考与声明](./docs/REFERENCES.md)。
 
 ## 致谢
+
+首页的实机演示和分层文档导航参考了 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI)。演示工程使用 [DeepSeek API 官方公开资料](./docs/REFERENCES.md#演示工程与文档)，用量为教学假设。
 
 感谢以下项目的作者和贡献者。[ClueArk](https://github.com/lqomg/ClueArk) 和 [dsh-follow](https://github.com/zaki-zeyi/dsh-follow) 启发了目标跟进、历史回看和增量更新。[Hypothesis](https://github.com/hypothesis/client) 和 [BiliNote](https://github.com/JefferyHcool/BiliNote) 启发了从引文回到原文、从时间码回到原片的设计。观测站未复制下列参考项目的代码。详见[设计参考与本项目实现](./docs/REFERENCES.md#设计参考与本项目实现)。
 

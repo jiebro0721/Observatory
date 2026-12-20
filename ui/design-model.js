@@ -1,7 +1,7 @@
 import { cleanDesign, designLimits, nodeSizes } from '../server/design.js'
 
 export const typeLabels={container:'容器',text:'文本',image:'图片',shape:'形状',line:'线条',field:'字段槽',switch:'开关',button:'按钮'}
-export const fieldLabels={title:'标题',text:'摘要',date:'日期',channel:'渠道',author:'作者',image:'图片',url:'原件链接',
+export const fieldLabels={title:'标题',text:'摘要',explanation:'资料说明',date:'日期',channel:'渠道',author:'作者',image:'图片',url:'原件链接',
   unread:'未读',star:'星标',checked:'开关切换后'}
 export const actionLabels={read:'标为已读',star:'切换星标',detail:'资料详情',toggle:'切换显示',show:'显示',hide:'隐藏'}
 export const clamp=(n,min,max)=>Math.max(min,Math.min(Math.round(n),max))
@@ -46,6 +46,8 @@ export function historyShortcut(event) {
   if (key==='z') return event.shiftKey?'redo':'undo'
   if (key==='y') return 'redo'
 }
+
+export const sampleExplanation=t=>t('重新摆放四个三角形，留白面积不变，得到 a² + b² = c²。')
 
 export function sampleDesign(t) {
   return cleanDesign({nodes:[

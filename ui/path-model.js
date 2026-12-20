@@ -1,5 +1,6 @@
 import { pathLimits } from '../server/path.js'
 import { dateOf, projectPath, timelineDefaults as timeline } from '../server/projection.js'
+import { hasExplanation, recordLink } from './record-view.js'
 export { projectPath }
 
 const uid = () => crypto.randomUUID()
@@ -39,6 +40,25 @@ export function readDrop(raw, records) {
 export function nodeInfo(node, byId) {
   const records = (node.recordIds || []).map(id => byId.get(id)).filter(Boolean)
   return { records, label: node.label || records[0]?.title, date: node.date || (records[0] && dateOf(records[0])) || '' }
+}
+
+// Only use the visible bindings from nodeInfo. Explanations are available on
+// demand even in older timelines whose captions have no explanation field.
+export function nodeMaterials(records, fields, linkFields) {
+  const originals = !fields || fields.includes('url')
+  const entries = []
+  for (const record of records) {
+    const explanation = hasExplanation(record) ? record.explanation : ''
+    const links = []
+    const original = originals && recordLink(record.url)
+    if (original) links.push({ href: original })
+    for (const field of linkFields) {
+      const href = recordLink(record.values?.[field.id])
+      if (href) links.push({ href, field })
+    }
+    if (explanation || links.length) entries.push({ record, explanation, links })
+  }
+  return entries
 }
 
 // Only the unsaved timeline projection has automatic rows. Keep the shared

@@ -11,7 +11,7 @@ import { isInline } from './material-model.js'
 import { projectFrames,placeWidgets } from './board-math.js'
 
 const headings={manual:'手动创建',detail:'资料详情',settings:'工程设置',record:'添加资料',routine:'自动跟进',library:'个人库',widgets:'组件与模板',templates:'面板模板',
-  chat:'继续对话',menu:'/ob',history:'运行与改版记录',more:'工程操作',backup:'数据与备份',archive:'归档工程',rebind:'更改对话关联'}
+  chat:'继续对话',menu:'任务菜单',history:'运行与改版记录',more:'工程操作',backup:'数据与备份',archive:'归档工程',rebind:'更改对话关联'}
 
 export function Alert({error,dismiss,refresh,t}){
   if(!error)return null
@@ -35,6 +35,7 @@ function History({project:p,t,act,readOnly,dirty,sessionId,host}){
       {r.sessionId&&<div className="ob-meta">{runOwner(r,sessionId,host,t)}</div>}
       <p>{r.interrupted?t(r.summary):r.summary||r.prompt}</p>{r.summary&&r.prompt&&r.prompt!==r.summary&&<details><summary>{t('本次任务要求')}</summary>{r.prompt}</details>}
       <RunBudget run={r} t={t}/>
+      {r.explained!=null&&<div className="ob-meta">{t('已更新资料说明')} · {r.explained} {t('条资料')}</div>}
       {(reportsCounts(r.task)||!!(r.added||r.updated||r.skipped||r.limited))&&<><div className="ob-meta">{t('新增')} {r.added||0} · {t('更新')} {r.updated||0} · {t('跳过')} {r.skipped||0} · {t('超出上限')} {r.limited||0}</div>
       {Object.keys({...r.limits,...r.counts}).map(k=><span className="ob-badge" key={k}>{k} {r.counts?.[k]||0} / {r.limits?.[k]??'∞'}</span>)}</>}</div>):<div className="ob-meta">{t('还没有运行记录')}</div>}</>}
   </div>
@@ -163,13 +164,13 @@ export function Dialog(props){
   },[error,conflict,confirm])
   const heading=mode==='record'&&value?'编辑资料':mode==='chat'&&value?.length?'带入对话':headings[mode]
   return <dialog ref={dialog} className={'ob-modal'+(studio?' ob-modal-studio':mode==='menu'?' ob-modal-menu':'')} aria-labelledby={title} onCancel={e=>{e.preventDefault();if(confirm)resume();else requestClose()}}>
-    <div className="ob-flex ob-modal-head"><h2 id={title} className="ob-grow">{t(heading)}</h2><Action name="close" label={t('关闭')} onClick={requestClose}/></div>
+    <div className="ob-flex ob-modal-head"><h2 id={title} className="ob-grow">{mode==='menu'&&'/ob · '}{t(heading)}</h2><Action name="close" label={t('关闭')} onClick={requestClose}/></div>
     <Alert {...{t,error,dismiss,refresh}}/>
     {confirm&&<div className="ob-flex ob-discard" role="alert"><span className="ob-grow">{t('还有内容未保存')}</span><button className="ob-btn ob-quiet" onClick={()=>{setConfirm(null);confirm()}}>{t('放弃草稿')}</button><button className="ob-btn" autoFocus onClick={resume}>{t('继续编辑')}</button></div>}
     <div className="ob-modal-scroll" inert={!!confirm} onSubmitCapture={event=>{if(conflict){event.preventDefault();event.stopPropagation();event.currentTarget.scrollTo({top:0})}}}>
       {conflict&&<Conflict {...props}/>}
       {studio?<Studio {...{library,save,t,project,applyPreset,leave,insert}} parentAlerts onClose={close} initial={mode==='templates'?'templates':'components'}/>:
-        mode==='more'?<Options {...props}/>:mode==='menu'?<TaskMenu {...props} initial={value} close={requestClose}/>:mode==='chat'?<Chat {...props} value={value}/>:mode==='backup'?<Backup {...props}/>:
+        mode==='more'?<Options {...props}/>:mode==='menu'?<TaskMenu {...props} initial={value}/>:mode==='chat'?<Chat {...props} value={value}/>:mode==='backup'?<Backup {...props}/>:
         mode==='record'?<MaterialEditor {...props} record={value} selected={props.refs}/>:
         mode==='detail'&&project?<MaterialDetail {...props} record={project.records.find(r=>r.id===value.id)??value} selected={props.refs} citation={modal.citation}
           open={(...args)=>leave(()=>open(...args))} place={ids=>leave(()=>props.place(ids))} bring={items=>leave(()=>props.bring(items))}/>:

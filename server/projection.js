@@ -2,6 +2,10 @@
 // timeline must not materialize a graph until the user edits a layout.
 import { pathLimits, timelineNodeId } from './path.js'
 
+// A personal widget keeps its saved nodes when switching to a table or card
+// revision. Only a currently displayed graph is scoped to those nodes.
+export const isGraph=w=>!w.component?.design && ['timeline','path'].includes(w.component?.kind??w.type)
+
 export function widgetRecords(w,records){
   const byId=new Map(records.map(r=>[r.id,r]))
   const hidden=new Set(w.excluded)

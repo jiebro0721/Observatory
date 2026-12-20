@@ -105,6 +105,12 @@
 .obv .od-switch::before { content:''; display:block; border-radius:50%; background:var(--ob-bg); width:.85em; height:.85em }
 .obv .od-switch[data-on=true] { justify-content:flex-end; background:var(--ob-accent) }
 .obv .od-copy[data-empty=true] { opacity:.65 }
+.obv .od-slot[data-field=explanation] .od-copy { overflow:auto;scrollbar-width:thin;text-overflow:clip;user-select:text }
+.obv .od-slot .ow-explanation-label { font-size:.9em;font-weight:600 }
+.obv .od-slot .ow-explanation-label strong { text-decoration:underline }
+.obv .od-slot a.od-copy { color:inherit;text-decoration:underline;text-underline-offset:.14em;cursor:pointer }
+.obv .od-slot a.od-copy:focus-visible { outline-offset:-2px }
+.obv .ow-entries[data-reading=true] .od-node:is([data-kind=shape],[data-kind=line]) { pointer-events:none }
 .obv .od-face .od-field-tools {
   position:absolute; inset-inline-end:1px; inset-block-start:50%; transform:translateY(-50%);
   display:flex; height:min(100%,24px); max-width:100%; gap:1px;

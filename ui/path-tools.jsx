@@ -2,6 +2,7 @@ import { Icon } from './icons.jsx'
 import { pathLimits } from '../server/path.js'
 import { arrange, directions, editEdge, editNode, moreBends, route } from './path-model.js'
 import { composing } from './board-math.js'
+import { useInspector } from './inspector.js'
 
 export const recordMime = 'application/x-observatory-records'
 const positions = { top: '上方', right: '右侧', bottom: '下方', left: '左侧', hidden: '隐藏' }
@@ -15,6 +16,74 @@ const arrows = Object.fromEntries(Object.entries(directions).map(([key, d]) => [
 export function Button({ icon, label, children, className = '', ...props }) {
   return <button type="button" title={label} aria-label={label} className={`ob-btn ob-quiet ${className}`} {...props}>
     {icon && <Icon name={icon} size={15}/>}{children}</button>
+}
+
+function materialTitle(t, { materials, number, label }) {
+  const explained = materials.some(item => item.explanation)
+  const stale = materials.some(item => item.explanation && item.record.explanationStale)
+  const title = t(!explained ? '资料链接' : materials.some(item => item.links.length) ? '资料说明与链接' : '资料说明')
+  const name = [title, `${t('节点')} ${number}`, label, stale && t('待更新')].filter(Boolean).join(' · ')
+  return { title, name, stale, explained }
+}
+
+function MaterialPanel({ t, id, entry, trigger, dismiss, close, onKeyDown }) {
+  const panel = React.useRef()
+  useInspector(panel, true, dismiss, { width: 320, trigger })
+  React.useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [trigger])
+  const { name, title } = materialTitle(t, entry)
+  return <div ref={panel} id={id} className="op-material-info ow-inspector" popover="manual" role="dialog" tabIndex={-1}
+    aria-label={name} onKeyDown={onKeyDown} onBlur={e => {
+      if (e.relatedTarget && e.relatedTarget !== trigger.current && !e.currentTarget.contains(e.relatedTarget)) dismiss()
+    }}>
+    <div className="op-row op-info-heading">
+      <strong>{t('节点')} {entry.number} · {title}</strong>
+      <Button className="op-end" icon="close" label={t('关闭')} onClick={close}/>
+    </div>
+    {entry.materials.map(({ record, explanation, links }) => <section key={record.id} className="op-material-info-item">
+      <strong>{record.title && record.title !== '我的笔记' ? record.title : t('我的笔记')}</strong>
+      {explanation && <>
+        <div className="op-row ob-meta">{t('Agent 整理')}
+          {record.explanationStale && <span className="op-info-stale">{t('待更新')}</span>}
+        </div>
+        <p>{explanation}</p>
+      </>}
+      {links.map(({ href, field }) => <div key={field ? `values.${field.id}` : 'url'}>
+        <div className="ob-meta">{field?.name || t('原件链接')}</div>
+        <a href={href} target="_blank" rel="noopener noreferrer" draggable={false}>{href}<Icon name="external" size={13}/></a>
+      </div>)}
+    </section>)}
+  </div>
+}
+
+// Keep a single open panel outside the scrollable, scaled scene. It follows
+// the node ID, so filtering or refreshing never reveals a cached old record.
+export function useMaterialInfo(t, info) {
+  const id = React.useId()
+  const [trigger, setTrigger] = React.useState(null)
+  const entry = trigger && info.get(trigger.nodeId)
+  const visible = !!entry?.materials.length
+  const dismiss = () => setTrigger(null)
+  const close = () => { dismiss(); trigger.current?.focus({ preventScroll: true }) }
+  const onKeyDown = e => {
+    if (e.key !== 'Escape' || composing(e)) return
+    e.preventDefault(); e.stopPropagation(); close()
+  }
+  React.useLayoutEffect(() => { if (trigger && !visible) dismiss() }, [trigger, visible])
+  function preview(nodeId) {
+    const node = info.get(nodeId)
+    if (!node.materials.length) return null
+    const { explained, name, stale } = materialTitle(t, node)
+    const expanded = trigger?.nodeId === nodeId
+    return <button type="button" className="op-info-trigger" title={name} aria-label={name} data-stale={stale}
+      aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
+      onPointerDown={e => e.stopPropagation()} onKeyDown={expanded ? onKeyDown : undefined}
+      onClick={e => {
+        e.stopPropagation()
+        setTrigger(expanded ? null : { nodeId, current: e.currentTarget })
+      }}><Icon name={explained ? 'book' : 'link'} size={15}/></button>
+  }
+  const panel = visible && <MaterialPanel {...{ t, id, entry, trigger, dismiss, close, onKeyDown }}/>
+  return { preview, panel }
 }
 
 function Choice({ t, label, choices, value, set, inherit, ...props }) {

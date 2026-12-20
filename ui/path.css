@@ -138,6 +138,8 @@
 .obv .op-timeline .op-stamp { flex-wrap: wrap; row-gap: 0; margin-bottom: 3px }
 .obv .op-timeline .op-stamp > span { white-space: normal }
 .obv .op-timeline strong { font-size: 15px; line-height: 1.5; font-weight: 600 }
+.obv .op-timeline-heading { display: flex; align-items: center; gap: 7px; min-width: 0 }
+.obv .op-timeline-heading strong { min-width: 0; overflow-wrap: anywhere }
 .obv .op-timeline p { margin-top: 4px; font-size: 14px; color: var(--ob-muted); line-height: 1.65; white-space: pre-wrap }
 .obv .op-path .op-check.ob-btn:has(>svg:only-child) { flex: none; border: 1px solid var(--ob-border); min-height: 26px; height: 26px; min-width: 26px; width: 26px; padding: 4px }
 .obv .op-path .op-check.ob-btn[aria-pressed=true]:has(>svg:only-child) { border-color: var(--ob-accent) }
@@ -146,6 +148,23 @@
 }
 .obv .op-unread { display: inline-block; vertical-align: middle; width: 6px; height: 6px; border-radius: 50%; margin-inline-end: 4px; background: var(--ob-brand) }
 .obv .op-count { position: absolute; top: -9px; right: 95%; font-size: 11px; color: var(--ob-accent); padding: 2px 3px; border-radius: 6px; background: var(--ob-tint); pointer-events: none }
+.obv .op-info-trigger {
+  flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  border: 1px solid transparent; border-radius: 7px; background: var(--ob-tint); color: var(--ob-accent);
+  cursor: pointer; touch-action: manipulation;
+}
+.obv .op-anchor > .op-info-trigger { position: absolute; left: 24px; top: -13px; max-width: none }
+.obv .op-info-trigger[data-stale=true] { color: var(--ob-bad) }
+.obv .op-info-trigger:is(:hover,:focus-visible,[aria-expanded=true]) { border-color: currentColor }
+.obv .op-material-info[popover] { padding: 0 12px 10px; overflow-wrap: anywhere; user-select: text }
+.obv .op-info-heading { position: sticky; top: 0; padding-block: 6px; background: var(--ob-card) }
+.obv .op-info-heading strong { flex: 1; min-width: 0; color: var(--ob-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.obv .op-material-info-item { display: grid; gap: 4px; padding-top: 7px; border-top: 1px solid var(--ob-line) }
+.obv .op-material-info-item + .op-material-info-item { margin-top: 10px }
+.obv .op-material-info-item p { margin: 0; white-space: pre-wrap; line-height: 1.65 }
+.obv .op-material-info-item a { color: var(--ob-accent); text-decoration: underline; text-underline-offset: 3px }
+.obv .op-material-info-item a svg { margin-inline-start: 4px }
+.obv .op-info-stale { color: var(--ob-bad); font-weight: 600 }
 .obv .op-empty {
   display: grid; justify-items: center; align-content: center; position: absolute; inset: 8px; gap: 9px;
   text-align: center; color: var(--ob-muted); pointer-events: none;

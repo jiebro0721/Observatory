@@ -74,6 +74,9 @@
 .obv .om-content {display:grid;grid-template-columns:minmax(0,1fr);gap:5px;align-items:start;min-width:0}
 .obv .om-content .ob-meta:empty {display:none}
 .obv .om-content .ob-snippet {margin:0;line-height:1.7;color:color-mix(in srgb,var(--ob-ink) 82%,var(--ob-muted))}
+.obv .om-excerpt {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;margin-top:1px;line-height:1.6;overflow-wrap:anywhere}
+.obv .om-excerpt strong {font-size:12px;color:var(--ob-accent);font-weight:600;margin-inline-end:4px}
+.obv .om-stale {display:inline-block;margin-inline-start:5px;padding:1px 5px;border:1px solid color-mix(in srgb,var(--ob-bad) 45%,var(--ob-line));border-radius:999px;color:var(--ob-bad);font-size:11px;line-height:1.3;white-space:nowrap}
 .obv .om-tags {display:flex;flex-wrap:wrap;gap:4px}
 .obv .om-tags .ob-badge {margin:0;max-width:100%;overflow-wrap:anywhere}
 .obv .om-title,.obv .om-value {display:block;margin:0;border:0;background:transparent;text-align:start;padding:0;min-width:0;max-width:100%;color:var(--ob-ink);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -131,6 +134,11 @@
 .obv .om-save {justify-content:flex-end}
 .obv .om-save progress,.obv .om-file progress {accent-color:var(--ob-brand);height:6px;max-width:40%}
 .obv .om-detail .om-parts {display:grid;gap:7px;min-width:0}
+.obv .om-explanation {display:grid;gap:5px;padding:9px 10px;border:1px solid var(--ob-line);border-radius:10px;background:var(--ob-tint);overflow-wrap:anywhere}
+.obv .om-explanation > .ob-flex {align-items:center;gap:7px}
+.obv .om-explanation > .ob-flex strong {color:var(--ob-accent);font-weight:650}
+.obv .om-explanation .om-stale {margin-inline-start:auto}
+.obv .om-change {display:inline-block;margin-inline-start:7px;padding:1px 5px;border-radius:999px;background:var(--ob-tint);color:var(--ob-accent);font-size:11px;line-height:1.4;white-space:nowrap}
 .obv .om-detail .om-part {border-top:1px solid var(--ob-line);padding:7px 6px 4px;min-width:0}
 .obv .om-detail .om-part-header {gap:1px;margin-bottom:5px}
 .obv .om-detail .om-part[data-focused=true] {background:var(--ob-tint);border-radius:9px;border-color:transparent}
@@ -139,13 +147,14 @@
 .obv .om-code {font-family:ui-monospace,monospace;font-size:12px;line-height:1.7}
 .obv .om-photo {display:block;max-width:100%;max-height:50vh;border-radius:9px;object-fit:contain;margin:auto}
 .obv .om-loading {display:grid;place-items:center;min-height:24px;text-align:center}
-.obv .om-link {color:var(--ob-accent);user-select:text;text-decoration:underline;text-underline-offset:3px}
+.obv .om-link {color:var(--ob-accent);user-select:text;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .obv .om-link svg {margin-inline:4px}
 .obv .om-quote {padding:6px 10px;font-size:12px;background:var(--ob-tint);position:sticky;bottom:54px}
 .obv .om-quote>span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .obv .om-history {display:grid;gap:5px;border-top:1px solid var(--ob-line);padding-top:14px;min-width:0}
 .obv .om-history .ob-btn {text-align:start;gap:9px;align-items:baseline}
 .obv .om-history .ob-grow {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.obv .om-history .om-change {display:block;width:fit-content;max-width:100%;margin:3px 0 0;white-space:normal;overflow-wrap:anywhere}
 .obv .om-detail-actions {position:sticky;bottom:-1px;background:var(--ob-card);gap:4px;padding-block:8px;border-top:1px solid var(--ob-line)}
 @container om-library (max-width: 625px) {
   .obv .om-toolbar .ob-search {max-width:none;flex-basis:100%}
@@ -183,4 +192,6 @@
   .obv .om-pair {grid-template-columns:minmax(0,1fr)}
   .obv .om-detail-actions {gap:3px}
   .obv .om-detail-actions .ob-btn {padding:5px 6px;font-size:12px}
+  .obv .om-history .ob-btn {flex-wrap:wrap;row-gap:3px}
+  .obv .om-history .ob-meta {flex-basis:100%}
 }

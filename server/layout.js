@@ -8,7 +8,7 @@ import { hasWriting, planTemplate, templateProblem, unsupported, widgetLimit } f
 
 export const uid = () => randomUUID().replaceAll('-', '')
 export { builtins }
-export const fields = ['image','title','text','channel','author','date','url']
+export const fields = ['image','title','text','explanation','channel','author','date','url']
 export function check(ok, message = '请检查输入内容') {
   if (!ok) throw new Error(message)
 }
@@ -189,12 +189,19 @@ function protectPositions(before, next, pinned, agent) {
 
 // Keep canonical component snapshots on the server. A client can describe
 // positions and user edits, never replace an installed widget implementation.
-export function arrange(project, input, library, agent=false) {
+// A new design is already on this board. Its creating task can place that
+// instance, without granting any other instance or future task its type.
+export function fixedForAgent(w,project,created){
+  return !!w.locked || !(project.allowed.includes(w.type) ||
+    project.allowAgentComponents===true && created?.get(w.id)===w.type)
+}
+
+export function arrange(project, input, library, agent=false, created) {
   checkLayout(input)
   const before=sharedLayout(project.layout), byId=new Map(before.widgets.map(w=>[w.id,w]))
   check(!unsupported(before),'无法识别布局版本，请升级观测站')
   const seen=new Set(), allowed=new Set(project.allowed)
-  const pinned=w=>w.locked || agent && !allowed.has(w.type)
+  const pinned=w=>agent ? fixedForAgent(w,project,created) : w.locked
   const ids=new Set([...(project.records??[]),...(project.trash??[])].map(r=>r.id))
   const next={...before,columns:input.columns}
   next.widgets=Array.from(input.widgets,it=>{

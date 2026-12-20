@@ -1,8 +1,21 @@
 # 设计参考与第三方声明
 
-[首页致谢](../README.md#致谢) · [依赖与许可](#依赖与许可) · [仓库与致谢清单](#仓库与致谢清单) · [官方资料](#官方资料)
+[文档索引](./README.md) · [首页致谢](../README.md#致谢) · [依赖与许可](#依赖与许可) · [仓库与致谢清单](#仓库与致谢清单) · [官方资料](#官方资料)
 
 这里汇总设计调研、实际依赖及演示素材的来源。列出某项服务不表示插件已接入它；宿主信息以调研时的版本为准。当前功能见[使用手册](./GUIDE.md)，早期方案见[历史文档](../CONTRIBUTING.md#历史文档)。
+
+## 演示工程与文档
+
+项目首页和[快速上手](./QUICKSTART.md)的画面截自 Windows 桌面 DSH 原生界面中的独立工程。四条记录手动录入，标题和正文是对公开资料的摘记，未使用个人账单或真实对话。任务菜单和自动跟进截图展示提交前的设置，不代表已调用模型或创建计划。
+
+| 资料 | 用于核对 |
+| --- | --- |
+| [2026 年 8 月 13 日公告](https://api-docs.deepseek.com/zh-cn/news/news260813/) | 峰谷定价从北京时间 8 月 17 日 00:00 生效。 |
+| [2026 年 9 月 10 日公告](https://api-docs.deepseek.com/zh-cn/news/news260910/) | V4.1 Flash 的调用名与旧名称的兼容处理。历史公告中的计划不代表当前服务状态。 |
+| [DeepSeek API 更新日志](https://api-docs.deepseek.com/zh-cn/updates/) | 12 月 14 日的 1214 版本更新不改变调用方式和价格；另可核对 Pro 服务安排的后续说明。 |
+| [模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) | 2026 年 12 月 20 日核对的人民币单价、计量单位和时段规则。用量为假设值，示例只计算模型 token 费用。 |
+
+中文首页的图文结构、命令速查以及索引与手册的分工参考了 [dsh-TUI 中文首页](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/README_ZH.md)、[文档索引](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/docs/README.md)和[使用说明](https://github.com/ccch1mneyyy/dsh-TUI/blob/main/docs/user-guide.md)。截图、命令和操作说明均对应观测站自身。
 
 ## 参考项目
 

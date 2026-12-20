@@ -65,7 +65,7 @@ test('三档固定数值；旧工程按标准读取，不因打开工程改写�
 
 test('只有含搜索的任务使用启动时的工程预算，定时跟进也按工程取值', t => {
   const {desk,id,start,edit,view} = fixture(t)
-  for (const task of ['review','organize','compare','component']) assert.equal(start({task}).budget,undefined)
+  for (const task of ['review','organize','layout','compare','component']) assert.equal(start({task}).budget,undefined)
   assert.equal(budgetView(start({task:'new',search:false})),undefined)
   const first = start({task:'new'})
   edit('settings',{budget:{tier:'quick'}})

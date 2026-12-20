@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { check, text } from './layout.js'
 import { controls, restrictions, tasks } from './tasks.js'
 import { normalizeIncrement } from './budget.js'
 
-const hint = ['on 开启并列出命令', 'off 关闭', ...Object.entries(tasks).map(([k,v])=>`${k} ${v.title}`),
-  ...Object.keys(controls).slice(2)].join(' | ')
 const inactive = '当前对话尚未开启观测站。请先发送 /ob on，本次未执行任务。'
 const errorText = error => error instanceof Error ? error.message : String(error)
 const label = p => `「${p.title}」· ${p.code}`
@@ -13,11 +12,25 @@ const label = p => `「${p.title}」· ${p.code}`
 // pins the intended project, and a stable request id survives an RPC retry.
 function parse(rawInput) {
   const [, action = '', tail = ''] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rawInput.trim()) || []
-  if (!/^--(?:project|request)\b/.test(tail)) return { action, body: tail }
-  const match = /^--project[ \t]+([a-f0-9]{32})[ \t]+--request[ \t]+([a-zA-Z0-9_-]{1,128})[ \t]*(?:(?:\r\n?|\n)([\s\S]*))?$/.exec(tail)
+  if (!/^--(?:project|request|selection)\b/.test(tail)) return { action, body: tail }
+  const match = /^--project[ \t]+([a-f0-9]{32})[ \t]+--request[ \t]+([a-zA-Z0-9_-]{1,128})(?:[ \t]+--selection[ \t]+([^\s]+))?[ \t]*(?:(?:\r\n?|\n)([\s\S]*))?$/.exec(tail)
   check(match && (Object.hasOwn(tasks, action) || action === 'on' || action === 'off'), '任务参数不完整，请重新打开工程任务菜单')
-  const [, project, request, body = ''] = match
-  return { action, project, request, body: body.trim() }
+  const [, project, request, ids, body = ''] = match
+  if (!ids) return { action, project, request, body: body.trim() }
+  // A menu selection pins record versions, independently of the widgets that
+  // displayed them. Never parse selectors out of task prose or chat quotes.
+  const invalid = '请选择有效的资料范围'
+  const entries = ids.split(',')
+  check(action === 'organize' && entries.length <= 100, invalid)
+  const seen = new Set()
+  const selection = entries.map(entry=>{
+    const [, id, number] = /^([a-zA-Z0-9_-]{1,128}):([1-9]\d*)$/.exec(entry) || []
+    const version = Number(number)
+    check(id && Number.isSafeInteger(version) && !seen.has(id), invalid)
+    seen.add(id)
+    return {id, version}
+  })
+  return { action, project, request, selection, body: body.trim() }
 }
 
 // Only a command prefix at the start of a new, unquoted line is a delimiter.
@@ -108,16 +121,18 @@ function execute(desk, access, { agent, signal, rawInput }, first) {
     if (creating && !body) return choose('请输入 /ob new 目标，或在面板中新建工程。')
     if (!creating && !current) return choose('请先选择要运行的工程。')
     const goal = creating ? batch[0].body : current.goal
-    const steps = batch.map(({action: task, body: requirement}, i) => {
+    const steps = batch.map(({action: task, body: requirement, selection}, i) => {
       check(!requirement.includes('[ob-ref:'), '引用只能随普通消息发送，本次没有提交工程任务。')
-      return {task, prompt:text(requirement || goal, creating && !i ? 16000 : 18000, true)}
+      check(task!=='organize' || requirement || selection, '请指定要整理的资料，或明确填写全部资料。')
+      const prompt = requirement || (selection ? '为所选资料撰写资料说明' : goal)
+      return {task, selection, prompt:text(prompt, creating && !i ? 16000 : 18000, true)}
     })
     const [{prompt}] = steps
     // A reconnect can outlive the command cache. Only match this conversation,
     // task and project, and never grant another turn for the recorded request.
     const prior = request && current?.runs?.find(run=>run.sessionId===sid && run.requestId===request)
     if (prior) {
-      check(prior.task===action && prior.prompt.replace(/\r\n?/g,'\n')===prompt.replace(/\r\n?/g,'\n'),'此请求已用于另一项操作，请重新提交。')
+      check(prior.task===action && isDeepStrictEqual(prior.selection,first.selection) && prior.prompt.replace(/\r\n?/g,'\n')===prompt.replace(/\r\n?/g,'\n'),'此请求已用于另一项操作，请重新提交。')
       check(!['cancelled','failed'].includes(prior.status),'上一次任务已停止或失败，请查看运行记录后重试。')
       return panel(current,`${label(current)}已收到这次任务，可在工程内查看进度。`,{runId:prior.id})
     }
@@ -133,7 +148,7 @@ function execute(desk, access, { agent, signal, rawInput }, first) {
     return panel(project, `${creating ? '已新建并关联' : ''}${label(project)}的${tasks[action].title}任务已排队，${suffix}`,
       { runId: run.id, on: access.status(sid).on })
   }
-  check(!body && ['detach', 'panel', 'status'].includes(action), `用法 /ob ${hint}`)
+  check(!body && ['detach', 'panel', 'status'].includes(action), `请单独发送 /ob ${action}。`)
   if (action === 'detach') {
     desk.bind(sid, null)
     return choose('本对话已解除关联，原工程保留，待处理授权已撤销。')
@@ -160,7 +175,7 @@ export function registerCommands(ctx, desk, access) {
       admissions.delete(agent.session)
       const request = parse(rawInput)
       key = JSON.stringify([agent.id, request.request ? 'menu' : 'command', request.request || commandId])
-      hash = createHash('sha256').update(JSON.stringify([request.action,request.project,request.body.replace(/\r\n?/g,'\n')])).digest('hex')
+      hash = createHash('sha256').update(JSON.stringify([request.action,request.project,request.selection,request.body.replace(/\r\n?/g,'\n')])).digest('hex')
       const previous = recent.get(key)
       if (previous) {
         if (previous.hash !== hash) return { kind: 'error', text: '此请求已用于另一项操作，请重新提交。' }
@@ -195,8 +210,10 @@ export function registerCommands(ctx, desk, access) {
       if (type === 'command/run' && data.source?.kind === 'user' && data.commandId && data.name === 'ob') admissions.set(session, data)
       if (type === 'command/done' && admissions.get(session)?.commandId === data.commandId) admissions.delete(session)
     })
+    // DSH 0.3.0-rc.4 needs a nonempty input descriptor to dispatch typed
+    // arguments. The client adds subcommands to the native slash menu.
     const undo = scope.commands.register({
-      name: 'ob', description: '观测站 · 先发 /ob on 开启本对话并查看命令', input: { hint }, handler,
+      name: 'ob', description: '观测站', input: { hint: '参数' }, handler,
     })
     return () => { stop(); undo() }
   }

@@ -5,7 +5,7 @@ import { transform } from 'esbuild'
 import { recordIds, selectReferences } from '../ui/references.js'
 import { materialsEnglish } from '../ui/material-messages.js'
 import {
-  beginQuickEdit, boxHits, checkPayload, chooseMaterials, detailRef, draftStatus, excludedContent, fieldChanged, fieldDraft,
+  beginQuickEdit, boxHits, checkPayload, chooseMaterials, detailRef, draftStatus, excludedContent, explanationChange, fieldChanged, fieldDraft,
   fieldValue, fileContent, filterMaterials, importWouldReplace, materialDay, materialList, materialPrompt, materialRange,
   materialRef, materialSelection, materialTarget, materialType, parseData, parseTable, patchField, prepareMaterialFile,
   recordMime, splitTags, tableText,
@@ -32,6 +32,84 @@ test('列表、表格和网格共用搜索、组合筛选、日期和数值排�
     assert.deepEqual(ids(filterMaterials(records,{ query })), [id])
   }
   assert.deepEqual(ids(records), ['a','b','c','d','e'])
+})
+
+test('资料说明参与资料库搜索，详情版本可区分说明新增、更新、移除和待更新', () => {
+  const base = { id:'x', title:'X', updated:1, explanation:'第一版说明' }
+  assert.deepEqual(filterMaterials([base,{id:'y',title:'Y',updated:2,explanation:'关键事实'}], {query:'关键事实'}).map(r => r.id), ['y'])
+  assert.equal(explanationChange(undefined, base), '')
+  assert.equal(explanationChange({}, base), '新增资料说明')
+  assert.equal(explanationChange(base, {...base, explanation:'第二版说明'}), '更新资料说明')
+  assert.equal(explanationChange(base, {...base, explanationStale:true}), '资料说明待更新')
+  assert.equal(explanationChange(base, {...base, explanation:''}), '移除资料说明')
+  assert.equal(explanationChange({...base, explanationStale:true}, base), '更新资料说明')
+  assert.equal(explanationChange(base, {...base, text:'其它字段'}), '')
+  assert.equal(explanationChange({version:1}, {...base, version:4}), '')
+  assert.deepEqual(filterMaterials([{...base, explanation:'旧 Agent 注释', explanationStale:true}], {query:'  aGenT  '}).map(r => r.id), ['x'])
+  for (const key of ['资料说明','Agent 整理','待更新','新增资料说明','更新资料说明','移除资料说明','资料说明待更新']) assert.ok(materialsEnglish[key],key)
+})
+
+test('详情与资料库独立呈现说明，保留原字段和安全链接，切换历史不会泄漏当前说明或显示编辑入口', async context => {
+  const src = file => new URL(`../ui/${file}`, import.meta.url)
+  const jsx = (await readFile(src('materials.jsx'),'utf8')).replace(/from '([^']+)'/g, (_,path) =>
+    `from '${path === './icons.jsx' ? 'data:text/javascript,export function Icon(){}' : src(path).href}'`)
+  const { code } = await transform(jsx, { loader:'jsx', format:'esm', target:'es2022' })
+  const { MaterialDetail, MaterialEditor, Materials } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
+  const previous = globalThis.React
+  context.after(() => { if (previous) globalThis.React = previous; else delete globalThis.React })
+  let cursor, slots
+  globalThis.React = {
+    Fragment:'fragment', useEffect() {}, useLayoutEffect() {}, useId:() => 'hint', useMemo:fn => fn(),
+    useRef:current => ({current}), isValidElement:() => false,
+    createElement:(type, props, ...children) => ({ type, props:{...props, children:children.flat(Infinity)} }),
+    useState(value) {
+      const index = cursor++
+      if (!(index in slots)) slots[index] = typeof value === 'function' ? value() : value
+      return [slots[index], next => { slots[index] = typeof next === 'function' ? next(slots[index]) : next }]
+    },
+  }
+  const original = {id:'r', version:1, title:'原题', text:'原文', manual:true, url:'https://example.com/#原件',
+    values:{ reference:'http://example.org/a?b=1', broken:'https://u:pw@example.com/', text:'https://example.net/' }}
+  const old = { ...original, version:2, explanation:'旧说明' }
+  const record = { ...original, version:3, text:'最新摘录', explanation:'新说明', explanationStale:true, history:[original, old] }
+  const project = { id:'p', records:[record], fields:['reference','broken','text'].map(id => ({id,name:id,type:id === 'text' ? 'text' : 'url'})) }
+  function render(component, props = {}) {
+    cursor = 0
+    const nodes = [], text = []
+    function visit(el) {
+      if (typeof el === 'string') text.push(el)
+      if (!el?.type) return
+      if (typeof el.type === 'function') return visit(el.type(el.props))
+      nodes.push(el.props)
+      el.props.children.forEach(visit)
+    }
+    visit(component({ t:key => key, project, record, ...props }))
+    return { nodes, text, button:label => nodes.find(p => p['aria-label'] === label && p.onClick) }
+  }
+  slots = []
+  const current = render(MaterialDetail)
+  for (const value of ['原题','最新摘录','新说明','待更新','Agent 整理','新增资料说明','更新资料说明',original.values.broken,original.values.text]) {
+    assert.ok(current.text.includes(value),value)
+  }
+  assert.ok(current.button('快速编辑 · 正文'))
+  for (const verb of ['快速编辑','选中','仅引用']) assert.equal(current.button(`${verb} · 资料说明`),undefined)
+  const links = current.nodes.filter(p => p.href)
+  assert.deepEqual(links.map(p => p.href), [original.url, original.values.reference])
+  assert.ok(links.every(p => p.target === '_blank' && p.rel === 'noopener noreferrer' && p.children.includes(p.href)))
+  current.nodes.find(p => p.onClick && p.key === 1).onClick()
+  const history = render(MaterialDetail)
+  assert.ok(history.text.includes('旧说明') && history.text.includes('原文'))
+  assert.equal(history.text.includes('新说明') || history.text.includes('待更新'),false)
+  history.nodes.find(p => p.onClick && p.key === 0).onClick()
+  assert.equal(render(MaterialDetail).nodes.some(p => p.className === 'om-explanation'),false)
+  slots = []
+  assert.equal(render(MaterialEditor).nodes.some(p => p.name === 'explanation' || p.name === 'explanationStale'),false)
+  for (const view of ['list','grid','table']) {
+    slots = []
+    const library = render(Materials,{view:{library:{view, filter:{query:'新说明'}}}})
+    assert.ok(library.text.includes('新说明') && library.text.includes('待更新') && library.text.includes('最新摘录'))
+    assert.equal(library.nodes.find(p => p.className === 'om-excerpt').onDoubleClick,undefined)
+  }
 })
 
 test('按完整排序结果跨页 Shift 连选，框选只命中重叠条目，跨实例引用与写入去重分开', () => {

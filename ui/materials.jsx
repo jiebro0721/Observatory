@@ -3,8 +3,9 @@ import { imageRef } from '../server/attachment-ref.js'
 import { Attachment } from './attachments.js'
 import { useInspector } from './inspector.js'
 import { referenceKey } from './references.js'
+import { hasExplanation, recordLink } from './record-view.js'
 import {
-  accepts, beginQuickEdit, boxHits, checkPayload, chooseMaterials, detailRef, draftStatus, excludedContent,
+  accepts, beginQuickEdit, boxHits, checkPayload, chooseMaterials, detailRef, draftStatus, excludedContent, explanationChange,
   fieldChanged, fieldDraft, fieldNames, fieldValue, filterMaterials, importWouldReplace, inputLimit, isInline, keys, materialDay,
   materialFragment, materialList, materialNames, materialPrompt, materialRange, materialRef, materialSelection,
   materialTarget, materialType, parseData, parseTable, patchField, prepareMaterialFile, recordMime, splitTags, tableText,
@@ -338,7 +339,7 @@ function Picture({ r, t, project, small }) {
     className={small ? 'om-thumb' : 'om-photo'} alt={labelOf(r,t)}/>
   if (isInline(r.image) || remote === r.image) return <img className={small ? 'om-thumb' : 'om-photo'} src={r.image}
     referrerPolicy="no-referrer" loading="lazy" draggable={false} alt={labelOf(r,t)} onError={() => setRemote('failed')}/>
-  if (!/^https?:\/\//i.test(r.image)) return null
+  if (!recordLink(r.image)) return null
   const label = t(remote === 'failed' ? '图片加载失败，重试' : '显示图片')
   return <Tool icon="image" label={label} onClick={() => setRemote(r.image)} className="om-show-image">{label}</Tool>
 }
@@ -353,6 +354,19 @@ function Thumbnail({ r, t, project }) {
 
 function Tags({ tags }) {
   return tags?.map(tag => <span key={tag} className="ob-badge">{tag}</span>)
+}
+
+// Generated text is separate from the editable and quotable source fields.
+function Explanation({ item, t, compact }) {
+  if (!hasExplanation(item)) return null
+  const stale = item.explanationStale && <span className="om-stale">{t('待更新')}</span>
+  if (compact) return <div className="om-excerpt">
+    <strong>{t('资料说明')}</strong> {stale} {item.explanation}
+  </div>
+  return <section className="om-explanation" aria-label={t('资料说明')}>
+    <div className="ob-flex"><strong>{t('资料说明')}</strong><span className="ob-meta">{t('Agent 整理')}</span>{stale}</div>
+    <div className="om-copy">{item.explanation}</div>
+  </section>
 }
 
 function MaterialRow({ r, state }) {
@@ -397,7 +411,7 @@ function MaterialRow({ r, state }) {
       onClick={() => start(key)}>{summary}</button> : <span>{summary}</span>
   }
   if (table) return <tr {...props}>
-    <td>{mark}</td><td>{editing && edit.key === 'title' ? editor : heading}</td>
+    <td>{mark}</td><td>{editing && edit.key === 'title' ? editor : heading}<Explanation t={t} item={r} compact/></td>
     <td>{t(materialNames[materialType(r)])}</td>
     {state.columns.map(([key,label]) => <td key={key}>{editing && edit.key === key ? editor : valueButton(key, label, format(fieldValue(r,key),t))}</td>)}
     <td>{actions}</td>
@@ -407,6 +421,7 @@ function MaterialRow({ r, state }) {
     <div className="om-content">
       {heading}
       <div className="ob-meta">{[r.channel === '我的笔记' ? t('我的笔记') : r.channel, r.author, materialDay(r)].filter(Boolean).join(' · ')}</div>
+      <Explanation t={t} item={r} compact/>
       {r.text && <div className="ob-snippet" onDoubleClick={() => writable && start('text')}>{r.text.slice(0,300)}</div>}
       {trash && <div className="ob-meta">{t('删除于')} {stamp(r.deletedAt)}</div>}
       {!!r.tags?.length && <div className="om-tags"><Tags tags={r.tags}/></div>}
@@ -830,10 +845,10 @@ function SourceText({ name, text, highlight, select }) {
   </Block>
 }
 
-function SourceValue({ t, item, name, highlight, select, value, project }) {
+function SourceValue({ t, item, name, type, highlight, select, value, project }) {
   if (name === 'title' || name === 'text') return <SourceText {...{name,highlight,select}} text={value}/>
   if (name === 'image') return <div className="ob-flex"><Picture r={item} t={t} project={project}/>
-    {/^https?:\/\//i.test(value) && <a className="om-link" href={value} target="_blank" rel="noopener noreferrer">{t('查看图片')}<Icon name="external" size={13}/></a>}
+    {recordLink(value) && <a className="om-link" href={value} target="_blank" rel="noopener noreferrer">{t('查看图片')}<Icon name="external" size={13}/></a>}
   </div>
   if (name === 'file') {
     const label = <><Icon name="backup"/>{t('下载原件')} · {value.name}</>
@@ -843,7 +858,7 @@ function SourceValue({ t, item, name, highlight, select, value, project }) {
   if (name === 'tags') return <div><Tags tags={value}/></div>
   if (name === 'table') return <TablePreview t={t} table={value}/>
   if (name === 'data') return <pre className="om-copy om-code">{JSON.stringify(value,null,2)}</pre>
-  if (name === 'url' && /^https?:\/\//i.test(value)) return <a className="om-link" href={value} target="_blank" rel="noopener noreferrer">
+  if ((name === 'url' || type === 'url') && recordLink(value)) return <a className="om-link" href={value} target="_blank" rel="noopener noreferrer">
     {value}<Icon name="external" size={13}/></a>
   return <div className="om-copy">{format(value,t)}</div>
 }
@@ -852,14 +867,14 @@ function DetailFields({ t, item, project, citation, selected, toggle, bring, qui
   const [fragment, setFragment] = React.useState(null)
   const edit = quick.edit?.key
   const fields = Object.entries(keys).map(([k,label]) => [k,t(label)])
-  fields.push(...(project.fields ?? []).map(f => ['values.'+f.id, f.name]))
+  fields.push(...(project.fields ?? []).map(f => ['values.'+f.id, f.name, f.type]))
   const picked = new Set(selected.map(referenceKey))
   const actions = (ref,label) => <div className="ob-flex om-actions">
     <Tool icon="check" label={`${t('选中')} · ${label}`} aria-pressed={picked.has(referenceKey(ref))} onClick={e => toggle(ref,e)}/>
     <Tool icon="chat" label={`${t('仅引用')} · ${label}`} onClick={() => bring([ref])}/>
   </div>
   return <div className="om-parts">
-    {fields.map(([name,label]) => {
+    {fields.map(([name,label,type]) => {
       const value = fieldValue(item,name)
       const empty = value == null || value === '' || name === 'tags' && !value.length
       const canEdit = editable && !['image','table','data','file'].includes(name)
@@ -875,7 +890,7 @@ function DetailFields({ t, item, project, citation, selected, toggle, bring, qui
         </div>
         {edit === name && editable ? <QuickEdit {...{t,quick,project}} record={item}
           saved={() => { setFragment(null); afterEdit() }}/>
-          : <SourceValue {...{t,item,name,value,project}} highlight={focus ? citation : null}
+          : <SourceValue {...{t,item,name,type,value,project}} highlight={focus ? citation : null}
             select={range => setFragment(range && { name, ...range })}/>}
         {excerpt && <div className="ob-flex om-quote">
           <span className="ob-grow">{t('选区')} · {value.slice(excerpt.start,excerpt.end).slice(0,64)}</span>
@@ -911,6 +926,10 @@ export function MaterialDetail(props) {
   },[key,citation])
   const single = (operation,done,form) => run({action:'materials.batch', ids:[current.id], operation}, done, form)
   const versionLabel = r => r.version || r === current ? `v${r.version ?? 1}` : t('早期版本')
+  const changeLabel = (entry, index) => {
+    const change = explanationChange(history[index-1],entry)
+    return change && <span className="om-change">{t(change)}</span>
+  }
   const ref = detailRef(project,current,citation)
   const active = selected.some(other => referenceKey(other) === referenceKey(ref))
   return <article className="om-detail ob-stack" ref={section} aria-busy={busy}>
@@ -921,7 +940,8 @@ export function MaterialDetail(props) {
     }}/>}
     <div className="ob-flex">
       {item && <><strong>{versionLabel(item)} · {t(materialNames[materialType(item)])}</strong>
-        <span className="ob-meta">{t(item.manual ? item.created === item.updated ? '手动录入' : '手动编辑' : 'Agent 收集')}</span></>}
+        <span className="ob-meta">{t(item.manual ? item.created === item.updated ? '手动录入' : '手动编辑' : 'Agent 收集')}</span>
+        {changeLabel(item, historical ? history.indexOf(item) : history.length)}</>}
       <span className="ob-grow"/>
       {historical && <button className="ob-btn" type="button" onClick={() => setShow('current')}>{t('返回当前版本')}</button>}
       {editable && <>
@@ -941,6 +961,7 @@ export function MaterialDetail(props) {
           payload:{ action:'materials.revert', id:current.id, version:item.version, historyIndex:history.indexOf(item), revision:project.revision },
         })}>{t('恢复为新版本')}</button>}
       </div>}
+      <Explanation {...{ item, t }}/>
       {editable && <div className="ob-meta">{t('勾选多个字段，或选取一段文字单独引用。')}</div>}
       <DetailFields key={key} {...{ t, item, project, selected, toggle, bring, quick, editable }} base={ref}
         afterEdit={() => setShow('current')} citation={item === target ? citation : null}/>
@@ -950,7 +971,8 @@ export function MaterialDetail(props) {
       <strong>{t('版本历史')} · {history.length}</strong>
       {history.map((entry,index) => <button key={index} type="button" className="ob-btn ob-quiet" aria-pressed={item === entry}
         onClick={() => quick.leave(() => { setShow(index); section.current?.scrollIntoView({block:'start'}) })}>
-        <span>{versionLabel(entry)}</span><span className="ob-grow">{labelOf(entry,t)}</span><span className="ob-meta">{stamp(entry.updated)}</span>
+        <span>{versionLabel(entry)}</span><span className="ob-grow">{labelOf(entry,t)}{changeLabel(entry,index)}</span>
+        <span className="ob-meta">{stamp(entry.updated)}</span>
       </button>).reverse()}
     </section>}
     {editable && <div className="ob-flex om-detail-actions">

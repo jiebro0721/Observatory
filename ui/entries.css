@@ -44,11 +44,23 @@
 .obv .ow-cell .ow-value { min-width:0;user-select:text }
 .obv .ow-cell a { color:var(--ob-accent);text-decoration:none }
 .obv .ow-cell a:hover { text-decoration:underline;text-underline-offset:3px }
+.obv .ow-entries[data-reading=true] .ow-cell a {
+  min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;user-select:text;
+  text-decoration:underline;text-underline-offset:3px;cursor:pointer;
+}
 .obv .ow-cell img { max-width:100%;max-height:212px;object-fit:contain;border-radius:8px }
 .obv .ow-image { align-items:center }
 .obv .ow-cell[data-marked=true] :is(a,img,button) { outline:2px solid var(--ob-brand);outline-offset:1px }
 .obv .ow-title { font-size:15px;line-height:1.5;font-weight:650;color:var(--ob-ink) }
 .obv .ow-title .ob-dot { align-self:flex-start;margin-block-start:.54em }
+.obv .ow-explanation { min-width:0;line-height:1.65;overflow-wrap:anywhere }
+.obv .ow-cell.ow-explanation { display:block }
+.obv .ow-fields>.ow-explanation { border-inline-start:2px solid var(--ob-brand);padding-inline-start:9px }
+.obv .ow-explanation .ow-value { display:block;white-space:pre-wrap;user-select:text }
+.obv .ow-explanation .ow-explanation-label { color:var(--ob-accent);font-size:12px;font-weight:500 }
+.obv .ow-explanation .ow-explanation-label strong { color:var(--ob-bad);font-weight:600 }
+.obv details.ow-explanation { margin-block-start:6px }
+.obv details.ow-explanation>summary { color:var(--ob-accent);font-size:12px;width:fit-content;max-width:100%;padding-block:3px }
 .obv .ow-text { font-size:14px;line-height:1.72;color:color-mix(in srgb,var(--ob-ink) 82%,var(--ob-muted)) }
 .obv .ow-text .ow-value { white-space:pre-wrap }
 .obv .fb-content .ow-entries:not([data-reading=true]) .ow-text .ow-value { display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden }
@@ -73,7 +85,7 @@
 .obv .ow-table .ow-title { font-size:14px }
 @container ow-widget (min-width:641px) {
   .obv .ow-table td[data-field=title] { min-width:145px }
-  .obv .ow-table td[data-field=text] { min-width:180px }
+  .obv .ow-table td:is([data-field=text],[data-field=explanation]) { min-width:180px }
   .obv .ow-table .ow-tools-cell { width:150px;min-width:150px }
   .obv .ow-table .ow-row-actions { margin-top:0 }
   .obv .ow-table .ow-row-actions .om-actions { justify-content:flex-start }
@@ -91,7 +103,7 @@
   .obv .ow-table .ow-row-actions { margin-top:1px }
 }
 @container ow-widget (max-width:370px) {
-  .obv .fb-content .ow-entries:not([data-reading=true]) .ow-fields>.ow-title { order:-1 }
+  .obv .fb-content .ow-entries:not([data-reading=true]) .ow-fields[data-builtin=true]>:is(.ow-title,.ow-explanation) { order:-1 }
   .obv .fb-content .ow-entries:not([data-reading=true]) .ow-fields>.ow-image img { max-height:72px;object-fit:contain }
   .obv .ow-widget-actions .ow-mark-read :is(svg,span) { display:none }
   .obv .ow-widget-actions .ow-sort { max-width:33% }

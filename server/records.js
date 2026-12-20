@@ -149,6 +149,60 @@ export function snapshot(record, now) {
   Object.assign(record, { history, updated: now, version: previous.version + 1 })
 }
 
+function checkTarget(item, versions, keys) {
+  if (!object(item) || Reflect.ownKeys(item).some(key => typeof key !== 'string' || !keys.includes(key))) {
+    throw new Error('资料说明或所选范围包含无效字段')
+  }
+  const { id, version } = item
+  if (typeof id !== 'string' || !id || id.length > 128) {
+    throw new Error('资料编号无效')
+  }
+  if (!Number.isSafeInteger(version) || version < 1) throw new Error('请提供有效的资料版本号')
+  if (versions.has(id)) throw new Error('资料编号重复')
+  versions.set(id, version)
+}
+
+export function applyExplanations(project, input) {
+  if (!object(input) || Reflect.ownKeys(input).some(key => typeof key !== 'string' || !['explanations', 'selection', 'now'].includes(key))) {
+    throw new Error('资料说明写入参数无效')
+  }
+  const { explanations, selection, now = Date.now() } = input
+  if (!Array.isArray(explanations) || !explanations.length || explanations.length > MAX_BATCH) {
+    throw new Error(`每次请提交 1 至 ${MAX_BATCH} 条资料说明`)
+  }
+  if (!Number.isSafeInteger(now) || now < 0) throw new Error('资料说明写入时间无效')
+  const records = new Map(project.records.map(r => [r.id, r]))
+  const scope = new Map(), seen = new Map(), changes = []
+  if (selection !== undefined) {
+    if (!Array.isArray(selection) || !selection.length) throw new Error('请选择本工程的资料范围')
+    for (const item of selection) {
+      checkTarget(item, scope, ['id', 'version'])
+      if (!records.has(item.id)) throw new Error('找不到本工程中选定的资料')
+    }
+  }
+  // A menu selection can span several batches. Check live versions only for
+  // this batch, before taking even the first snapshot.
+  for (const item of explanations) {
+    checkTarget(item, seen, ['id', 'version', 'explanation'])
+    const { id, version } = item
+    const explanation = field(item.explanation, '资料说明', 1000)
+    if (!explanation) throw new Error('资料说明不能为空')
+    if (selection && scope.get(id) !== version) throw new Error('资料编号或版本超出本次选定范围，请重新选择')
+    const record = records.get(id)
+    if (!record) throw new Error('找不到本工程中的资料')
+    if ((record.version ?? 1) !== version) throw new Error('资料版本冲突，请重新读取后再整理')
+    if (record.explanation !== explanation || record.explanationStale) changes.push({ record, explanation })
+  }
+  const ids = []
+  for (const { record, explanation } of changes) {
+    snapshot(record, now)
+    record.explanation = explanation
+    record.explanationStale = false
+    ids.push(record.id)
+  }
+  return { updated: ids.length, skipped: explanations.length - ids.length, ids }
+}
+
 function revise(record, data, manual, runId, now) {
   // A subsequent hit can be a partial excerpt. Do not clear previous evidence
   // or change a direct link just because the search used another URL alias.
@@ -160,6 +214,7 @@ function revise(record, data, manual, runId, now) {
   if (Object.keys(data).every(key => record[key] === data[key])) return false
   snapshot(record, now)
   Object.assign(record, data, { unread: !manual, manual, runId: manual ? record.runId : runId })
+  if (record.explanation) record.explanationStale = true
   return true
 }
 

@@ -1,7 +1,7 @@
 // A portable description of one card. Keep this module free of host imports so
 // the editor and the library importer can use exactly the same grammar.
 export const designLimits = {nodes:64, depth:5, actions:6, tests:6, width:[120,1600], height:[80,1600]}
-export const designFields = ['title','text','channel','author','date','url','image']
+export const designFields = ['title','text','explanation','channel','author','date','url','image']
 export const conditionFields = ['unread','star','checked']
 export const backgrounds = ['none','card','soft','tint','accent','ink','line','muted','base']
 export const colors = ['ink','muted','accent','base']

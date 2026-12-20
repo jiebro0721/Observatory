@@ -13,10 +13,10 @@ test('范围矛盾整批退回：新建、菜单、回退到工程目标均不�
   const active=await chat.queue('review 读取已有内容')
   const before=desk.get(p.id),intent=desk.intent(chat.id)
   for(const raw of [
-    'new 只建空白工程，搜集三条', 'new 新工程\n/ob organize 只排版，新增一张表格',
-    'new 保留手动位置，重排所有组件\n/ob organize', 'search', 'update',
+    'new 只建空白工程，搜集三条', 'new 新工程\n/ob layout 只排版，新增一张表格',
+    'new 保留手动位置，重排所有组件\n/ob layout', 'search', 'update',
     'review 先看资料\n/ob search', 'review 本步可执行\n/ob update 不需要联网，先联网核实',
-    menu(p.id,'new','fallback'),menu(p.id,'organize','move','keep positions; move the cards'),
+    menu(p.id,'new','fallback'),menu(p.id,'layout','move','keep positions; move the cards'),
   ]){
     const result=chat.invoke(raw)
     assert.equal(result.kind,'error',raw)
@@ -39,8 +39,8 @@ test('工程任务回执可从已有记录中核对，拒绝改写任务，同�
   assert.throws(()=>bind(other.id,null),/关联已变更/)
   assert.throws(()=>bind(null,other.id),/关联已变更/)
   assert.equal(desk.current(chat.id).id,p.id)
-  for(const [id,task,body] of [['a','organize','排版\n一下'],['b','search','排版\n一下'],['c','organize','别的要求']]){
-    const run=desk.start(p.id,chat.id,'排版\r\n一下',undefined,{task:'organize',requestId:id})
+  for(const [id,task,body] of [['a','organize','解释\n讲义'],['b','search','解释\n讲义'],['c','organize','别的要求']]){
+    const run=desk.start(p.id,chat.id,'解释\r\n讲义',undefined,{task:'organize',requestId:id})
     const result=chat.invoke(menu(p.id,task,id,body))
     assert.equal(result.kind,id==='a'?'success':'error')
     if(id==='a')assert.equal(desk.intent(chat.id).runId,run.id)
@@ -79,9 +79,8 @@ test('只注册 /ob，空命令不打开菜单也不调用模型，开启后选�
   const { session, commands, desk, access } = fixture(t)
   const chat = session('chat')
   assert.deepEqual([...commands.keys()], ['ob'])
-  for(const task of Object.keys(tasks))assert.ok(commands.get('ob').input.hint.includes(task))
-  assert.match(commands.get('ob').input.hint,/organize 整理与排版/)
-  assert.doesNotMatch(commands.get('ob').input.hint,/\b(?:layout|start|run)\b/)
+  assert.equal(commands.get('ob').description,'观测站')
+  assert.deepEqual(commands.get('ob').input,{hint:'参数'})
   assert.equal(chat.invoke('').kind,'error')
   assert.equal(desk.intent(chat.id),null)
   assert.equal(chat.inbox.length,0)
@@ -124,11 +123,11 @@ test('按对话隔离关联，预览和重名只改变视图，普通消息和�
   assert.equal(desk.get(first.id).runs.length+desk.get(second.id).runs.length,0)
 })
 
-test('layout、start、run 既不能作为普通命令或工程表单提交，也不能混入分行任务',async t=>{
+test('start、run 不能作为普通命令或工程表单提交，也不能混入分行任务',async t=>{
   const {session,desk}=fixture(t),chat=session('removed')
   const p=desk.create({title:'既有工程'})
   desk.bind(chat.id,p.id)
-  const removed=['layout','start','run']
+  const removed=['start','run']
   for(const task of removed){
     assert.throws(()=>readSkill(task),/未知/)
     assert.match(chat.invoke(task).text,/没有这个观测站命令/)
@@ -146,26 +145,27 @@ test('layout、start、run 既不能作为普通命令或工程表单提交，�
   assert.equal(desk.overview().projects.length,1)
 })
 
-test('七个任务逐次读取各自私有 Skill，并限制可调用操作和入参', async t => {
+test('八个任务逐次读取各自私有 Skill，并限制可调用操作和入参', async t => {
   let count=0
   const { session, desk } = fixture(t,{skill:task=>`${readSkill(task)}\n第 ${++count} 次读取`})
   const chat=session('chat')
-  const rights={new:['limits','collect','layout'],search:['limits','collect'],review:[],organize:['layout'],
-    compare:[],component:[],update:['limits','collect','layout']}
+  const rights={new:['limits','collect','explain','layout'],search:['limits','collect'],review:[],organize:['explain'],
+    layout:['layout'],compare:[],component:[],update:['limits','collect','explain','layout']}
   assert.deepEqual(Object.keys(tasks),Object.keys(rights))
   for(const [i,task] of [...Object.keys(rights),'search','new','update'].entries()) {
     const prompt=`多行要求 ${i}\n保留原件`
     const target=await chat.queue(`${task} ${prompt}`)
     const {parameters}=chat.tool()
-    assert.deepEqual(parameters.properties.action.enum,['current','read',...rights[task],'finish'])
+    assert.deepEqual(parameters.properties.action.enum,['current','read','guide',...rights[task],'finish'])
     assert.equal('component' in parameters.properties,false)
     assert.equal('items' in parameters.properties,rights[task].includes('collect'))
+    assert.equal('explanations' in parameters.properties,rights[task].includes('explain'))
     assert.equal('widgets' in parameters.properties,rights[task].includes('layout'))
     assert.equal(chat.prompt().split(prompt).length,2)
     assert.ok(chat.prompt().includes(readSkill(task)))
     assert.ok(chat.prompt().includes(`第 ${i+1} 次读取`))
     assert.equal(desk.get(target.project).runs[0].task,task)
-    for(const action of ['collect','layout','design','limits'].filter(k=>!rights[task].includes(k))) {
+    for(const action of ['collect','explain','layout','design','limits'].filter(k=>!rights[task].includes(k))) {
       await assert.rejects(chat.call(action,target),/未授权/)
     }
     await chat.call('finish',target)

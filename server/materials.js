@@ -146,6 +146,7 @@ function readData(input) {
 const inferredType = r => r.file ? 'document' : r.table ? 'table' : r.data ? 'data' : r.url ? 'link' : r.image ? 'image' : 'text'
 const extras = { document: 'file', table: 'table', data: 'data' }
 const readers = { document: readFile, table: readTable, data: readData }
+const explanationFields = ['explanation', 'explanationStale']
 
 // Reuse the same URL key and built-in field checks as collection. The local
 // file exception is confined to this UI action, never applyRecords/collect.
@@ -192,13 +193,22 @@ function save(p, item, now, replacing = false) {
   if (picture && data.image.startsWith(`data:${picture.mime};base64,`)
     && attachmentDigest(Buffer.from(data.image.split(',')[1],'base64')) === picture.blob) data.image = old.image
   const contentChanged = Object.keys(data).some(k => !isDeepStrictEqual(k === 'type' ? old.type ?? inferredType(old) : old[k], data[k]))
-  if (!contentChanged && isDeepStrictEqual(tags, old.tags ?? []) && isDeepStrictEqual(values, old.values ?? {})) return
+  const explanationChanged = replacing && explanationFields.some(k => old[k] !== item[k])
+  const valuesChanged = !isDeepStrictEqual(values, old.values ?? {})
+  if (!contentChanged && !explanationChanged && !valuesChanged && isDeepStrictEqual(tags, old.tags ?? [])) return
   snapshot(old, now)
   for (const key of Object.values(extras)) if (key !== extra) delete old[key]
   Object.assign(old, data, { tags, values })
   // Editing a source prevents a subsequent collection hit from overwriting
   // it. Annotation alone must not cut off updates from its original run.
   if (contentChanged) old.manual = true
+  if (replacing) {
+    // Only a snapshot from this record may restore or remove its explanation.
+    for (const key of explanationFields) {
+      if (Object.hasOwn(item, key)) old[key] = item[key]
+      else delete old[key]
+    }
+  } else if ((contentChanged || valuesChanged) && old.explanation) old.explanationStale = true
 }
 
 function batch(p, { ids, operation, value, tag, tags }, now) {

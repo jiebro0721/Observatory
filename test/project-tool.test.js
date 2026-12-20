@@ -101,7 +101,7 @@ test('首页草稿等用户发送后再开轮，按实际消息记录要求，�
   await chat.next(message('只整理课堂例题'))
   assert.equal(chat.tool(),undefined)
   assert.deepEqual(desk.get(project).runs, [])
-  await chat.queue('organize 只整理课堂例题')
+  await chat.queue('layout 只整理课堂例题')
   assert.ok(!(await chat.call('current')).allowed.some(w => w.type === custom.id))
   edit(project, 'settings', { allowed: [custom.id], instructions: '保留原件' })
   const args = { project, prompt: '模型虚构的其他任务' }
@@ -117,8 +117,8 @@ test('首页草稿等用户发送后再开轮，按实际消息记录要求，�
   assert.deepEqual(saved.layout.widgets[0].component, custom)
 })
 
-test('整理与排版默认在同一轮分类展示已有资料并重排未锁定组件，不修改原文、既有绑定或笔记',async t=>{
-  const {desk,edit,session}=fixture(t),chat=session('organize')
+test('排版按需查阅共享指引，分类展示并重排未锁定组件，保留原文与手写笔记',async t=>{
+  const {desk,edit,session}=fixture(t),chat=session('layout')
   const {id}=desk.create({title:'讲义'})
   desk.bind(chat.id,id)
   const p=edit(id,'materials.save',{item:{title:'课堂例题',text:'我的原文'}})
@@ -127,19 +127,21 @@ test('整理与排版默认在同一轮分类展示已有资料并重排未锁�
     {id:a.id,x:1020,recordIds:[r.id]},{id:b.id,locked:true},{type:'notes',y:800,content:'手写笔记'},
   ]}})
   edit(id,'settings',{allowAgentComponents:true})
-  const target=await chat.queue('organize'),cur=await chat.call('current')
-  assert.equal(cur.task,'organize')
-  assert.deepEqual(cur.actions,['current','read','layout','design','finish'])
+  const target=await chat.queue('layout'),cur=await chat.call('current')
+  assert.equal(cur.task,'layout')
+  assert.deepEqual(cur.actions,['current','read','guide','layout','design','finish'])
   assert.equal(cur.budget,undefined)
   assert.ok(!Object.hasOwn(cur,'boards')&&cur.widgets.every(w=>!Object.hasOwn(w,'board')))
-  assert.match(chat.prompt(),/「整理与排版」/)
-  assert.match(chat.prompt(),/默认整理已有资料的展示，同时重排/)
-  assert.match(chat.prompt(),/16 个画板单位[\s\S]*480×336[\s\S]*384×688/)
+  assert.match(chat.prompt(),/「排版画板」/)
+  assert.match(chat.prompt(),/默认不调用 `read`/)
+  assert.doesNotMatch(chat.prompt(),/480×336|我的原文/)
+  const guide=await chat.call('guide',{...target,topic:'layout'})
+  assert.match(guide.content,/16 个画板单位[\s\S]*480×336[\s\S]*384×688/)
   const [card,locked,note]=cur.widgets.map(({id})=>({id}))
   const section={type:'table',title:'例题',recordIds:[r.id],x:0,y:352}
   const submit=widgets=>chat.call('layout',{...target,revision:cur.revision,columns:2,reason:'分类并对齐',widgets})
   await assert.rejects(chat.call('collect',{...target,items:[answer(2)]}),/未授权/)
-  await assert.rejects(submit([{...card,recordIds:[r.id]},locked,note]),/已有绑定/)
+  await assert.rejects(submit([{...card,recordIds:['missing']},locked,note]),/有效资料/)
   await assert.rejects(submit([card,{...locked,x:50},note]),/位置/)
   await assert.rejects(submit([card,locked,{...note,content:'覆盖'}]),/位置和布局/)
   await assert.rejects(submit([card,locked]),/手写/)
@@ -153,13 +155,13 @@ test('整理与排版默认在同一轮分类展示已有资料并重排未锁�
   assert.partialDeepStrictEqual(saved.layout.widgets[3],section)
 })
 
-test('整理时明确保留手动位置：不得调序、改列数或移动原组件，可在末尾添加分类展示',async t=>{
+test('排版要求保留手动位置时不得调序、改列数或移动原组件，可在末尾添加分类展示',async t=>{
   const {desk,edit,session}=fixture(t),chat=session('stationary')
   const p=desk.create({title:'保留位置'})
   desk.bind(chat.id,p.id)
   const [card,line]=p.layout.widgets.map(({id})=>({id}))
   const original=edit(p.id,'layout',{layout:{columns:2,widgets:[{...card,x:12,y:20,group:'a'},line]}})
-  const target=await chat.queue('organize 不改手动位置，按主题增加展示'),cur=await chat.call('current')
+  const target=await chat.queue('layout 不改手动位置，按主题增加展示'),cur=await chat.call('current')
   assert.ok(cur.widgets.every(w=>w.fixed))
   const submit=(widgets,columns=2)=>chat.call('layout',{...target,revision:cur.revision,columns,reason:'追加',widgets})
   await assert.rejects(submit([card,line],1),/保留/)

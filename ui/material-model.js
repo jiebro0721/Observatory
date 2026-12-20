@@ -1,4 +1,4 @@
-import { dateOf } from './record-view.js'
+import { dateOf, hasExplanation } from './record-view.js'
 import { imageRef } from '../server/attachment-ref.js'
 import { recordIds } from './references.js'
 
@@ -91,7 +91,7 @@ export function materialDay(r) {
 
 function matchesQuery(r, query) {
   const contains = value => String(value ?? '').toLowerCase().includes(query)
-  return [r.title, r.channel, r.author, r.date, r.url, r.file?.name, r.text].some(contains)
+  return [r.title, r.channel, r.author, r.date, r.url, r.file?.name, r.text, r.explanation].some(contains)
     || r.tags?.some(contains) || Object.values(r.values ?? {}).some(contains)
     || r.table?.some(row => row.some(contains)) || (r.data && contains(JSON.stringify(r.data)))
 }
@@ -134,6 +134,16 @@ export function materialTarget(r, citation) {
   if (citation.recordId !== r.id) return null
   if (citation.version == null || citation.version === (r.version ?? 1)) return r
   return r.history?.find(version => version.version === citation.version) ?? null
+}
+
+// History is oldest first and can be truncated. Only label a change when
+// the preceding snapshot is available, including a refresh of identical text.
+export function explanationChange(previous, item) {
+  if (!previous || (previous.version && item.version && previous.version + 1 !== item.version)) return ''
+  if (!hasExplanation(previous)) return hasExplanation(item) ? '新增资料说明' : ''
+  if (!hasExplanation(item)) return '移除资料说明'
+  if (previous.explanation !== item.explanation || (previous.explanationStale && !item.explanationStale)) return '更新资料说明'
+  return !previous.explanationStale && item.explanationStale ? '资料说明待更新' : ''
 }
 
 export function materialFragment(root, selection) {

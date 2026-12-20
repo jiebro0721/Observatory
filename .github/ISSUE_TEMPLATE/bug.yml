@@ -7,13 +7,13 @@ body:
       value: |
         感谢试用观测站。请先[看看是否已有相同问题](https://github.com/jiebro0721/Observatory/issues)，每个问题开一条 Issue。
 
-        **内容公开可见。** 请用虚构资料复现，别贴密钥、数据库、备份、完整日志或对话。若涉及敏感数据，请停止复现，私下联系邀请人。
+        **内容公开可见。** 请用虚构资料复现，别贴密钥、数据库、备份、完整日志或对话。若涉及敏感数据，请停止复现并保留本地副本。
   - type: input
     id: environment
     attributes:
       label: 系统、DSH 和观测站版本
       description: 请保留 DSH 的 rc 后缀。观测站请写发布标签；若使用 main，请写源码提交号。安装失败时写打算安装的版本即可。
-      placeholder: Windows 11 / DSH 桌面 0.3.0-rc.2 / 观测站 0.3.0
+      placeholder: Windows 11 / DSH 桌面 0.3.0-rc.4 / 观测站 0.4.0
     validations:
       required: true
   - type: dropdown

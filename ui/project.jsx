@@ -1,6 +1,6 @@
 import { Icon } from './icons.jsx'
 import { channelFilter,matchingRecords } from './record-view.js'
-import { recordIds,referenceProblem,referenceInfo,referenceKey } from './references.js'
+import { checkSelection,referenceKey } from './references.js'
 import { FreeBoard } from './free-board.jsx'
 import { composing,recordIdsOf } from './board-math.js'
 import { capturePositions,restorePositions } from './reading-position.js'
@@ -19,11 +19,9 @@ export function Action({name,label,children,quiet=true,...props}){
 
 function Selection({refs,t,selectMany,act,bring,place,project:p,open,readOnly,mayLeaveField}){
   const [tag,setTag]=React.useState(''),[menu,setMenu]=React.useState('')
-  const ids=recordIds(refs)
-  const problem=referenceProblem(p,refs)
-  const valid=problem?refs.filter(ref=>!referenceProblem(p,[ref])):refs
+  const {ids,records,problem,valid,info}=React.useMemo(()=>checkSelection(p,refs),[p,refs])
   const deleting=menu?.refs===refs&&menu.revision===p.revision
-  const confirmDelete=()=>setMenu(deleting?'':{refs,revision:p.revision,ids,titles:ids.slice(0,3).map(id=>p.records.find(x=>x.id===id)?.title).filter(Boolean)})
+  const confirmDelete=()=>setMenu(deleting?'':{refs,revision:p.revision,ids,titles:ids.slice(0,3).map(id=>records.get(id)?.title).filter(Boolean)})
   const clear=()=>selectMany([])
   function run(operation){
     if((operation==='delete'&&!deleting)||!mayLeaveField())return
@@ -41,9 +39,9 @@ function Selection({refs,t,selectMany,act,bring,place,project:p,open,readOnly,ma
     <Action label={t('取消选中')} name="close" onClick={clear}/>
     {problem&&<div className="ob-flex ob-meta ow-extra" role="status"><span className="ob-grow">{t(problem)}</span>{valid.length<refs.length&&<button className="ob-btn" onClick={()=>selectMany(valid)}>{t('清除失效引用')} · {refs.length-valid.length}</button>}</div>}
     {menu==='list'&&<div className="ow-extra ow-ref-list">{refs.map((ref,i)=>{
-      const {title,source,excerpt,invalid}=referenceInfo(p,ref,t)
+      const {title,source,excerpt,invalid}=info(ref,t)
       return <div className="ob-flex" key={referenceKey(ref)}>
-        <button type="button" disabled={invalid} className="ob-btn ob-quiet ob-grow ow-ref-item" onClick={()=>open('detail',p.records.find(r=>r.id===ref.recordId),ref)}>
+        <button type="button" disabled={invalid} className="ob-btn ob-quiet ob-grow ow-ref-item" onClick={()=>open('detail',records.get(ref.recordId),ref)}>
           <strong>{title}</strong> · {source}{excerpt&&<div className="ow-excerpt">{excerpt}</div>}</button>
         <Action name="close" label={`${t('移除此引用')} · ${i+1}`} onClick={()=>selectMany(refs.filter(x=>x!==ref))}/></div>
     })}</div>}
@@ -83,6 +81,7 @@ function RunSummary({project:p,open,t,recentSession,host,side,sessionId,sessions
       <div className="ow-pop">
         <div className="ob-flex ob-meta"><span>{stamp(run.started)}</span>{run.sessionId&&<span>{runOwner(run,sessionId,host,t)}</span>}</div>
         {(reportsCounts(run.task)||!!(run.added||run.updated))&&<div>{t('新增')} {run.added??0} · {t('更新')} {run.updated??0}</div>}
+        {run.explained!=null&&<div>{t('已更新资料说明')} · {run.explained} {t('条资料')}</div>}
         <RunBudget run={run} t={t}/>
         {active&&!!Object.keys(run.counts||{}).length&&<div>{Object.entries(run.counts).map(([k,n])=><span key={k}>{k} {n} / {run.limits?.[k]??'∞'}　</span>)}</div>}
         <div className="ow-prose">{run.interrupted?t(run.summary):run.summary||run.prompt}</div>

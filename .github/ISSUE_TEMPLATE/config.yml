@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: 快速上手
+    url: https://github.com/jiebro0721/Observatory/blob/main/docs/QUICKSTART.md
+    about: 跟踪 DeepSeek API 价格与模型变更，核对原文并比较费用。
+  - name: 文档索引
+    url: https://github.com/jiebro0721/Observatory/blob/main/docs/README.md
+    about: 按功能查命令、画板、资料引用、自动跟进和数据备份。
   - name: 试用清单
     url: https://github.com/jiebro0721/Observatory/blob/main/docs/TESTING.md
     about: 五分钟核对创建、放置、片段引用和恢复，无需调用模型。

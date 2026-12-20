@@ -38,7 +38,7 @@ function setup(context, overrides = {}, ratio = 0.5) {
   const props = { t: key => key, widget: { id: 'w', type: 'path', path: graph() }, records, project: { records },
     scale: 3, toggle: ref => toggles.push(ref), selectMany: (...args) => selections.push(args),
     onChange(path) { writes.push(path); props.widget = { ...props.widget, path } }, ...overrides }
-  let index, effects, captured, inspector, mounted
+  let index, effects, captured, inspector, materialInspector, mounted
   const previous = globalThis.React
   context.after(() => { if (previous) globalThis.React = previous; else delete globalThis.React })
   const react = {
@@ -49,9 +49,14 @@ function setup(context, overrides = {}, ratio = 0.5) {
       if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial
       return [slots[i], next => { slots[i] = typeof next === 'function' ? next(slots[i]) : next }]
     },
+    useId: () => 'path-info',
     useRef: initial => slots[index++] ??= { current: initial },
     useMemo: fn => fn(),
-    useInspector(ref, shown, close, options) { inspector = { ref, shown, close, ...options } },
+    useInspector(ref, shown, close, options) {
+      const item = { ref, shown, close, ...options }
+      if (options.trigger) materialInspector = item
+      else inspector = item
+    },
     useLayoutEffect(fn, deps) {
       const i = index++
       if (deps.some((v, j) => v !== slots[i]?.[j])) effects.push(fn)
@@ -59,14 +64,14 @@ function setup(context, overrides = {}, ratio = 0.5) {
     },
   }
   const viewport = { focus() {}, clientWidth: 300, clientHeight: 200, scrollLeft: 0, scrollTop: 0 }
-  const tray = { scrollTop: 0 }, layoutForm = {}
+  const tray = { scrollTop: 0 }, layoutForm = {}, infoPanel = { focus(options) { this.focused = options } }
   const scene = { offsetWidth: 600, getBoundingClientRect: () => ({ left: 17, top: -20, width: 600 * ratio }),
     setPointerCapture: id => { captured = id }, hasPointerCapture: id => id === captured, releasePointerCapture: () => { captured = null } }
   function draw() {
     globalThis.React = react
     index = 0
     effects = []
-    inspector = null
+    inspector = materialInspector = null
     const elements = [], tags = []
     function visit(el) {
       if (!el?.type) return
@@ -85,6 +90,7 @@ function setup(context, overrides = {}, ratio = 0.5) {
     const byClass = name => elements.find(p => p.className?.split(' ').includes(name))
     const stage = byClass('op-scene')
     byClass('op-viewport').ref.current = viewport
+    if (materialInspector) materialInspector.ref.current = infoPanel
     if (stage) {
       stage.ref.current = scene
       byClass('op-path').ref.current = {}
@@ -92,7 +98,7 @@ function setup(context, overrides = {}, ratio = 0.5) {
       if (byClass('op-layout-form')) byClass('op-layout-form').ref.current = layoutForm
     }
     effects.forEach(run => run())
-    return { stage, elements, byClass, tags, inspector, pin: id => elements.find(p => p['data-path-node'] === id),
+    return { stage, elements, byClass, tags, inspector, materialInspector, pin: id => elements.find(p => p['data-path-node'] === id),
       button: label => elements.find(p => p['aria-label'] === label && p.onClick),
       active: elements.filter(p => p['data-path-node'] && p['aria-pressed']).map(p => p['data-path-node']) }
   }
@@ -405,6 +411,94 @@ test('纯阅读只保留可滚动内容，手工图保留折点、曲线和位�
   assert.equal(empty.byClass('op-pin'), undefined)
   assert.match(text(empty), /尚无节点/)
   assert.deepEqual([writes, toggles, selections], [[], [], []])
+})
+
+test('节点浮层只读，键盘返回入口，多条资料和重复节点保留说明、状态和完整链接', context => {
+  const url = 'https://example.com/路径?q=1#片段', second = 'http://example.org/source/' + 'x'.repeat(512)
+  const items = [{ ...records[0], explanation:'说明甲', explanationStale:true, url, values:{ link:second, other:second } },
+    { ...records[1], explanation:'说明乙', url:'https://me:pass@example.com', values:{ link:'javascript:alert(1)' } },
+    { ...records[2], explanation:'  ', url:'https:///' }, records[3]]
+  const project = { records:items, fields:[{id:'link',name:'原文',type:'url'}, {id:'other',name:'备注',type:'text'}] }
+  for (const reading of [true, false]) {
+    const { draw, writes, props, point, click, toggles, selections } = setup(context, { records:items, project, reading })
+    if (!reading) click('a')
+    const first = draw(), trigger = first.byClass('op-info-trigger')
+    assert.equal(first.elements.filter(p => p.className === 'op-info-trigger').length, 2)
+    assert.equal(trigger['aria-label'], '资料说明与链接 · 节点 1 · 甲 · 待更新')
+    assert.equal(trigger['aria-expanded'], false)
+    assert.equal(trigger['aria-haspopup'], 'dialog')
+    let stopped = 0, returned
+    const opener = { focus(opts) { returned = opts } }
+    const event = point(0, 0, { currentTarget:opener, stopPropagation() { stopped++ } })
+    trigger.onPointerDown(event)
+    trigger.onClick(event)
+    assert.equal(stopped, 2)
+    const opened = draw(), panel = opened.byClass('op-material-info')
+    assert.equal(panel.role, 'dialog')
+    assert.equal(panel.popover, 'manual')
+    assert.equal(panel.id, opened.byClass('op-info-trigger')['aria-controls'])
+    assert.equal(opened.byClass('op-info-trigger')['aria-expanded'], true)
+    assert.equal(opened.materialInspector.trigger.current, opener)
+    assert.deepEqual(panel.ref.current.focused, { preventScroll:true })
+    assert.deepEqual(opened.byClass('op-sheet').style, first.byClass('op-sheet').style)
+    assert.deepEqual(opened.byClass('op-anchor').style, first.byClass('op-anchor').style)
+    const links = opened.elements.filter(p => p.href)
+    assert.deepEqual(links.map(p => p.href), [url,second])
+    assert.ok(links.every(p => p.target === '_blank' && p.rel === 'noopener noreferrer' && p.children.includes(p.href)))
+    for (const text of ['说明甲','说明乙','待更新','Agent 整理','原文']) assert.ok(opened.elements.some(p => p.children.includes(text)), text)
+    panel.onKeyDown({ ...event, key:'Escape', nativeEvent:{isComposing:true} })
+    assert.ok(draw().materialInspector)
+    panel.onKeyDown({ ...event, key:'Escape' })
+    assert.deepEqual(returned, {preventScroll:true})
+    assert.equal(draw().materialInspector, null)
+    assert.deepEqual(draw().active, first.active)
+    draw().button('资料说明与链接 · 节点 4 · 甲 · 待更新').onClick(event)
+    props.records = [{ ...items[0], explanation:'新版', explanationStale:false }, ...items.slice(1)]
+    const refreshed = draw()
+    assert.ok(refreshed.elements.some(p => p.children.includes('新版')))
+    assert.equal(refreshed.elements.some(p => p.children.includes('说明乙') || p.children.includes('说明甲')), false)
+    assert.equal(refreshed.byClass('op-info-stale'), undefined)
+    props.records = items.slice(1)
+    assert.equal(draw().materialInspector, null)
+    props.records = items
+    assert.equal(draw().materialInspector, null)
+    assert.deepEqual([writes, toggles, selections], [[], [], []])
+  }
+})
+
+test('时间线在阅读、筛选和普通模式保留原文和按需说明，原件可独立查看，隐藏标题仍有入口', async context => {
+  for (const key of ['资料说明与链接', '资料链接']) assert.ok(pathEnglish[key])
+  const url = 'https://example.com/path', items = [
+    { ...records[0], date:'2026-04-03', text:'独立原文', explanation:'资料主旨' },
+    { ...records[1], date:'2026-04-02', url },
+  ]
+  for (const mode of ['reading', 'filtered', 'normal']) {
+    const widget = { id:'w', type:'custom', component:{ kind:'timeline', fields:['title','text','url'] } }
+    const { draw, point, writes } = setup(context, { records:items, widget, reading:mode === 'reading',
+      graphRecords:mode === 'filtered' ? [...items,records[2]] : items })
+    const first = draw()
+    if (mode !== 'normal') assert.ok(first.elements.some(p => p.children.includes('独立原文')))
+    first.button('资料说明 · 节点 1 · 甲').onClick(point(0,0))
+    const shown = draw()
+    assert.ok(shown.elements.some(p => p.children.includes('资料主旨')))
+    assert.equal(shown.elements.some(p => p.href), false)
+    shown.materialInspector.close()
+    assert.equal(draw().materialInspector, null)
+    draw().button('资料链接 · 节点 2 · 乙').onClick(point(0,0))
+    const linked = draw()
+    assert.equal(linked.elements.find(p => p.href).href, url)
+    assert.equal(linked.elements.some(p => p.children.includes('资料主旨')), false)
+    assert.deepEqual(writes, [])
+  }
+  const widget = { id:'w', type:'path', path:{ ...graph(), labelPosition:'hidden', datePosition:'hidden' } }
+  const { draw, down, up, writes, point } = setup(context, { records:items, widget })
+  assert.equal(draw().byClass('op-caption'), undefined)
+  assert.ok(draw().byClass('op-info-trigger'))
+  down('a',point(-10,0))
+  await up(point(0,0))
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].nodes[0].x, 0)
+  assert.equal(draw().materialInspector, null)
 })
 
 test('筛选的自动时间线只投影命中资料，清除筛选前不允许把局部结果保存为整张图', async context => {

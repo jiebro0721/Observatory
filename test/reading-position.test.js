@@ -18,9 +18,9 @@ function view(scale, top, left=0) {
 }
 const root=entries=>({querySelectorAll:()=>Object.entries(entries).map(([id,body])=>({dataset:{widgetId:id},querySelector:()=>body}))})
 
-test('第二页进入连续正文时按资料 ID 保持局部偏移，退出恢复原页、横向表格和概览位置',()=>{
-  const cards=view(1.5,72), table=view(.75,0), overview=view(1,0)
-  cards.add('p5',20); cards.add('p6',65); cards.add('p7',210)
+test('连续卡片展开全文后按资料 ID 保持局部偏移，退出恢复卡片、分页表格和概览位置',()=>{
+  const cards=view(1.5,672), table=view(.75,0), overview=view(1,0)
+  cards.add('p1',20); cards.add('p5',620); cards.add('p6',665); cards.add('p7',810)
   table.add('p9',42); table.nested=view(.75,0,180); overview.nested=view(1,95)
   const board=root({cards,table,overview}), saved=capturePositions(board)
   assert.equal(saved.get('cards').anchor.id,'p6')
@@ -30,7 +30,7 @@ test('第二页进入连续正文时按资料 ID 保持局部偏移，退出恢�
   assert.equal(cards.scrollTop,1287); assert.equal(table.scrollTop,730)
   cards.scrollTop=5200; table.nested.scrollLeft=0; overview.nested.scrollTop=8
   restorePositions(board,saved,false)
-  assert.deepEqual([cards.scrollTop,table.scrollTop,table.nested.scrollLeft,overview.nested.scrollTop],[72,0,180,95])
+  assert.deepEqual([cards.scrollTop,table.scrollTop,table.nested.scrollLeft,overview.nested.scrollTop],[672,0,180,95])
 })
 
 test('第一行上方的表头保持可见，缩略组件进入阅读时沿用自身初始定位',()=>{

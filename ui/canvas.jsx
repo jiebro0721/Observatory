@@ -268,7 +268,7 @@ function Records({ widget, widgets, records, filter, filterKey, selected, jump, 
   const { t, open, readOnly } = actions
   const kind = kindOf(widget), fields = fieldsOf(widget)
   const timeline = kind === 'timeline', table = kind === 'table'
-  const limit = widget.component?.limit || builtInLimits[kind]
+  const limit = kind==='cards' ? Math.max(1,records.length) : widget.component?.limit || builtInLimits[kind]
   const [page, setPage] = React.useState(0)
   const [sort, setSort] = React.useState({ by: timeline ? 'date' : 'created', desc: true })
   const [facet, setFacet] = React.useState('')

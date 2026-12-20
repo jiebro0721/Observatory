@@ -66,6 +66,7 @@ const layoutOnly = [
   '请不要增加新的表格','「只排版」','要求：“不要新增组件”','请只排版，不要添加组件','只调整已有卡片的位置',
   'layout only','Layout-only','only rearrange the widgets','Only move cards','only resize the widgets','Just adjust the layout',
   'Do not add new components','no new widgets','no new components',"don't create a new widget",'without adding anything',
+  '只调整现有组件','只调现有组件','只调整已有组件','仅调整现有的组件','只改原有组件','只调整当前的卡片','only adjust existing widgets',
 ]
 const canAdd = [
   '不要只排版','不用只排版','不要仅仅排版','并非只排版','不是只排版','不仅排版','不仅仅排版','不只排版',
@@ -77,8 +78,12 @@ const canAdd = [
   '请介绍如何只排版','> 只排版\n按主题分类','标题：不要新增','说明文本为“只排版”','讨论不要新增的含义',
   'not layout only','not only move cards','not just rearrange widgets',"don't just resize",'do not just move the cards',
   'do not add new records','Compare “layout only” to “new components”','no need to prohibit adding widgets',
+  '不新增资料说明','不要新建个人组件','不要设计新组件','不新增自定义组件','不要添加新的个人组件',
+  '新增表格，不要新建个人组件','no new personal widgets',"don't create a custom component",
+  '只调整现有组件的资料绑定','只调整现有组件的标题',
 ]
 const keep = [
+  '不要调整任何现有组件的位置，添加表格',
   '保留手动位置','保留位置','保留手动调整的位置','请保持我的手动位置','保留现有组件的位置','保留组件原有位置',
   '保持布局','保持我手动摆放的位置','保持原有位置','保留原来的布局','保留原位置','位置不变','坐标不变',
   '布局保持不变','组件位置不要动','手动位置保持原样','不要移动','不要重排','不要排版','不需要移动组件',
@@ -99,10 +104,41 @@ const canMove = [
   'do not keep manual positions',"don't preserve the current layout",'no need to preserve positions','do not just move them',
   'Not only rearrange cards','keep the text but move the cards','Research “keep positions”',
 ]
+const noDesign = [
+  '不要新建个人组件','请勿新增个人组件','不必创建个人组件','不要设计新的组件','不需要设计个人组件','不设计组件',
+  '不要创建自定义组件','别创建新的个人组件','禁止新增个人组件','不要新建个人库组件','只复用已有个人组件','不要新建个人库里的组件',
+  '不新建个人组件，但可以添加表格','新增一张卡片，不设计新组件','只用现成的个人组件','要求：“不要新建个人组件”',
+  'no new personal components','do not create a new custom widget','never design new components',
+  'only use existing personal components',"don't design a personal widget",'without designing custom widgets',
+]
+const canDesign = [
+  '不要禁止设计新组件','不是不新增个人组件','不要只用现成的个人组件','新建个人组件','请设计一个组件','添加卡片',
+  '请复用已有的个人组件','介绍如何设计个人组件','研究不要新建个人组件的原因','对比「不要新建个人组件」和「只调整已有组件」',
+  '不要新建太多个人组件','> 不要设计组件\n按需创建个人组件','not only use existing personal widgets',
+  'compare “no new personal widgets” to “layout only”','please design a new component',
+]
+const dontBind = [
+  '不要修改任何组件的资料绑定，优化布局','do not change any bindings',
+  '不要改绑定','不要改绑','请勿调整原有资料绑定','禁止更改现有组件的绑定','不能重组资料绑定','不要重新绑定资料',
+  '保留已有绑定','保持当前的组件绑定','资料绑定保持原样','不要改动已有组件的资料绑定','绑定关系不要动',
+  'do not change record bindings','preserve the original bindings',"don't rebind records",'without changing the existing widget bindings',
+]
+const dontTouch = [
+  '不要改画板','别动整个画板','不要动现有画板','请勿修改画布','不更新画板','画板保持不变','保持画板原样',
+  '不要碰面板','不要排版','不用排版','do not touch the board','leave the current board unchanged','do not modify my canvas',
+]
+const dontExplain = [
+  '不要生成资料说明','先别写说明','不必撰写资料说明','不要为每条资料写说明','不用添加资料说明','不整理资料','不要生成说明',
+  '不需要写入资料说明','资料说明不用写','不需要资料说明','do not write descriptions','no record descriptions','skip summaries','without generating descriptions',
+]
 
 for (const [name,task,key,positive,negative] of [
   ['空白工程','new','blank',blank,notBlank], ['禁止外搜','search','offline',offline,online],
-  ['仅调整已有组件','organize','noAdd',layoutOnly,canAdd], ['保留已有位置','organize','keepPositions',keep,canMove],
+  ['仅调整已有组件','layout','noAdd',layoutOnly,canAdd], ['保留已有位置','layout','keepPositions',keep,canMove],
+  ['只禁止新设计','layout','noDesign',noDesign,canDesign],
+  ['保留资料绑定','layout','noBind',dontBind,['不是不改绑定','无需保留原有绑定','不要只重绑资料','解释“不改绑定”','请重组资料绑定']],
+  ['保持画板不变','update','noBoard',dontTouch,['别改位置','不要保留画板原样','介绍“不要动画板”','更新画板','不要调整画板布局','不要保持画板不变','不是不排版','不只是排版']],
+  ['不写资料说明','organize','noExplain',dontExplain,['生成资料说明','不要禁止写说明','不要生成太多说明','讨论“不要写说明”','不必改动资料原文','请生成资料说明，不要修改摘要','请写说明，别改写原摘要']],
 ]) {
   for (const [expected,phrases] of [[true,positive],[false,negative]]) {
     test(`${name}：${expected?'明确要求':'否定、数量限定或主题引用'}（${phrases.length} 例）`,()=>{
@@ -116,7 +152,10 @@ for (const [name,task,key,positive,negative] of [
           assert.ok(actions.every(action=>baseline.includes(action)),prompt)
           if(key==='blank' && expected) assert.deepEqual(actions,['current','read','finish'],prompt)
           if(key==='offline') assert.equal(actions.includes('collect'),!expected,prompt)
-          if(key==='noAdd') assert.equal(actions.includes('design'),!expected,prompt)
+          if(key==='noAdd') assert.equal(actions.includes('design'),!expected && !scope.noDesign,prompt)
+          if(key==='noDesign' && expected) assert.deepEqual(actions,['current','read','guide','layout','finish'],prompt)
+          if(key==='noBoard' && expected) assert.ok(!actions.includes('layout')&&!actions.includes('design'),prompt)
+          if(key==='noExplain') assert.equal(actions.includes('explain'),!expected,prompt)
         } catch (error) { errors.push([prompt,error.message]) }
       }
       assert.deepEqual(errors,[])
@@ -132,8 +171,43 @@ test('范围不是额外授权，同一任务的两个展示限制可共同收�
     assert.ok(!actions.includes('design'))
   }
   for(const prompt of ['只排版，保留手动位置','不移动或新增组件','不要新增、移动组件','不要新增，保留原布局','No new widgets, keep positions',"don't move or add widgets"]){
-    assert.deepEqual(permissions('organize',true,false,restrictions('organize',prompt)),['current','read','finish'],prompt)
+    assert.deepEqual(permissions('layout',true,false,restrictions('layout',prompt)),['current','read','guide','finish'],prompt)
   }
+})
+
+test('启动、更新与排版共用展示边界，整理只能写说明，设计禁止可单独生效',()=>{
+  const actions=(task,prompt)=>permissions(task,true,false,restrictions(task,prompt))
+  const read=['current','read','guide']
+  for(const task of ['new','update','layout']) {
+    for(const prompt of noDesign) {
+      const allowed=actions(task,prompt)
+      assert.ok(allowed.includes('layout') && !allowed.includes('design'),`${task} ${prompt}`)
+    }
+    for(const prompt of ['只排版','只调整现有组件','layout only','只排版画板','只排版就好','仅重排现有组件','Only rearrange existing widgets']) {
+      assert.deepEqual(actions(task,prompt),[...read,'layout','finish'],`${task} ${prompt}`)
+    }
+    for(const prompt of ['不改绑定，保留手动位置','请不要调整位置，保留现有资料绑定','保留已有绑定和手动位置','keep the existing bindings and positions','保留手动位置和资料绑定']) {
+      assert.partialDeepStrictEqual(restrictions(task,prompt),{noBind:true,keepPositions:true,noAdd:false})
+    }
+    for(const prompt of dontTouch) assert.ok(!actions(task,prompt).includes('layout'),`${task} ${prompt}`)
+  }
+  for(const task of ['new','update']) {
+    for(const prompt of ['只收集资料','只搜集原件','只收录','only collect sources','collect only']) {
+      assert.deepEqual(actions(task,prompt),[...read,'limits','collect','finish'],prompt)
+    }
+    for(const prompt of ['只整理已有资料','只写资料说明']) {
+      assert.deepEqual(actions(task,prompt),[...read,'explain','finish'],prompt)
+    }
+    for(const prompt of ['只搜集三篇，按主题重排','只收集论文，同时写资料说明','不要只收录资料']) {
+      assert.deepEqual(actions(task,prompt),permissions(task,true),prompt)
+    }
+    for(const prompt of ['不要新增组件','先搜集三篇，然后只调整现有组件','先联网搜索，再只排版','请搜集资料。只排版']) {
+      assert.deepEqual(actions(task,prompt),[...read,'limits','collect','explain','layout','finish'],prompt)
+    }
+    for(const prompt of dontExplain) assert.ok(!actions(task,prompt).includes('explain'),`${task} ${prompt}`)
+  }
+  assert.deepEqual(actions('organize','整理资料，移动卡片并新增组件'),[...read,'explain','finish'])
+  assert.deepEqual(actions('component','不要新建个人组件'),[...read,'finish'])
 })
 
 test('同一步的明确反向要求不得以最后一句为准，含跨行、跨语言和顺序对调',()=>{
@@ -145,9 +219,12 @@ test('同一步的明确反向要求不得以最后一句为准，含跨行、�
       '不需要联网\n请搜集三条','Do not browse, search online','No internet but please browse','Offline only; 请联网搜索',
       '不联网，必须用 web_search','请离线总结，先调用 `web_fetch`','No network; call web_search'],
     update:['先搜三条，再禁止搜索','禁止搜索，继续联网','不联网，请在线检索最新资料','do not search; fetch the source'],
-    organize:['只排版，新增一个组件','只排版且添加表格','请新增卡片，绝对不要新增','不要新增，同时添加表格','禁止移动，全部重排',
+    layout:['只排版，新增一个组件','只排版且添加表格','请新增卡片，绝对不要新增','不要新增，同时添加表格','禁止移动，全部重排',
       '保留手动位置，重新排列现有组件','保留位置，移动卡片','无需保留位置，但要保留手动位置','新增资料卡，不要新增组件',
-      'layout only; add a table','keep positions but move the cards','add a card, no new components','Preserve the layout，请移动组件'],
+      'layout only; add a table','keep positions but move the cards','add a card, no new components','Preserve the layout，请移动组件',
+      '只调整现有组件，新建个人组件','不要创建个人组件，请设计一个个人组件','不改绑定，重新绑定资料','保留画板原样，新增表格',
+      '只排版，修改绑定','do not design new widgets, please design a widget'],
+    organize:['不要写资料说明，请生成资料说明'],
   }
   const failed=[]
   for(const [task,phrases] of Object.entries(conflicts))for(const prompt of phrases){

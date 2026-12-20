@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { dateOf, linkedWidgets, recordPage, sortedRecords, timelineGroups, yearOf } from '../ui/record-view.js'
+import { dateOf, hasExplanation, linkedWidgets, matchingRecords, recordLink, recordPage, sortedRecords, timelineGroups, yearOf } from '../ui/record-view.js'
+
+test('资料网址只接受完整的 HTTP(S) 地址，保留原拼写、查询串、片段和长路径', () => {
+  for (const url of ['HTTP://example.org', 'https://例子.测试/资料?q=a%20b&n=1#片段', 'https://example.org/@user/'+'x'.repeat(5000)]) {
+    assert.equal(recordLink(url), url)
+  }
+  for (const value of [undefined, null, 3, {}, '', '//example.org', 'https:/example.org', 'https:///a', 'http://',
+    'https://user:pw@example.org/a', 'https://@example.org', 'http://e.com:99999', 'https://[bad', 'https://e.com/a b',
+    'https://e.com/\nx', 'https://e.com\\@other.org', 'https://e.com/\u202espoof', 'https://e.com/'+'x'.repeat(8192),
+    'data:text/html,hi', 'javascript:alert(1)', 'file:///local', 'ftp://example.org']) assert.equal(recordLink(value), '')
+})
+
+test('画板可按资料说明筛选，同步保留摘录、渠道与未读条件，兼容没有说明的记录', () => {
+  const rows=[{title:'甲',explanation:'新说明 Alpha',explanationStale:true,channel:'文献',unread:true},
+    {title:'乙',text:'原摘录 Alpha'}, {title:'丙',explanation:'   '}, {title:'丁',explanation:{}}]
+  assert.deepEqual(rows.map(hasExplanation),[true,false,false,false])
+  assert.equal(hasExplanation(),false)
+  assert.deepEqual(matchingRecords(rows,' alpha '),rows.slice(0,2))
+  for (const facet of ['unread','channel:文献']) assert.deepEqual(matchingRecords(rows,'alpha',facet),[rows[0]])
+  assert.deepEqual(matchingRecords(rows,'摘录'),[rows[1]])
+})
 
 test('时间线按原件当地日期分月，同月跨时区不拆组，未知日期始终在末尾', () => {
   const records = [

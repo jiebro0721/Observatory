@@ -3,8 +3,8 @@ import { composing, keyStep } from './board-math.js'
 import { useInspector } from './inspector.js'
 import { kindOf } from './record-view.js'
 import { appendRecords, arrange, connect, connectedIds, diagramPath, directions, distance, editEdge, editNode, extend, insertNode, moveNodes, nodeInfo,
-  offset, pathFrame, pathPoint, pathScroll, readDrop, references, removeNodes, route, snapDirection, unplaced, withinBox } from './path-model.js'
-import { Button, EdgeTools, LayoutOptions, NodeTools, RecordChoice, RecordRow, recordMime } from './path-tools.jsx'
+  nodeMaterials, offset, pathFrame, pathPoint, pathScroll, readDrop, references, removeNodes, route, snapDirection, unplaced, withinBox } from './path-model.js'
+import { Button, EdgeTools, LayoutOptions, NodeTools, RecordChoice, RecordRow, recordMime, useMaterialInfo } from './path-tools.jsx'
 import styles from './path.css'
 
 export const pathEnglish = {
@@ -53,6 +53,7 @@ export const pathEnglish = {
   '重排会移动已有节点。时间线预设还会按日期排入待安排资料。': 'Reflow moves existing nodes. The timeline preset also includes unplaced records in date order.',
   '按设置重排': 'Reflow nodes', '保留位置，仅保存设置': 'Keep positions and save settings', '仅保存设置': 'Save settings',
   '查看全图': 'Fit diagram', '还原比例': 'Actual size', '保存节点': 'Save node', '尚无节点': 'No nodes yet',
+  '资料说明与链接': 'Record explanations and links', '资料链接': 'Record links',
   '路径图已变化，请重新拖动': 'The diagram changed. Drag again.', '路径图未保存，请重试': 'Could not save this diagram. Try again.',
   '节点内容已更新，请重新打开编辑。': 'The node changed. Reopen the editor to see the latest version.',
   '路径图格式无效': 'Invalid path diagram', '路径图编号无效': 'Invalid diagram ID', '路径图显示设置无效': 'Invalid diagram settings',
@@ -132,8 +133,10 @@ function Pin({ context, graph, node, info, index, active, handles, editable, hov
         <Stamp date={when === side && date} item={timeline && item} fields={fields}/>
         {title === side && <span className="op-name">{!reading && item?.unread && <span className="op-unread" title={t('未读')}/>}{name}</span>}
       </Mark>
+      {sides[0] === side && context.preview(node.id)}
       {!reading && item && sides[0] === side && <RecordChoice {...context} {...{ item, node }}/>}
     </div>)}
+    {!sides.length && !handles && context.preview(node.id)}
     {handles && Object.entries(directions).map(([key, [, , arrow]]) => {
       const p = offset({ x: 0, y: 0 }, key, 38)
       return <button type="button" key={key} className="op-extend" style={{ left: p.x, top: p.y }}
@@ -189,7 +192,8 @@ function ReadingPath({ t, graph, frame, info, timeline, fields, filtered, resetF
   React.useLayoutEffect(() => {
     if (!timeline && zoom === 1) revealStart(viewport.current, graph.nodes[0], frame)
   }, [timeline, graph.nodes[0]?.id])
-  const context = { t, reading: true }
+  const materials = useMaterialInfo(t, info)
+  const context = { t, reading: true, fields, preview: materials.preview }
   const reset = filtered && resetFilters && <Button className="op-main" label={t('清除筛选')} onClick={resetFilters}>{t('清除筛选')}</Button>
   return <div className="op-path op-reading" data-rail={frame.rail}>
     <style>{styles}</style>
@@ -202,7 +206,9 @@ function ReadingPath({ t, graph, frame, info, timeline, fields, filtered, resetF
             <span className="op-pin" data-path-node={n.id}>{number}</span>
             <div>
               <Stamp date={graph.datePosition !== 'hidden' && date} {...{ item, fields }}/>
-              <strong>{label || `${t('节点')} ${number}`}</strong>
+              <div className="op-timeline-heading"><strong>{label || `${t('节点')} ${number}`}</strong>
+                {materials.preview(n.id)}
+              </div>
               {item?.text && (!fields || fields.includes('text')) && <p>{item.text}</p>}
             </div>
           </li>
@@ -214,6 +220,7 @@ function ReadingPath({ t, graph, frame, info, timeline, fields, filtered, resetF
           </div>
         </div>}
     </div>
+    {materials.panel}
   </div>
 }
 
@@ -239,7 +246,13 @@ export function PathDiagram(props) {
   const graph = useMemo(() => diagramPath(widget, source), [widget, source])
   const frame = useMemo(() => pathFrame(graph), [graph])
   const byId = useMemo(() => new Map(records.map(item => [item.id, item])), [records])
-  const info = useMemo(() => new Map(graph.nodes.map((node, i) => [node.id, { ...nodeInfo(node, byId), number: i + 1 }])), [graph, byId])
+  const info = useMemo(() => {
+    const links = (props.project?.fields || []).filter(f => f.type === 'url' && (!fields || fields.includes(`values.${f.id}`)))
+    return new Map(graph.nodes.map((node, i) => {
+      const details = nodeInfo(node, byId)
+      return [node.id, { ...details, number: i + 1, materials: nodeMaterials(details.records, fields, links) }]
+    }))
+  }, [graph, byId, fields, props.project?.fields])
   if (reading || filtered) return <ReadingPath {...{ t, graph, frame, info, timeline, fields, filtered, resetFilters }} zoom={fit ? fitZoom : 1}/>
   return <PathEditor {...props} {...{ graphRecords, graph, frame, byId, info, timeline, fields, fit, setFit, fitZoom, setFitZoom, beforeFit }}/>
 }
@@ -525,7 +538,9 @@ function PathEditor({ t, widget, project, records, graphRecords, graph, frame, b
     anchor.current = ref
     toggle?.(ref, event)
   }
-  const context = { t, timeline, fields, choose, isSelected, selected, show: (item, n) => open?.('detail', item, refs(n, [item])[0]) }
+  const materials = useMaterialInfo(t, info)
+  const context = { t, timeline, fields, choose, isSelected, selected, preview: materials.preview,
+    show: (item, n) => open?.('detail', item, refs(n, [item])[0]) }
 
   // Capture on the original control. All deltas use diagram coordinates at
   // the current board scale, and each completed gesture commits at most once.
@@ -798,5 +813,6 @@ function PathEditor({ t, widget, project, records, graphRecords, graph, frame, b
       </div>}
       </>}
     </div>}
+    {materials.panel}
   </div>
 }

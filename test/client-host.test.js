@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { transform } from 'esbuild'
+import { fixture } from './observatory-host.js'
 
 // Exercise the adapter and the props it hands to App without loading DSH or
 // creating any real Sessions. The build injects React in the enclosing factory.
@@ -68,7 +69,7 @@ function setup({ draft = 'applied', intent, limited = false, onBind, onCheck, di
     get remote(){throw new Error('cannot get property "remote" without inject')},
     uiWorkspace: { openSession(id) { calls.push(['open', id]); session(id); ctx.layout.selectPanel(null) } },
   }
-  const remoteService={commands:{async execute(...args){calls.push(['execute',...args]);return reply?reply():{ok:true,value:{result:{kind:'success',text:'已排队'}}}}}}
+  const remoteService={commands:{async execute(...args){calls.push(['execute',...args]);return reply?reply(...args):{ok:true,value:{result:{kind:'success',text:'已排队'}}}}}}
   if (limited) { delete ctx.sidebarRight; delete ctx.conversation }
   async function call(payload) {
     calls.push(payload)
@@ -138,8 +139,8 @@ test('workbench switches and tasks send separate native commands without touchin
   ctx.conversation.input.for=()=>assert.fail('The command RPC must not access the composer')
   const sid=await host.prepareSession(project)
   const instructions='/ob new 追踪星舰\n  仅官方来源'
-  const requests=[['on',instructions],['new',instructions],['organize','整理与排版'],['off','']]
-  for(const task of ['layout','start','run'])await assert.rejects(host.runTask(sid,project.id,task,crypto.randomUUID(),'排版'),/检查对话和任务/)
+  const requests=[['on',instructions],['new',instructions],['organize','整理近一周的资料'],['layout','保留分组并对齐'],['off','']]
+  for(const task of ['start','run'])await assert.rejects(host.runTask(sid,project.id,task,crypto.randomUUID(),'排版'),/检查对话和任务/)
   const expected=[]
   for(const [command,body] of requests){
     const requestId=crypto.randomUUID()
@@ -151,6 +152,60 @@ test('workbench switches and tasks send separate native commands without touchin
   assert.equal(tabs.length,0)
   dispose()
   assert.throws(()=>host.taskService(),/尚未连接/)
+})
+
+test('仅整理资料可在首行追加版本范围，无选择沿用原格式，不接触聊天引用和草稿',async()=>{
+  const {host,calls,ctx,dispose}=setup()
+  ctx.conversation.input.for=()=>assert.fail('must not access the composer')
+  const selection=[{id:'a-1',version:3},{id:'B_2',version:1}],request=crypto.randomUUID()
+  const body='为每条资料写说明\n  不改原文'
+  await host.runTask('original',project.id,'organize',request,body,selection)
+  await host.runTask('original',project.id,'organize',request,body,[])
+  const line=`/ob organize --project ${project.id} --request ${request}`
+  assert.deepEqual(calls.filter(c=>c[0]==='execute'),[
+    ['execute','original',`${line} --selection a-1:3,B_2:1\n${body}`,[]],['execute','original',`${line}\n${body}`,[]],
+  ])
+  assert.ok(!calls.some(c=>c.action?.startsWith('citations')||c[0]==='quote'))
+  dispose()
+})
+
+test('无效编号、版本、重复、超限或其他任务的选择不会送入命令服务',async()=>{
+  const {host,calls,dispose}=setup()
+  const run=(task,selection)=>host.runTask('original',project.id,task,crypto.randomUUID(),'要求',selection)
+  const item={id:'a',version:1},many=Array.from({length:101},(_,n)=>({id:`r_${n}`,version:1}))
+  for(const command of ['layout','new','on','off','compare'])await assert.rejects(run(command,[item]),/有效的资料范围/)
+  for(const bad of [null,{},'a:1',[null],many,[item,item],[item,{...item,version:2}],
+    ...['','a,b','a:1','a\n--project','b'.repeat(129),42].map(id=>[{...item,id}]),
+    ...[0,-1,1.5,'1',Number.MAX_SAFE_INTEGER+1].map(version=>[{...item,version}])]){
+    await assert.rejects(run('organize',bad),/有效的资料范围/)
+  }
+  assert.deepEqual(calls,[])
+  await run('organize',many.slice(0,100))
+  assert.equal(calls.filter(c=>c[0]==='execute').length,1)
+  dispose()
+})
+
+test('整理命令与宿主解析一致，选区及多行要求原样入队，断线重试只产生一次任务',async ctx=>{
+  const {desk,edit,session}=fixture(ctx),chat=session('original')
+  const {id}=desk.create({title:'测试整理范围'})
+  desk.bind(chat.id,id)
+  const {records}=edit(id,'materials.save',{item:{title:'甲',text:'原始资料'}})
+  const selection=[{id:records[0].id,version:1}],request=crypto.randomUUID(),body='只写资料说明\n/ob layout 不要执行'
+  await chat.enable()
+  let lost=true
+  const {host,dispose}=setup({reply(sid,line){
+    const result=chat.invoke(line.slice('/ob '.length))
+    if(lost){lost=false;throw new Error('connection lost')}
+    return {ok:true,value:{result}}
+  }})
+  const submit=()=>host.runTask(chat.id,id,'organize',request,body,selection)
+  await assert.rejects(submit(),/原样重试/)
+  await submit()
+  const {runs}=desk.get(id)
+  assert.equal(chat.inbox.length,1)
+  assert.equal(runs.length,1)
+  assert.partialDeepStrictEqual(runs[0],{task:'organize',requestId:request,prompt:body,selection})
+  dispose()
 })
 
 test('宿主明确拒绝和提交后断线分别提示，均不改动对话输入或发第二次任务',async()=>{

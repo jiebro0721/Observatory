@@ -74,7 +74,7 @@ test('手动缩放随布局撤销重做，预设另存、追加和个人库 JSON
   assert.equal(importLibrary(restored,bundle).report.templates.added,1)
 })
 
-test('只读任务没有排版权限，整理与排版保留用户的内容缩放',async t=>{
+test('只读任务没有排版权限，排版保留用户的内容缩放',async t=>{
   const {desk,edit,session}=fixture(t), chat=session('chat')
   const {id}=desk.create({title:'授权测试',template:'blank'})
   desk.bind(chat.id,id)
@@ -83,7 +83,7 @@ test('只读任务没有排版权限，整理与排版保留用户的内容缩�
   assert.ok(!Object.hasOwn(chat.tool().parameters.properties,'widgets'))
   await assert.rejects(chat.call('layout',{...review,...layout({id:w.id,width:640})}),/未授权/)
   await chat.call('finish',review)
-  const target=await chat.queue('organize'), current=await chat.call('current')
+  const target=await chat.queue('layout'), current=await chat.call('current')
   assert.ok(!Object.hasOwn(chat.tool().parameters.properties.widgets.items.properties,'contentScale'))
   assert.ok(!Object.hasOwn(current.widgets[0],'contentScale'))
   const submit=patch=>chat.call('layout',{...target,revision:current.revision,reason:'改尺寸',...layout({id:w.id,...patch})})

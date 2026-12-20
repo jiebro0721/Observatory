@@ -45,7 +45,7 @@ async function setupCard(context,extra={}) {
   return {args,calls,render,find}
 }
 
-test('自定义卡片的阅读只保留设计内容和内嵌图片，不触发外链、引用、字段或条件动作',async context=>{
+test('自定义卡片的阅读只保留设计内容和内嵌图片，不自动加载远程图片或触发引用、编辑和条件动作',async context=>{
   const {args,calls,render,find}=await setupCard(context,{reading:true})
   const view=render()
   assert.ok(find('span','标题值')&&find('span','一段正文')&&find('span','example.org'))
@@ -67,6 +67,102 @@ test('自定义卡片阅读态保留超过 4096 字的字段原文，普通预�
   args.reading=false
   assert.equal(find('span',text),undefined)
   assert.ok(find('span','甲'.repeat(4095)))
+})
+
+test('设计卡阅读模式完整链接原件和 URL 类型的自定义字段，其他字段仍是文本',async context=>{
+  const fields=[{id:'source',name:'扩展阅读',type:'url'},{id:'literal',name:'内容',type:'text'}]
+  const design={nodes:['url','values.source','values.literal','text'].map((field,i)=>({id:`n${i}`,type:'field',field,y:i*42,h:40}))}
+  const url='https://example.org/article/'+ 'a'.repeat(5100)+'?q=v&n=1#more'
+  const source='http://example.org/two?q=2'
+  const record={id:'r',url,text:url,values:{source,literal:source}}
+  const {args,calls,render,find}=await setupCard(context,{reading:true,fields,design,record})
+  const links=()=>render().filter(n=>n.type==='a')
+  assert.deepEqual(links().map(n=>n.props.href),[url,source])
+  for (const {props,children} of links()) {
+    assert.equal(props.className,'od-copy')
+    assert.deepEqual(children,[props.href])
+    assert.equal(props.target,'_blank')
+    assert.equal(props.rel,'noopener noreferrer')
+    assert.equal(props.onClick,undefined)
+  }
+  assert.ok(find('span',url) && find('span',source))
+  assert.equal(find('button'),undefined)
+  record.url='https://user@example.org/'
+  record.values.source='javascript:alert(1)'
+  assert.deepEqual(links(),[])
+  assert.ok(find('span',record.url) && find('span',record.values.source))
+  args.reading=false
+  record.url=url
+  record.values.source=source
+  assert.deepEqual(links(),[])
+  assert.ok(find('button','编辑字段 · 原件链接'))
+  assert.ok(find('button','编辑字段 · 扩展阅读'))
+  assert.deepEqual(calls,[])
+})
+
+test('设计卡绑定说明只在原字段槽中显示，保留独立摘录与同名自定义字段的编辑入口',async context=>{
+  const fields=[{id:'explanation',name:'手工说明',type:'text'}]
+  const design={width:420,height:260,nodes:[{id:'group',type:'container',x:12,y:16,w:300,h:150},
+    {id:'organised',parent:'group',type:'field',x:6,y:8,w:220,h:60,field:'explanation'},
+    {id:'excerpt',parent:'group',type:'field',x:6,y:72,w:220,h:60,field:'text'},
+    {id:'custom',type:'field',x:12,y:180,field:'values.explanation'}]}
+  const original=structuredClone(design)
+  const record={id:'r',explanation:'说明内容',text:'摘录内容',explanationStale:true,values:{explanation:'手工内容'}}
+  const {args,calls,render,find}=await setupCard(context,{design,record,fields})
+  const position=()=>render().find(n=>n.props['data-node']==='organised').props.style
+  const box=position()
+  for (const reading of [false,true]) {
+    args.reading=reading
+    const view=render()
+    assert.equal(view.filter(n=>n.props['data-field']==='explanation').length,1)
+    assert.equal(view.find(n=>n.props['data-field']==='explanation').props.onDoubleClick,undefined)
+    assert.ok(find('span','说明内容') && find('span','摘录内容') && find('span','手工内容'))
+    assert.ok(find('span','Agent 整理') && find('strong','待更新'))
+    assert.equal(find('details'),undefined)
+    assert.equal(find('button','编辑字段 · 资料说明'),undefined)
+    assert.equal(find('button','选中字段 · 资料说明'),undefined)
+    assert.equal(!!find('button','编辑字段 · 手工说明'),!reading)
+    assert.equal(!!find('button','选中字段 · 摘要'),!reading)
+    assert.deepEqual(position(),box)
+  }
+  record.explanationStale=false
+  assert.equal(find('strong','待更新'),undefined)
+  delete record.explanation
+  assert.equal(find('span','Agent 整理'),undefined)
+  assert.ok(find('span','摘录内容'))
+  assert.deepEqual(design,original)
+  assert.deepEqual(calls,[])
+})
+
+test('未绑定说明的设计卡可在画面下方展开，保留设计比例，空说明不显示入口',async context=>{
+  const {args,render,find,calls}=await setupCard(context)
+  const plane=()=>render().find(n=>n.props.className==='od-plane').props.style
+  const frame=plane()
+  assert.equal(find('details'),undefined)
+  args.record.explanation='来自本体的说明'
+  for(const reading of [false,true]) {
+    args.reading=reading
+    const card=render().find(n=>n.props.className==='od-card')
+    assert.equal(card.children[0].props.className,'od-viewport')
+    assert.equal(card.children[1].type,'details')
+    assert.equal(find('details').open,undefined)
+    assert.ok(find('span','来自本体的说明'))
+    let stopped=0
+    const summary=find('summary')
+    for(const key of [' ','Enter']) summary.onKeyDown({key,stopPropagation(){stopped++}})
+    assert.equal(stopped,1,'空格留给原生展开控件，避免画板接管平移')
+    assert.deepEqual(plane(),frame)
+  }
+  assert.deepEqual(calls,[])
+})
+
+test('设计卡阅读网址可在原尺寸内换行和滚动，焦点与下划线可见',async()=>{
+  const css=await read('design.css'), entries=await read('entries.css')
+  assert.match(css,/\.od-copy\s*\{[^}]*overflow-wrap:anywhere[^}]*max-height:100%/)
+  assert.match(css,/\.od-slot a\.od-copy\s*\{[^}]*text-decoration:underline/)
+  assert.match(css,/\.od-slot a\.od-copy:focus-visible\s*\{[^}]*outline-offset:-2px/)
+  assert.match(css,/\.od-slot\[data-field=explanation\] \.od-copy\s*\{[^}]*overflow:auto/)
+  assert.match(entries,/\[data-reading=true\] \.od-card \.od-copy\s*\{[^}]*overflow:auto[^}]*text-overflow:clip/)
 })
 
 test('自定义字段在浮层编辑，修改后不允许外部关闭，保存仍使用原字段和记录',async context=>{

@@ -1,12 +1,12 @@
 import { Icon } from './icons.jsx'
-import { builtInLimits } from './record-view.js'
+import { builtInLimits, entryFields } from './record-view.js'
 import studioCss from './studio.css'
 import { hasWriting, templateProblem, widgetLimit } from '../server/template-plan.js'
 import { sharedLayout, starterLayout } from '../server/board-layout.js'
 import { bounds, projectFrames } from './board-math.js'
 import { titleOf } from './free-board.jsx'
 import { ComponentDesigner } from './design.jsx'
-import { componentChanged } from './design-model.js'
+import { componentChanged, sampleExplanation } from './design-model.js'
 import { PresetDesigner } from './preset-designer.jsx'
 import { copyTitle, previewPreset } from './preset-model.js'
 
@@ -59,14 +59,16 @@ export const studioEnglish = {
 }
 
 const kinds = {
-  cards:    {name:'资料卡', icon:'card',  limit:builtInLimits.cards, fields:['image','title','text','channel','author','date','url']},
+  cards:    {name:'资料卡', icon:'card', fields:entryFields.cards},
   overview: {name:'资料概览', icon:'chart'},
   path:     {name:'路径图', icon:'link'},
-  timeline: {name:'时间线', icon:'clock', limit:builtInLimits.timeline, fields:['date','title','channel','author','url']},
+  timeline: {name:'时间线', icon:'clock', limit:builtInLimits.timeline, fields:['date','title','explanation','channel','author','url']},
   notes:    {name:'便签',   icon:'note'},
-  table:    {name:'对照表', icon:'table', limit:builtInLimits.table, fields:['title','channel','author','date','text','url']},
+  table:    {name:'对照表', icon:'table', limit:builtInLimits.table, fields:entryFields.table},
 }
-const fields = {image:'图片', title:'标题', text:'摘要', channel:'渠道', author:'作者', date:'日期', url:'原件链接'}
+const fields = {image:'图片', title:'标题', explanation:'资料说明', text:'摘要', channel:'渠道', author:'作者', date:'日期', url:'原件链接'}
+const paginated = item => item.kind==='table' && !item.design
+const validLimit = limit => Number.isInteger(limit) && limit>=1 && limit<=50
 const newest = items => [...items].sort((a,b) => b.updated - a.updated)
 
 function IconAction({name, label, target, ...props}) {
@@ -109,6 +111,7 @@ function Sample({draft, t}) {
       </g>
     </svg>,
     title:t('正方形里的勾股定理'), text:t('用四个全等的直角三角形拼出正方形，比较剩余部分的面积。'),
+    explanation:<><span>{draft.kind!=='table' && `${t('资料说明')} · `}{t('Agent 整理')}</span>{sampleExplanation(t)}</>,
     channel:t('数学手记'), author:t('林溪'), date:'2026-04-12', url:<>{t('查看原件')} <Icon name="external" size={12}/></>,
   }
   const cell = key => <span className={'os-value os-v-'+key} key={key}>{sample[key]}</span>
@@ -188,7 +191,11 @@ function Choices({label, options, value, change}) {
 function Designer({start, t, back, submit, busy, message,customFields}) {
   const [draft, setDraft] = React.useState(start)
   const put = (key,value)=>setDraft(prev=>({...prev,[key]:value}))
-  const limit = Number(draft.limit), valid = Number.isInteger(limit) && limit>=1 && limit<=50
+  // Snapshots still require a valid limit. An unfinished input from the table
+  // editor must not block saving after switching to a continuous layout.
+  const count = Number(draft.limit), showLimit = paginated(draft)
+  const limit = showLimit || validLimit(count) ? count : validLimit(start.limit) ? start.limit : 10
+  const valid = validLimit(limit)
   const ready = valid && !!draft.title.trim()
   const modified=componentChanged(start,draft)
   return <form className="os-designer" data-modified={modified} onSubmit={e=>{
@@ -212,10 +219,10 @@ function Designer({start, t, back, submit, busy, message,customFields}) {
         <div className="os-line"><span>{t('间距')}</span>
           <Choices label={t('间距')} options={[["comfortable",t('舒适')],["compact",t('紧凑')]]} value={draft.density} change={v=>put('density',v)}/>
         </div>
-        <label className="os-line">{t('每页条数')}
+        {showLimit && <label className="os-line">{t('每页条数')}
           <input className="ob-field os-limit" type="number" min="1" max="50" step="1" required aria-invalid={!valid}
             value={draft.limit} onChange={e=>put('limit',e.target.value)}/>
-        </label>
+        </label>}
         {!valid && <span className="os-error" role="alert">{t('请输入 1 到 50 的整数。')}</span>}
         <button type="button" role="switch" aria-checked={draft.accent} className="os-plain os-line os-switch" onClick={()=>put('accent',!draft.accent)}>
           {t('显示强调线')}<span/>
@@ -486,7 +493,7 @@ export function Studio({library, save, t, onClose, project, insert, applyPreset,
                 <span className="os-glyph"><Icon name={k.icon} size={18}/></span>
                 <div className="os-desc">
                   <strong>{item.title}</strong> <span className="os-count">v{item.version}</span>
-                  <div className="os-hint">{t(k.name)} · {item.fields.length} {t('个字段')} · {t('每页条数')} {item.limit}</div>
+                  <div className="os-hint">{t(k.name)} · {item.fields.length} {t('个字段')}{paginated(item)&&` · ${t('每页条数')} ${item.limit}`}</div>
                 </div>
                 {deleting===item.id?remove(item,'component'):<div className="os-actions">
                   <button type="button" className="ob-btn ob-quiet os-edit" aria-label={`${t('编辑组件')} ${item.title}`} onClick={()=>design(item)}>

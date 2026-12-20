@@ -2,7 +2,21 @@ import { dateOf } from '../server/projection.js'
 export { dateOf, sortedRecords } from '../server/projection.js'
 
 export const kindOf = widget => widget.component?.kind || widget.type
-export const builtInLimits = {cards:4, timeline:8, table:8}
+export const builtInLimits = {timeline:8, table:8}
+export const entryFields = {
+  cards:['image','title','explanation','text','channel','author','date','url'],
+  table:['title','channel','author','date','explanation','text','url'],
+}
+export const hasExplanation = record => typeof record?.explanation === 'string' && !!record.explanation.trim()
+
+// Preserve the displayed spelling, query and fragment. Older records and custom
+// fields can contain plain text or destinations the URL parser would repair.
+export function recordLink(value) {
+  if (typeof value !== 'string' || value.length > 8192 || !/^https?:\/\/[^/?#]/i.test(value) ||
+      /[\s\x00-\x1f\x7f<>\\\p{Bidi_Control}]/u.test(value) || /^https?:\/\/[^/?#]*@/i.test(value)) return ''
+  return URL.canParse(value) ? value : ''
+}
+
 export const channelOf = item => item.channel?.trim() || ''
 export const channelFilter = facet => typeof facet==='string' && facet.startsWith('channel:') ? facet.slice(8) : null
 
@@ -13,6 +27,7 @@ export function matchingRecords(records, query='', facet='all') {
   if (!filter && !flag && channel===null) return records
   return records.filter(item => (!flag || item[flag]) && (channel===null || channelOf(item)===channel) && (!filter ||
     (['title', 'text', 'channel', 'author', 'date', 'url'].some(field => item[field]?.toLowerCase().includes(filter)) ||
+      (hasExplanation(item) && item.explanation.toLowerCase().includes(filter)) ||
       [...(item.tags||[]),...Object.values(item.values||{})].some(v=>String(v).toLowerCase().includes(filter)))))
 }
 

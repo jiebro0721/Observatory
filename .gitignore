@@ -1,7 +1,29 @@
 node_modules/
+.playwright/
 .playwright-cli/
 .check/
-*.sqlite*
-*.tgz
 *.log
+*.tgz
+*.zip
+
+# Local DSH profiles, credentials, project data and backups
+.dsh/
+.observatory/
+.credentials.yaml
 .env*
+*.sqlite*
+/backups/
+
+# Local planning notes and unreviewed captures
+/docs/REVIEW.md
+/docs/TASKS.md
+/screenshots/
+/docs/assets/*
+!/docs/assets/api-board.png
+!/docs/assets/api-new.png
+!/docs/assets/api-materials.png
+!/docs/assets/api-quotes.png
+!/docs/assets/api-tasks.png
+!/docs/assets/api-weekly.png
+# Previously published image, retained for earlier documentation
+!/docs/assets/moon-journal.png
